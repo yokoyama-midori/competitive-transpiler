@@ -1,0 +1,5 @@
+print([x for x in range(5)], [x * 2 for x in range(5)], [x for x in range(10) if x % 3 == 0])
+print([x if x % 2 else -x for x in range(6)], [str(x) for x in range(3)], [(x, x * x) for x in range(4)])
+print([c for c in "abc"], [c.upper() for c in "abc"], [len(w) for w in ["a", "bb", "ccc"]])
+print([x for x in [3, 1, 2]], [x for x in [3, 1, 2] if x > 1], [x for x in range(0)], [x for x in range(3) if x > 5])
+print([x * y for x in range(3) for y in range(3)], [[x] for x in range(3)], [x / 2 for x in range(3)])

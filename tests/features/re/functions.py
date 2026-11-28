@@ -1,0 +1,28 @@
+import re
+
+text = "The year 1999 and 2024, then 31-12-2000; a1b22c333."
+print(re.findall(r"\d+", text), re.findall(r"(\d+)-(\d+)-(\d+)", text), re.findall(r"([a-z])(\d+)", text))
+print(re.findall(r"(?P<w>[A-Za-z]+)", "ab cd"), re.findall(r"x*", "axb"), re.findall(r"", "ab"), re.findall(r"\b\w", "hi there you"))
+print(re.findall(r"^\w+", "ab\ncd", re.M), re.findall(r"\w+$", "ab\ncd", re.M), re.findall(r"a.b", "a\nb", re.S), re.findall("AB", "abAb", re.I))
+for m in re.finditer(r"(\d)(\d)?", "1 23 456"):
+    print(m.span(), m.groups(), m.group(0), m.group(1), m.group(2), m.start(), m.end(2), m.span(1), m.lastindex)
+print(re.sub(r"(\d+)", r"<\1>", text))
+print(re.sub(r"(?P<a>\d)(?P<b>\d)", r"\g<b>\g<a>", "12 34"), re.sub(r"\d", "#", "a1b2", count=1), re.sub(r"a|(b)", r"[\1]", "abab"))
+print(re.sub(r"\s", r"\\", "a b"), re.sub(r"x", r"\n", "axb"), re.sub("", "-", "abc"), re.sub(r"(a)(b)?", r"\2\1", "ab a"))
+print(re.sub(r"^", "> ", "a\nb", flags=re.M), re.sub(r"$", "!", "ab"), re.sub(r"\b", "|", "hi yo"))
+print(re.subn(r"\d", "N", "a1b22"), re.subn("x", "y", "abc"), re.subn(r"\d", "N", "1234", 2))
+print(re.split(r"\d", "a1b2c3"), re.split(r"(\d)", "a1b2c3"), re.split(r"\s*", "a b"), re.split(r"x*", "axbxc"), re.split(r",", ",a,,b,"))
+print(re.split(r"(a)|(b)", "xaybz"), re.split("a", "banana", maxsplit=2), re.split(r"\W+", "Hello, world! ok"))
+pat = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})")
+m = pat.search("on 2024-05-17 and 2023-11")
+print(m.group("year"), m.group("month"), m.groupdict(), m.group(1, 2), "", m.lastgroup, m.lastindex, m.string, m.pos, m.endpos)
+print(pat.pattern, pat.groups, pat.flags, re.compile("a", re.I).flags, re.compile("a", re.A).flags)
+print(pat.findall("2024-05 2023-11"), pat.sub(r"\2/\1", "2024-05 2023-11"), pat.split("x2024-05y"), len(list(pat.finditer("2024-05 2023-11"))))
+print(pat.match("2024-05"), pat.match("x2024-05"), pat.fullmatch("2024-05"), pat.fullmatch("2024-055"))
+p2 = re.compile(r"\d+")
+print(p2.match("ab12", 2), p2.match("ab12", 2, 3), p2.search("12ab34", 2), p2.findall("12ab34cd56", 3, 8), p2.fullmatch("1234", 1, 3))
+print(re.compile(r"^b").search("ab", 1), re.compile(r"b$").search("abc", 0, 2), re.compile(r"\Ab").search("ab", 1))
+print(re.escape("a.b*c[d]e{f}g(h)i|j^k$l\\m n-o#p&q~r"), re.escape(""), re.escape("abc_123"))
+print(re.match(r"(a)|b", "b").groups(), re.match(r"(a)|b", "b").group(1), re.match(r"(?:(a)|b)*", "ab").groups(), re.match(r"(a)*", "aa").span(1))
+print(re.match(r"(?i)straSSe", "STRASSE") is not None, re.match(r"[^a]", "A", re.I), re.match(r"[a-z]+", "ABC", re.I).group())
+print(re.search(r"(?x) \d+  # digits \n  \s* (\w+)", "12   abc").groups(), re.search(r"(?x)a\ b", "a b").group())

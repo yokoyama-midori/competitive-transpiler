@@ -1,0 +1,41 @@
+"""コマンドライン: python -m competitive_transpiler 入力.py [-o 出力.cpp]"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from .compiler import BOUNDS_CHECK_MODES, INT_OVERFLOW_MODES, compile_file
+from .errors import CompileError, Diagnostics
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="competitive-transpiler", description="Python から C++ へ変換する")
+    ap.add_argument("input", help="入力の Python ファイル")
+    ap.add_argument("-o", "--output", help="出力の C++ ファイル（省略すると標準出力）")
+    ap.add_argument("--int-overflow", choices=INT_OVERFLOW_MODES, default="check",
+                    help="64 ビットを超える整数演算の扱い。check: OverflowError で終了（既定）、wrap: 検査せず折り返す、promote: 任意の大きさの整数（遅くなる）")
+    ap.add_argument("--bounds-check", choices=BOUNDS_CHECK_MODES, default="check",
+                    help="添字の範囲の検査。check: 範囲外で IndexError（既定）、off: 検査しない（範囲外の添字は、未定義の動作。負の添字は、末尾からの位置）")
+    args = ap.parse_args(argv)
+
+    diag = Diagnostics()
+    try:
+        cpp = compile_file(args.input, diag, int_overflow=args.int_overflow, bounds_check=args.bounds_check)
+    except CompileError as e:
+        for lineno, msg in diag.warnings:
+            print(f"{args.input}:{lineno}: warning: {msg}", file=sys.stderr)
+        print(e.format(args.input), file=sys.stderr)
+        return 2
+    for lineno, msg in diag.warnings:
+        print(f"{args.input}:{lineno}: warning: {msg}", file=sys.stderr)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(cpp)
+    else:
+        sys.stdout.write(cpp)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,7 @@
+n = int(input())
+m = int(input())
+print(n + m, n * m)
+x = int(input())
+print(x, -x)
+y = int(input())
+print(y)

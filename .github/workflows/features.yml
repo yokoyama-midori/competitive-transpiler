@@ -1,0 +1,78 @@
+name: Features
+
+# 手動で実行する。tests/features を、領域（ディレクトリ）ごとのジョブに分けて、実行する。
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "--int-overflow の値（check、promote、both は両方）"
+        required: false
+        default: "both"
+        type: choice
+        options: [both, check, promote]
+      areas:
+        description: "実行する領域（空白区切り。例: arith lists。空なら全領域）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          MODE: ${{ inputs.mode }}
+          AREAS: ${{ inputs.areas }}
+        run: |
+          matrix=$(python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          mode = os.environ["MODE"] or "both"
+          modes = ["check", "promote"] if mode == "both" else [mode]
+          areas = os.environ["AREAS"].split()
+          all_areas = sorted(p.name for p in Path("tests/features").iterdir() if p.is_dir())
+          if not areas:
+              areas = all_areas
+          unknown = [a for a in areas if a not in all_areas]
+          if unknown:
+              raise SystemExit(f"tests/features にない領域: {unknown}")
+          include = []
+          for m in modes:
+              for a in areas:
+                  if a == "pending" and m != "check":
+                      continue  # pending/ は、check での期待する失敗を持つ（promote では、通るので、実行しない）
+                  include.append({"area": a, "mode": m, "id": f"{m}-{a}"})
+          print(json.dumps({"include": include}))
+          PY
+          )
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix"
+
+  test:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: テストを実行する
+        env:
+          AREA: ${{ matrix.area }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          # pending/ は、領域の名前にも一致するので、promote のときは、除く
+          extra=""
+          if [ "$MODE" != "check" ]; then extra="--no-pending"; fi
+          # shellcheck disable=SC2086
+          uv run python tests/run_tests.py "$AREA/" --int-overflow="$MODE" $extra

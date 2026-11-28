@@ -1,0 +1,149 @@
+"""関数の中や、if などの中にある import を、モジュールの先頭に移す（AST の書き換え）。
+
+対応している標準ライブラリのモジュールは、import に副作用がないので、どこで import しても同じ動作になる。
+ただし、移すと名前がモジュール全体に見えるようになるので、その名前を、ほかの場所で変数、関数、引数などとして
+使っているときは、移さない（変換エラーのまま）。
+"""
+
+from __future__ import annotations
+
+import ast
+
+from .scopes import bound_names, stmt_lists, walk_stmt_lists
+
+
+def hoist_imports(tree: ast.Module) -> ast.Module:
+    nested: list[ast.stmt] = []
+    top = {id(s) for s in tree.body}
+    for _, _, sub in walk_stmt_lists(tree):
+        if any(isinstance(s, (ast.Import, ast.ImportFrom)) and id(s) not in top for s in sub):
+            nested += [s for s in sub if isinstance(s, (ast.Import, ast.ImportFrom)) and id(s) not in top]
+    if not nested:
+        return tree
+    others = bound_names(tree, {id(s) for s in nested})
+    movable = [s for s in nested if not (imported_names(s) & others) and not (
+        isinstance(s, ast.ImportFrom) and (s.level or any(a.name == "*" for a in s.names)))]
+    if not movable:
+        return tree
+    moved = {id(s) for s in movable}
+    for _, _, sub in walk_stmt_lists(tree):
+        kept = [s for s in sub if id(s) not in moved]
+        if len(kept) != len(sub):
+            sub[:] = kept or [ast.copy_location(ast.Pass(), sub[0])]
+    seen: set[str] = set()
+    unique: list[ast.stmt] = []
+    for s in movable:
+        key = ast.dump(s, include_attributes=False)
+        if key not in seen:
+            seen.add(key)
+            unique.append(s)
+    tree.body = unique + tree.body
+    return tree
+
+
+def imported_names(s: ast.stmt) -> set[str]:
+    return {a.asname or a.name.split(".")[0] for a in s.names}  # type: ignore[attr-defined]
+
+
+def is_module_attr(e: ast.expr, modules: set[str]) -> bool:
+    """`sys.stdin.readline` のような、インポートしたモジュールから始まる、名前の連なり。"""
+    while isinstance(e, ast.Attribute):
+        e = e.value
+    return isinstance(e, ast.Name) and e.id in modules
+
+
+def split_alias_tuple_assignments(tree: ast.Module, modules: set[str]) -> None:
+    """`INF, ipt = 10, sys.stdin.readline` のような、別名を含む、タプルどうしの代入を、1 つずつの代入に分ける。
+
+    分けても結果が変わらないとき（左辺が名前だけで、右辺のどの要素にも現れない）だけ、分ける。
+    分けると、`ipt = sys.stdin.readline` の形になり、標準ライブラリの別名として扱える。
+    """
+    for _, _, sub in walk_stmt_lists(tree):
+        out: list[ast.stmt] = []
+        for s in sub:
+            if (isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Tuple)
+                    and isinstance(s.value, ast.Tuple) and len(s.targets[0].elts) == len(s.value.elts)
+                    and all(isinstance(x, ast.Name) for x in s.targets[0].elts)
+                    and not any(isinstance(x, ast.Starred) for x in s.value.elts)
+                    and any(is_module_attr(x, modules) for x in s.value.elts)):
+                names = {x.id for x in s.targets[0].elts}  # type: ignore[attr-defined]
+                used = {n.id for x in s.value.elts for n in ast.walk(x) if isinstance(n, ast.Name)}
+                if len(names) == len(s.targets[0].elts) and not names & used:
+                    for target, value in zip(s.targets[0].elts, s.value.elts):
+                        out.append(ast.copy_location(ast.Assign(targets=[target], value=value), s))
+                    continue
+            out.append(s)
+        sub[:] = out
+
+
+def hoist_aliases(tree: ast.Module) -> ast.Module:
+    """関数の中の `input = sys.stdin.readline` のような、標準ライブラリの関数の別名を、モジュールの先頭へ移す。
+
+    その名前への代入が、すべて同じ式の別名（`x = モジュール.名前`）のときだけ、移す。
+    別名を含むタプルどうしの代入（`a, ipt = 1, sys.stdin.readline`）は、先に、1 つずつの代入に分ける。
+    """
+    modules: set[str] = set()
+    for s in tree.body:
+        if isinstance(s, ast.Import):
+            modules |= {a.asname or a.name.split(".")[0] for a in s.names}
+        elif isinstance(s, ast.ImportFrom) and not s.level:  # `from sys import stdin` の stdin のような、持ち込んだ名前
+            modules |= {a.asname or a.name for a in s.names if a.name != "*"}
+    split_alias_tuple_assignments(tree, modules)
+    top = {id(s) for s in tree.body}
+    groups: dict[str, list[tuple[ast.AST, ast.Assign]]] = {}
+    for node, _, sub in walk_stmt_lists(tree):
+        for s in sub:
+            if (isinstance(s, ast.Assign) and id(s) not in top and len(s.targets) == 1
+                    and isinstance(s.targets[0], ast.Name) and is_module_attr(s.value, modules)):
+                groups.setdefault(s.targets[0].id, []).append((node, s))
+    movable: list[ast.Assign] = []
+    for name, items in groups.items():
+        skip = {id(s) for _, s in items}
+        if name in bound_names(tree, skip | {id(s.targets[0]) for _, s in items}):
+            continue  # 別の使い方がある
+        if len({ast.dump(s.value, include_attributes=False) for _, s in items}) != 1:
+            continue
+        movable.append(items[0][1])
+        for parent, s in items:
+            for sub in stmt_lists(parent):
+                if s in sub:
+                    sub.remove(s)
+                    if not sub:
+                        sub.append(ast.copy_location(ast.Pass(), s))
+    if movable:
+        imports = [s for s in tree.body if isinstance(s, (ast.Import, ast.ImportFrom))]
+        rest = [s for s in tree.body if not isinstance(s, (ast.Import, ast.ImportFrom))]
+        tree.body = imports + movable + rest
+    return tree
+
+
+def eliminate_builtin_aliases(tree: ast.Module, builtins: set[str]) -> ast.Module:
+    """モジュール直下の `trange = range` のような、組み込み関数の別名を取り除き、別名の参照を、組み込み関数の名前にする。
+
+    その名前への代入が、この 1 つだけのときに限る（組み込み関数を、別の値で上書きしていない）。
+    """
+    aliases: dict[str, str] = {}
+    stmts: dict[str, ast.stmt] = {}
+    for s in tree.body:
+        if (isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
+                and isinstance(s.value, ast.Name) and s.value.id in builtins and s.targets[0].id != s.value.id):
+            aliases[s.targets[0].id] = s.value.id
+            stmts[s.targets[0].id] = s
+    for name in list(aliases):
+        others = bound_names(tree, {id(stmts[name]), id(stmts[name].targets[0])})  # type: ignore[attr-defined]
+        if name in others or any(isinstance(t, ast.Name) and t.id == name and t is not stmts[name].targets[0]  # type: ignore[attr-defined]
+                                 and isinstance(t.ctx, ast.Store) for t in ast.walk(tree)):
+            del aliases[name]
+    if not aliases:
+        return tree
+
+    class Rename(ast.NodeTransformer):
+        def visit_Name(self, node: ast.Name) -> ast.AST:
+            if node.id in aliases and isinstance(node.ctx, ast.Load):
+                return ast.copy_location(ast.Name(id=aliases[node.id], ctx=ast.Load()), node)
+            return node
+
+    tree = Rename().visit(tree)
+    drop = {id(stmts[n]) for n in aliases}
+    tree.body = [s for s in tree.body if id(s) not in drop]
+    return tree

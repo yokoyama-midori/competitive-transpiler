@@ -1,0 +1,74 @@
+"""pprint: pprint、pformat、pp。C++ の実装は runtime/40_pprint.h。"""
+
+from __future__ import annotations
+
+import ast
+
+from ..errors import CompileError
+from ..types import BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TDict, TList, TSet, TTuple, TVTuple, Type, unopt
+from .io_lib import STRINGIO
+from .registry import INT_KIND, LIBS, OPT_INT_KIND, Kind, P, _plain
+
+LIBS.module("pprint", runtime=("40_pprint",))
+
+
+def pprint_ok(t: Type) -> bool:
+    """対象にできる型（list、tuple、set、dict、str、bytes、数値、None の組み合わせ）。"""
+    t = unopt(t)
+    if t in (BOTTOM, INT, FLOAT, BOOL, STR, BYTES, NONE):
+        return True
+    if isinstance(t, (TList, TSet, TVTuple)):
+        return pprint_ok(t.elem)
+    if isinstance(t, TTuple):
+        return all(pprint_ok(x) for x in t.elems)
+    if isinstance(t, TDict) and t.kind == "":
+        return pprint_ok(t.key) and pprint_ok(t.val)
+    return False
+
+
+OBJECT_KIND = Kind("list、tuple、set、dict、str、bytes、数値、None の組み合わせ", pprint_ok, _plain)
+BOOL_KIND = Kind("bool", lambda t: t == BOOL, _plain)
+
+
+def _stream_emit(gen, e: ast.expr, code: str, t: Type) -> str:
+    return "sys.stdout" if t == NONE else code
+
+
+# stream: sys.stdout、sys.stderr、None（標準出力）、io.StringIO
+STREAM_KIND = Kind("sys.stdout、sys.stderr、StringIO", lambda t: t in (NONE, STRINGIO), _stream_emit,
+                   natives=("sys.stdout", "sys.stderr"))
+
+
+def check(infer, args: dict[str, ast.expr], types: dict[str, Type], e: ast.Call, scope) -> None:
+    un = args.get("underscore_numbers")
+    if un is not None and not (isinstance(un, ast.Constant) and un.value is False):
+        raise CompileError("pprint の underscore_numbers は、False のみ対応しています", e.lineno)
+
+
+def params(stream: bool) -> list[P]:
+    out = [P("object", OBJECT_KIND)]
+    if stream:
+        out.append(P("stream", STREAM_KIND, "sys.stdout"))
+    out += [P("indent", INT_KIND, "INT64_C(1)"), P("width", INT_KIND, "INT64_C(80)"),
+            P("depth", OPT_INT_KIND, "std::optional<int64_t>()"), P("compact", BOOL_KIND, "false", True),
+            P("sort_dicts", BOOL_KIND, "true", True), P("underscore_numbers", BOOL_KIND, "false", True)]
+    return out
+
+
+def make(name: str):
+    def build(v: dict[str, str]) -> str:
+        call = (f"rt::PFormat({v['object']}, {v['indent']}, {v['width']}, {v['depth']}, {v['compact']}, {v['sort_dicts']})")
+        if name == "pformat":
+            return call
+        s = v["stream"]
+        if s in ("sys.stdout", "sys.stderr"):
+            return f"rt::PPrintOut({call}, {1 if s == 'sys.stderr' else 0})"
+        return f"rt::PPrintTo({s}, {call})"
+    return build
+
+
+for fname in ("pprint", "pformat", "pp"):
+    ps = params(fname != "pformat")
+    if fname == "pp":  # pp は、sort_dicts の既定が False
+        ps = [P(p.name, p.kind, "false", True) if p.name == "sort_dicts" else p for p in ps]
+    LIBS.func(f"pprint.{fname}", ps, STR if fname == "pformat" else NONE, "", check, make(fname))

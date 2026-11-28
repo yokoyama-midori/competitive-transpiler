@@ -1,0 +1,32 @@
+"""os: 記述子の read、write、close、pipe、fstat（実際のシステムコール）。C++ の実装は runtime/38_os_fd.h。
+os.getenv、os.environ、os.path は、stdlib.py にあります。"""
+
+from __future__ import annotations
+
+from ..types import BOOL, BYTES, INT, NONE, STR, TTuple
+from .registry import BYTES_KIND, INT_KIND, LIBS, P, STR_KIND
+
+LIBS.module("os", runtime=("38_os_fd",))
+
+STAT = LIBS.opaque_type("os.stat_result", "rt::StatResult")  # 属性は st_size のみ
+
+LIBS.func("os.read", [P("fd", INT_KIND), P("n", INT_KIND)], BYTES, "rt::OsRead({fd}, {n})")
+LIBS.func("os.write", [P("fd", INT_KIND), P("data", BYTES_KIND)], INT, "rt::OsWrite({fd}, {data})")
+LIBS.func("os.fstat", [P("fd", INT_KIND)], STAT, "rt::OsFstat({fd})")
+LIBS.func("os.close", [P("fd", INT_KIND)], NONE, "rt::OsClose({fd})")
+LIBS.func("os.pipe", [], TTuple((INT, INT)), "rt::OsPipe()")
+LIBS.attr(STAT, "st_size", INT, "({self}).st_size")
+
+LIBS.func("os.remove", [P("path", STR_KIND)], NONE, "rt::OsRemove({path})")
+LIBS.func("os.unlink", [P("path", STR_KIND)], NONE, "rt::OsRemove({path})")
+LIBS.func("os.getcwd", [], STR, "rt::OsGetcwd()")
+
+# os.path（存在の確認は、C++ の実装が 26_sys.h で、名前から選ばれる。getsize と join は 38_os_fd.h）
+LIBS.module("os.path", runtime=("38_os_fd",))
+LIBS.func("os.path.exists", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 0)")
+LIBS.func("os.path.isfile", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 1)")
+LIBS.func("os.path.isdir", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 2)")
+LIBS.func("os.path.getsize", [P("path", STR_KIND)], INT, "rt::PathGetsize({path})")
+LIBS.func("os.path.join", [P("a", STR_KIND)], STR, "",
+          build=lambda v: "rt::PathJoin(" + v["a"] + "".join(", " + x for x in ([v["*"]] if v["*"] else [])) + ")",
+          rest=P("p", STR_KIND))

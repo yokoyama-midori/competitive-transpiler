@@ -1,0 +1,15 @@
+# 要素の型が食い違う set: add、discard、remove に渡す値を、要素のユニオン型にする（False と 0、True と 1 は、同じ要素）
+s = set()
+s.add(0)
+s.add(False)
+print(s, len(s))
+
+t = set()
+t.add(True)
+t.add(1)
+t.add("x")
+print(len(t), 1 in t, "x" in t, 2 in t)
+t.discard(True)
+print(t)
+t.remove("x")
+print(t)

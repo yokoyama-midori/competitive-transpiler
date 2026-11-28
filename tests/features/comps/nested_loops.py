@@ -1,0 +1,7 @@
+print([(i, j) for i in range(3) for j in range(3)])
+print([(i, j) for i in range(3) for j in range(i)])
+print([i * j for i in range(1, 4) for j in range(1, 4) if i != j])
+print([x for row in [[1, 2], [3], [], [4, 5, 6]] for x in row])
+print([(a, b) for a in "ab" for b in "xy"])
+print([[i * j for j in range(3)] for i in range(3)])
+print([[c for c in w] for w in ["ab", "c"]])

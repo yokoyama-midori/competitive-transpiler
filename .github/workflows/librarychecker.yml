@@ -1,0 +1,97 @@
+name: Library Checker
+
+# 手動で実行する。問題名を空白区切りで指定すると、その問題だけを検証する（空なら solutions/ の全件）
+on:
+  workflow_dispatch:
+    inputs:
+      problems:
+        description: "検証する問題名（空白区切り。空なら全件）"
+        required: false
+        default: ""
+      size:
+        description: "1 ジョブあたりの問題数"
+        required: false
+        default: "8"
+      tle_factor:
+        description: "制限時間（info.toml の timelimit）に掛ける倍率"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          PROBLEMS: ${{ inputs.problems }}
+          SIZE: ${{ inputs.size }}
+        run: |
+          # shellcheck disable=SC2086
+          matrix=$(python3 tests/librarychecker/plan_matrix.py --size "$SIZE" $PROBLEMS)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix"
+
+  verify:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      LC_TLE_FACTOR: ${{ inputs.tle_factor }}
+      LC_SUMMARY: ${{ github.workspace }}/tmp/lc/summary-${{ matrix.id }}.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: competitive-verifier を入れる
+        run: |
+          mkdir -p tmp/external/lc
+          uv venv tmp/external/lc/.venv
+          uv pip install --python tmp/external/lc/.venv/bin/python "competitive-verifier==4.2.2"
+      - name: 検証する
+        env:
+          PROBLEMS: ${{ matrix.problems }}
+        run: |
+          # shellcheck disable=SC2086
+          uv run python tests/librarychecker/run_verify.py $PROBLEMS
+      - name: 結果を保存する
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: summary-${{ matrix.id }}
+          path: tmp/lc/summary-${{ matrix.id }}.json
+          if-no-files-found: warn
+      - name: 詳細なログを保存する
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verbose-${{ matrix.id }}
+          path: tmp/lc/verbose/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  summary:
+    needs: verify
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: summary-*
+          path: summaries
+      - name: 結果をまとめる
+        run: |
+          python3 tests/librarychecker/summarize.py summaries summaries/all.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summary-all
+          path: summaries/all.json

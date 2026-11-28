@@ -1,0 +1,5 @@
+print(sum(x * x for x in range(5)), min(x for x in [3, 1, 2]), max(x for x in "abc"), any(x > 3 for x in range(5)), all(x > 3 for x in range(5)))
+print(sorted(x % 3 for x in range(7)), list(x for x in range(3)), set(x % 2 for x in range(5)) == {0, 1}, len(list(x for x in range(4))))
+print(",".join(str(x) for x in range(4)), "".join(c for c in "hello" if c != "l"))
+print(sum(len(w) for w in ["a", "bb"]), sum(1 for c in "banana" if c == "a"), max(len(w) for w in "the quick fox".split()))
+print(sum(x for x in range(0)), any(x for x in range(0)), all(x for x in range(0)))

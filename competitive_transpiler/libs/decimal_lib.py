@@ -1,0 +1,56 @@
+"""decimal: Decimal（有限の値のみ。Infinity と NaN は未対応）。C++ の実装は runtime/42_decimal.h。
+
+精度と丸めは、`getcontext().prec = n` と `getcontext().rounding = r` の形のみ対応（decctx.py が、`__dec_set_prec(n)` などに書き換える）。
+丸めの種類（`decimal.ROUND_HALF_UP` など）は、CPython と同じ、str の値。
+"""
+
+from __future__ import annotations
+
+from ..types import BOOL, FLOAT, INT, NONE, STR
+from .registry import INT_KIND, LIBS, STR_KIND, Kind, P
+
+LIBS.module("decimal", "decimal.Decimal", runtime=("42_decimal",))
+
+DECIMAL = LIBS.opaque_type("decimal.Decimal", "rt::Decimal")
+D = DECIMAL
+
+# Decimal(値): int、bool、float（正確な値）、str、Decimal
+NEW_KIND = Kind("int、bool、float、str、Decimal", lambda t: t in (INT, BOOL, FLOAT, STR, D),
+                lambda gen, e, code, t: gen.as_int(code, t))
+# 演算の相手（int は、正確な Decimal として扱う）
+OPERAND_KIND = Kind("int、Decimal", lambda t: t == D or t in (INT, BOOL), lambda gen, e, code, t: gen.as_int(code, t))
+
+LIBS.func("decimal.Decimal", [P("value", NEW_KIND, "")], D, "rt::DecNew({value})")
+LIBS.func_value("decimal.Decimal", D, "[](const auto& v_) { return rt::DecNew(v_); }")
+LIBS.func("decimal.set_prec", [P("prec", INT_KIND)], NONE, "rt::DecSetPrec({prec})")
+LIBS.func("decimal.set_rounding", [P("rounding", STR_KIND)], NONE, "rt::DecSetRounding({rounding})")
+
+for name in ("ROUND_UP", "ROUND_DOWN", "ROUND_CEILING", "ROUND_FLOOR", "ROUND_HALF_UP", "ROUND_HALF_DOWN",
+             "ROUND_HALF_EVEN", "ROUND_05UP"):
+    LIBS.const(f"decimal.{name}", STR, f'rt::Str("{name}")')
+
+# ---- メソッド
+LIBS.method(D, "quantize", [P("exp", OPERAND_KIND), P("rounding", STR_KIND, "std::string()")], D,
+            "rt::DecQuantize({self}, {exp}, {rounding})")
+LIBS.method(D, "sqrt", [], D, "rt::DecSqrt({self})")
+LIBS.method(D, "to_integral", [P("rounding", STR_KIND, "std::string()")], D, "rt::DecToIntegral({self}, {rounding})")
+LIBS.method(D, "to_integral_value", [P("rounding", STR_KIND, "std::string()")], D, "rt::DecToIntegral({self}, {rounding})")
+LIBS.method(D, "normalize", [], D, "rt::DecNormalizeValue({self})")
+
+for dunder, mode in (("__ceil__", "ROUND_CEILING"), ("__floor__", "ROUND_FLOOR"), ("__trunc__", "ROUND_DOWN")):
+    LIBS.method(D, dunder, [], INT, f'rt::DecToInt(rt::DecToIntegral({{self}}, "{mode}"))')
+LIBS.formattable(D)  # 書式指定は、f 型のみ（実行時に検査する）
+
+# ---- 演算（int は、正確な Decimal として扱う。float との演算は、CPython と同じく未対応）
+for op, fn in (("+", "DecAdd"), ("-", "DecSub"), ("*", "DecMul"), ("/", "DecDiv"), ("//", "DecFloorDiv"), ("%", "DecMod")):
+    for a, b in ((D, D), (D, "int"), ("int", D)):
+        LIBS.binop(a, op, b, D, f"rt::{fn}({{l}}, {{r}})")
+
+LIBS.unary("-", D, D, "rt::DecNeg({x})")
+LIBS.unary("+", D, D, "rt::DecPos({x})")
+LIBS.unary("abs", D, D, "rt::DecAbs({x})")
+LIBS.unary("float", D, FLOAT, "rt::DecToFloat({x})")
+LIBS.unary("int", D, INT, "rt::DecToInt({x})")
+LIBS.unary("round", D, INT, 'rt::DecToInt(rt::DecToIntegral({x}, "ROUND_HALF_EVEN"))')
+for fn, mode in (("floor", "ROUND_FLOOR"), ("ceil", "ROUND_CEILING"), ("trunc", "ROUND_DOWN")):
+    LIBS.unary(f"math.{fn}", D, INT, f'rt::DecToInt(rt::DecToIntegral({{x}}, "{mode}"))')

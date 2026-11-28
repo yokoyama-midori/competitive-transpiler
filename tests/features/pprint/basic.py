@@ -1,0 +1,26 @@
+from pprint import pprint, pformat
+
+pprint([1, 2, 3])
+pprint((1,))
+pprint(())
+pprint([])
+pprint({})
+pprint("a string")
+pprint(3.5)
+pprint(None)
+pprint(True)
+pprint({"b": [1], "a": [1, 2], "c": [3, 4]})
+pprint({3: "x", 1: "y", 2: "z"})
+data = {"values": list(range(40)), "short": [1, 2], "other": list(range(100, 130))}
+nested = {"k" + str(i): {"x" + str(j): j * i for j in range(5)} for i in range(6)}
+pprint(nested)
+pprint(data)
+pprint(list(range(60)))
+pprint([list(range(i)) for i in range(14)])
+pprint(tuple(range(50)))
+pprint(set(range(60)))
+pprint([("tuple" + str(i), i, float(i) / 3) for i in range(8)])
+print(pformat(data) == pformat(data, indent=1, width=80))
+s = pformat({"x": list(range(30)), "y": [0]})
+print(len(s), s.count("\n"))
+print(s)

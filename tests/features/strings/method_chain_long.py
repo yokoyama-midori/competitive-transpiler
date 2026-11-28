@@ -1,0 +1,4 @@
+# メソッド呼び出しが長く連なる式（受け手の型を、段ごとに 1 回だけ求める。以前は、段数に対して指数的に遅くなった）
+s = "abcdefghij" * 3
+print(s.replace('a', 'aa').replace('b', 'bb').replace('c', 'cc').replace('d', 'dd').replace('e', 'ee').replace('f', 'ff').replace('g', 'gg').replace('h', 'hh').replace('i', 'ii').replace('j', 'jj').replace('a', 'aa').replace('b', 'bb').replace('c', 'cc').replace('d', 'dd').replace('e', 'ee').replace('f', 'ff').replace('g', 'gg').replace('h', 'hh').replace('i', 'ii').replace('j', 'jj').replace('a', 'aa').replace('b', 'bb').replace('c', 'cc').replace('d', 'dd').replace('e', 'ee').replace('f', 'ff').replace('g', 'gg').replace('h', 'hh'))
+print(len(s.strip().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower().upper().lower()))

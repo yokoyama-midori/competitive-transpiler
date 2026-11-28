@@ -1,0 +1,11 @@
+# 組み込み関数
+print(min(3, 1, 2), max(3, 1, 2), min([4, 2, 8]), max([4, 2, 8]), max("a", "b"))
+print(sum([1, 2, 3]), sum([0.5, 1.5]))
+print(abs(-3), abs(-3.5), abs(True))
+print(int("42"), float(3), str(7))
+print(list(map(int, "1 2 3".split())), list(range(4)), list(range(2, 10, 3)), list("abc"))
+print(list(map(float, ["1", "2.5"])), list(map(str, [1, 2])))
+print(any([0, 0, 1]), all([1, 1, 0]), any([0, 0]), all([1, 2]))
+print(len("abc"), len([1, 2]), len((1, 2, 3)))
+print(sorted("banana"), sorted([3, 1, 2], reverse=True))
+print(min("b", "a", "c"), max(2, 7, 4))

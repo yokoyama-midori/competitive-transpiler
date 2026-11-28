@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Competitive Transpiler</title>
+<style>
+  :root {
+    --bg: #fafafa; --fg: #1d1d1f; --muted: #6b6b70; --panel: #ffffff; --border: #d4d4d8;
+    --accent: #2563eb; --accent-fg: #ffffff; --warn: #92400e; --warn-bg: #fef3c7; --err: #b91c1c; --err-bg: #fee2e2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111113; --fg: #ececf1; --muted: #9a9aa3; --panel: #1a1a1d; --border: #34343a;
+      --accent: #5b8def; --accent-fg: #0b0b0d; --warn: #fcd34d; --warn-bg: #3b2f0a; --err: #fca5a5; --err-bg: #3b1212;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  main { max-width: 1400px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 12px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:disabled { opacity: .5; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } }
+  .pane { display: flex; flex-direction: column; min-width: 0; }
+  .pane h2 { font-size: 14px; margin: 0 0 4px; color: var(--muted); font-weight: 600; }
+  textarea { width: 100%; height: 60vh; min-height: 280px; resize: vertical; padding: 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); color: var(--fg); font: 13px/1.5 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; tab-size: 4; white-space: pre; }
+  #status { margin-top: 8px; color: var(--muted); font-size: 13px; min-height: 1.5em; }
+  #messages { margin-top: 8px; display: grid; gap: 6px; }
+  .msg { padding: 8px 10px; border-radius: 6px; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  .msg.warn { background: var(--warn-bg); color: var(--warn); }
+  .msg.err { background: var(--err-bg); color: var(--err); }
+  footer { margin-top: 16px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Competitive Transpiler</h1>
+  <p class="lead">Python のプログラムを、単一ファイルの C++17 に変換します。変換は、このページの中（ブラウザ）で行い、コードは、外へ送りません。</p>
+
+  <div class="controls">
+    <label>整数の桁あふれ
+      <select id="intOverflow">
+        <option value="check">check（64 ビットを超えたらエラー）</option>
+        <option value="wrap">wrap（折り返す）</option>
+        <option value="promote">promote（任意の大きさ）</option>
+      </select>
+    </label>
+    <label>添字の範囲の検査
+      <select id="boundsCheck">
+        <option value="check">check</option>
+        <option value="off">off（検査しない）</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="auto" checked> 入力が止まったら、自動で変換</label>
+    <button id="convert" class="primary" disabled>変換（Ctrl+Enter）</button>
+    <button id="copy" disabled>コピー</button>
+    <button id="download" disabled>ダウンロード</button>
+  </div>
+
+  <div class="panes">
+    <div class="pane">
+      <h2 id="srcTitle">Python</h2>
+      <textarea id="src" spellcheck="false" autocomplete="off" aria-labelledby="srcTitle"></textarea>
+    </div>
+    <div class="pane">
+      <h2 id="outTitle">C++</h2>
+      <textarea id="out" readonly spellcheck="false" aria-labelledby="outTitle"></textarea>
+    </div>
+  </div>
+  <div id="status" role="status">準備しています…</div>
+  <div id="messages"></div>
+  <footer>変換器の対応範囲と、制限は、リポジトリの README を参照してください。</footer>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SAMPLE = `import sys
+from collections import deque
+
+input = sys.stdin.readline
+n, m = map(int, input().split())
+g = [[] for _ in range(n)]
+for _ in range(m):
+    a, b = map(int, input().split())
+    g[a].append(b)
+    g[b].append(a)
+dist = [-1] * n
+dist[0] = 0
+q = deque([0])
+while q:
+    v = q.popleft()
+    for w in g[v]:
+        if dist[w] < 0:
+            dist[w] = dist[v] + 1
+            q.append(w)
+print(*dist)
+`;
+
+function load(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; } }
+function save(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* 保存できなくても、動く */ } }
+
+$("src").value = load("competitive_transpiler.src", SAMPLE);
+$("intOverflow").value = load("competitive_transpiler.intOverflow", "check");
+$("boundsCheck").value = load("competitive_transpiler.boundsCheck", "check");
+$("auto").checked = load("competitive_transpiler.auto", "1") === "1";
+
+const worker = new Worker("worker.js");
+let ready = false, seq = 0, latest = 0, timer = null;
+
+function setStatus(text) { $("status").textContent = text; }
+function showMessages(items) {
+  const box = $("messages");
+  box.replaceChildren(...items.map(({ kind, text }) => {
+    const div = document.createElement("div");
+    div.className = "msg " + kind;
+    div.textContent = text;
+    return div;
+  }));
+}
+
+function request() {
+  if (!ready) return;
+  const id = ++seq;
+  latest = id;
+  setStatus("変換しています…");
+  worker.postMessage({ type: "convert", id, src: $("src").value, intOverflow: $("intOverflow").value, boundsCheck: $("boundsCheck").value });
+}
+
+worker.onmessage = (ev) => {
+  const m = ev.data;
+  if (m.type === "status") { setStatus(m.text); return; }
+  if (m.type === "ready") {
+    ready = true;
+    $("convert").disabled = false;
+    setStatus("準備ができました。");
+    request();
+    return;
+  }
+  if (m.type !== "result" || m.id !== latest) return; // 古い結果は、捨てる
+  const items = m.warnings.map((w) => ({ kind: "warn", text: (w.line ? "行 " + w.line + ": " : "") + w.message }));
+  if (m.error) {
+    items.push({ kind: "err", text: m.error });
+    setStatus("変換できませんでした（" + Math.round(m.ms) + " ms）");
+  } else {
+    $("out").value = m.cpp;
+    const lines = m.cpp.split("\n").length - 1;
+    setStatus(lines + " 行、" + Math.round(new Blob([m.cpp]).size / 1024) + " KB（変換 " + Math.round(m.ms) + " ms）");
+  }
+  showMessages(items);
+  $("copy").disabled = $("download").disabled = !$("out").value;
+};
+
+$("convert").onclick = request;
+$("src").addEventListener("input", () => {
+  save("competitive_transpiler.src", $("src").value);
+  if ($("auto").checked) { clearTimeout(timer); timer = setTimeout(request, 700); }
+});
+$("src").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); request(); }
+  if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) { // 欄の中で、空白 4 つを入れる
+    e.preventDefault();
+    const t = e.target, s = t.selectionStart;
+    t.setRangeText("    ", s, t.selectionEnd, "end");
+    t.dispatchEvent(new Event("input"));
+  }
+});
+for (const id of ["intOverflow", "boundsCheck"]) $(id).addEventListener("change", () => { save("competitive_transpiler." + id, $(id).value); request(); });
+$("auto").addEventListener("change", () => save("competitive_transpiler.auto", $("auto").checked ? "1" : "0"));
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("out").value); setStatus("コピーしました。"); }
+  catch (e) { $("out").select(); setStatus("選択しました。Ctrl+C でコピーしてください。"); }
+};
+$("download").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([$("out").value], { type: "text/plain" }));
+  a.download = "main.cpp";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+a, b = map(int, input().split())
+print(a, b, a + b)
+xs = list(map(int, input().split()))
+print(xs, sum(xs), len(xs))
+x, y, z = map(int, input().split())
+print(x * y * z)
+nums = [int(t) for t in input().split()]
+print(nums, max(nums), min(nums))
+one = list(map(int, input().split()))
+print(one)

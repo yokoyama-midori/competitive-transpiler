@@ -1,0 +1,5 @@
+print([c for c in "hey"], [k for k in {"a": 1, "b": 2}], [v for v in {"a": 1, "b": 2}.values()])
+print([(i, c) for i, c in enumerate("ab")], [(a, b) for a, b in zip("ab", [1, 2])], [x for x in reversed([1, 2, 3])])
+print(sorted([x for x in {3, 1, 2}]), [x for x in range(10, 0, -3)], [x for x in sorted({3, 1, 2})])
+print([x for x in [[1], [2]]], [len(x) for x in [[1], [2, 3]]], [x for x in (1, 2, 3)])
+print([x for x in [1, 2, 3][::-1]], [c for c in "abc"[1:]])

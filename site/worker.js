@@ -1,0 +1,74 @@
+// 変換を行う Web Worker。Pyodide（ブラウザの中で動く CPython）の中で、competitive_transpiler を動かす。
+// 画面（index.html）とは、メッセージで話す:
+//   画面 -> Worker: { type: "convert", id, src, intOverflow, boundsCheck }
+//   Worker -> 画面: { type: "status", text } / { type: "ready" } / { type: "result", id, ms, cpp, error, warnings }
+"use strict";
+
+const PYODIDE_VERSION = "0.27.7"; // Python 3.12 系（competitive_transpiler は、3.12 以上）
+const CDN = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
+
+const CONVERT_PY = `
+import json
+
+
+def convert(src, int_overflow, bounds_check):
+    from competitive_transpiler.compiler import compile_source
+    from competitive_transpiler.errors import CompileError, Diagnostics
+
+    diag = Diagnostics()
+    cpp = None
+    error = None
+    try:
+        cpp = compile_source(src, "main.py", diag, True, int_overflow, bounds_check)
+    except CompileError as e:
+        error = e.format("main.py")
+    except RecursionError:
+        error = "main.py: error: 構文が深すぎて、変換できませんでした（RecursionError）"
+    except Exception as e:
+        error = "内部エラー: " + type(e).__name__ + ": " + str(e)
+    warnings = [{"line": ln, "message": m} for ln, m in diag.warnings]
+    return json.dumps({"cpp": cpp, "error": error, "warnings": warnings})
+`;
+
+async function hasLocalPyodide() {
+  try {
+    const r = await fetch("pyodide/pyodide.js", { method: "HEAD" });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function init() {
+  postMessage({ type: "status", text: "Pyodide を読み込んでいます…" });
+  const base = (await hasLocalPyodide()) ? new URL("pyodide/", self.location.href).href : CDN;
+  importScripts(base + "pyodide.js");
+  const py = await self.loadPyodide({ indexURL: base });
+  postMessage({ type: "status", text: "変換器を読み込んでいます…" });
+  const res = await fetch("competitive_transpiler.zip");
+  if (!res.ok) throw new Error("competitive_transpiler.zip を取得できません（HTTP " + res.status + "）");
+  const site = py.runPython("import site; site.getsitepackages()[0]");
+  py.unpackArchive(new Uint8Array(await res.arrayBuffer()), "zip", { extractDir: site });
+  py.runPython(CONVERT_PY);
+  const convert = py.globals.get("convert");
+  postMessage({ type: "ready" });
+  return convert;
+}
+
+let ready = init().catch((e) => {
+  postMessage({ type: "status", text: "読み込みに失敗しました: " + e.message, failed: true });
+  throw e;
+});
+
+self.onmessage = async (ev) => {
+  const m = ev.data;
+  if (m.type !== "convert") return;
+  try {
+    const convert = await ready;
+    const t0 = performance.now();
+    const out = JSON.parse(convert(m.src, m.intOverflow, m.boundsCheck));
+    postMessage({ type: "result", id: m.id, ms: performance.now() - t0, ...out });
+  } catch (e) {
+    postMessage({ type: "result", id: m.id, ms: 0, cpp: null, warnings: [], error: "実行エラー: " + e.message });
+  }
+};

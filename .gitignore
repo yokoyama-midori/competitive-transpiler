@@ -1,0 +1,8 @@
+.venv/
+.cache/
+__pycache__/
+*.pyc
+
+# ブラウザで変換するページの、生成物（tools/build_site.py）
+/site/competitive_transpiler.zip
+/site/pyodide/

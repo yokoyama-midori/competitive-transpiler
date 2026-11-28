@@ -1,0 +1,6 @@
+inf = float("inf")
+nan = float("nan")
+print(inf, -inf, nan, inf > 1e308, -inf < -1e308)
+print(inf + 1, inf - inf, inf * 0, nan == nan, nan != nan, nan < 1, nan > 1)
+print(-0.0, 0.0 == -0.0, 1.0 / inf, -1.0 / inf)
+print(str(inf), str(nan), [inf, nan], max(1.0, inf), min(-inf, 0.0))

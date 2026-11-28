@@ -1,0 +1,5 @@
+print("a", flush="yes")
+print("b", flush=1)
+print("c", flush=0)
+print("d", flush="")
+print("e", flush=[1])

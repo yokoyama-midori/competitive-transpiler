@@ -1,0 +1,15 @@
+a = [1, 2, 3]
+print(*a)
+print(*a, sep=",")
+print(*a, sep="", end="!\n")
+print("x", *a, "y")
+print(*[])
+print(*[], sep="-")
+print(*"abc")
+print(*{5: 1, 6: 2})
+print(*[1.5, 2.0], *[True, False])
+print(*sorted([3, 1, 2]))
+print(*range(5), sep=" < ")
+b = [[1, 2], [3]]
+print(*b)
+print(*[(1, "a"), (2, "b")])

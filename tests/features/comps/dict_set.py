@@ -1,0 +1,5 @@
+print({x: x * x for x in range(4)}, {c: i for i, c in enumerate("abc")}, {w: len(w) for w in ["a", "bb"]})
+print({k: v for k, v in {"a": 1, "b": 2}.items() if v > 1}, {x % 2: x for x in range(5)})
+print({x: [y for y in range(x)] for x in range(3)}, {(i, j): i * j for i in range(2) for j in range(2)})
+print({v: k for k, v in {"a": 1, "b": 2}.items()}, {s: s.upper() for s in "ab"})
+print(sorted({x % 3 for x in range(10)}), {x for x in range(0)} == set())
