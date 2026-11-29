@@ -7,7 +7,7 @@ import ast
 from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
-from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS
+from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .libs import LIBS
 from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
@@ -16,7 +16,7 @@ from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
 from .infer import FuncInfo, Infer, Scope, Var, is_main_guard
 from .types import (
-    TArray, TQueue, BOOL, BOTTOM, BYTES, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt,
+    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -1249,6 +1249,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         raise CompileError("未対応の定数です", e.lineno)
 
     def cg_Name(self, e: ast.Name, expected) -> str:
+        builtin_class = self.inf.builtin_class_refs.get(id(e))
+        if builtin_class is not None:
+            return f'rt::ClassRef{{"{builtin_class}"}}'
         if self.inf.var_of(e, self.scope) is None:
             path = self.inf.native_path(e, self.scope)
             if path in CONSTS:
@@ -1256,6 +1259,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             value = self.native_func_value(path)
             if value is not None:
                 return value
+            if e.id in self.inf.classes:
+                return f'rt::ClassRef{{"{e.id}", true}}'
             return self.func_value_code(e, expected)  # 関数を値として使う
         return self.cname(self.lookup(e))
 
@@ -1279,27 +1284,61 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             result = result.replace(receiver, "stream", 1)
         return f"{ctype(ft)}([{capture}]({args}) {{ return {result}; }})"
 
+    def class_ref_value(self, code: str, ty: Type, node: ast.AST) -> str:
+        if isinstance(ty, TOpt):
+            value = self.new_tmp("object")
+            present = self.class_ref_value(f"*{value}", ty.inner, node)
+            return f'([&](const auto& {value}) {{ return {value} ? {present} : rt::ClassRef{{"NoneType"}}; }})({code})'
+        if isinstance(ty, TClass):
+            cls = self.inf.classes[ty.name]
+            name = "value->PyClassName()" if cls.base or cls.children else f'"{ty.name}"'
+            return f'([&](const auto& value) {{ return value ? rt::ClassRef{{{name}, true}} : rt::ClassRef{{"NoneType"}}; }})({code})'
+        if isinstance(ty, TUnion):
+            value = self.new_tmp("object")
+            cases = " ".join(
+                f"case {i}: return {self.class_ref_value(f'std::get<{i}>({value}.v)', arm, node)};"
+                for i, arm in enumerate(ty.arms))
+            return f"([&](const auto& {value}) {{ switch ({value}.v.index()) {{ {cases} }} __builtin_unreachable(); }})({code})"
+        if ty == EXC:
+            return f"rt::ClassRef{{({code}).type}}"
+        names = {TList: "list", TDict: "dict", TSet: "set", TTuple: "tuple", TVTuple: "tuple", TDeque: "deque"}
+        if isinstance(ty, TArray):
+            name = ty.code if ty.code in ("range", "bytearray") else "array"
+        elif isinstance(ty, TDict) and ty.kind:
+            name = ty.kind
+        elif ty == CLASS_REF:
+            name = "type"
+        else:
+            name = self.BUILTIN_TYPE_NAMES.get(ty) or names.get(type(ty))
+        if name is None:
+            raise CompileError(f"Class references for {ty} are not supported", getattr(node, "lineno", None))
+        return f'((void)({code}), rt::ClassRef{{"{name}"}})'
+
     def cg_Attribute(self, e: ast.Attribute, expected) -> str:
-        if self.inf.is_type_name(e):  # type(x).__name__
-            arg = e.value.args[0]  # type: ignore[attr-defined]
-            t = unopt(self.type_of(arg))
-            if isinstance(t, TClass):
-                ci = self.inf.classes[t.name]
-                return f"rt::Str({self.obj_code(arg, '__class__')}->PyClassName())" if (ci.base or ci.children) \
-                    else f'rt::Str("{t.name}")'
-            if isinstance(t, TUnion):
-                return f"rt::Str(rt::UnionTypeName({self.cg(arg)}))"
-            names = {TList: "list", TDict: "dict", TSet: "set", TTuple: "tuple", TVTuple: "tuple", TDeque: "deque"}
-            name = self.BUILTIN_TYPE_NAMES.get(t) or next((n for k, n in names.items() if isinstance(t, k)), None)
-            if name is None:
-                raise CompileError(f"type({t}).__name__ は未対応です", e.lineno)
-            return f'((void)({self.cg(arg)}), rt::Str("{name}"))'
+        builtin_class = self.inf.builtin_class_refs.get(id(e))
+        if builtin_class is not None:
+            return f'rt::ClassRef{{"{builtin_class}"}}'
+        if e.attr == "__name__":
+            cls = self.inf.class_ref(e.value, self.scope)
+            if cls is not None and e.attr not in cls.class_vars:
+                return f'rt::Str("{cls.name}")'
+            if self.type_v(e.value) == CLASS_REF:
+                return f"({self.recv_code(e)}).name"
         path = self.inf.native_path(e, self.scope)
         if path in CONSTS:
             return CONSTS[path][1]
+        if qualified_builtin(path) in self.inf.FUNC_BUILTINS:
+            return self.func_value_code(e, expected)
         value = self.native_func_value(path)
         if value is not None:
             return value
+        if e.attr == "__class__" and self.type_of(e) == CLASS_REF:
+            cls = self.class_of(e.value)
+            if cls is None or not any(e.attr in fields for fields in (cls.fields, cls.props, cls.class_vars, cls.methods)):
+                return self.class_ref_value(self.cg(e.value), self.type_of(e.value), e)
+        if e.attr == "__next__" and isinstance(self.type_v(e.value), TIter):
+            iterator = self.recv_code(e)
+            return f"{ctype(self.type_of(e))}([iterator = {iterator}]() {{ return rt::Next(iterator); }})"
         code = self.cg_class_attr(e)
         if code is not None:
             return code
@@ -1496,6 +1535,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         operands = [e.left] + list(e.comparators)
 
         def one(op, a: str, at: Type, b: str, bt: Type) -> str:
+            if isinstance(op, (ast.Is, ast.IsNot)) and unopt(at) == unopt(bt) == CLASS_REF:
+                symbol = "==" if isinstance(op, ast.Is) else "!="
+                return f"({a} {symbol} {b})"
+            if isinstance(op, (ast.Is, ast.IsNot)) and {at, bt} == {CLASS_REF, NONE}:
+                result = "false" if isinstance(op, ast.Is) else "true"
+                return f"(static_cast<void>({a}), static_cast<void>({b}), {result})"
             if (isinstance(unopt(at), TUnion) or isinstance(unopt(bt), TUnion)) and isinstance(op, (ast.Eq, ast.NotEq)) \
                     and at != NONE and bt != NONE:
                 eq = f"rt::UnionEq({a}, {b})" if isinstance(unopt(at), TUnion) else f"rt::UnionEq({b}, {a})"
@@ -2501,6 +2546,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if self.inf.is_pure_ref(a[0]) or isinstance(a[0], ast.Name):
                 return r
             return f"(static_cast<void>({self.cg(a[0])}), {r})"
+        if name == "type":
+            return self.class_ref_value(self.cg(a[0]), self.type_of(a[0]), e)
         if name == "next" and isinstance(a[0], ast.GeneratorExp):
             return self.first_of_generator(e)
         if name == "dict" and a and isinstance(self.type_v(a[0]), TList) and not isinstance(self.type_v(a[0]), TDict):
@@ -2824,6 +2871,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if dunder is not None:  # x.__repr__()、x.__add__(y) など: repr(x)、x + y などとして出力する
             return self.cg_call(dunder, as_stmt) if isinstance(dunder, ast.Call) else self.cg(dunder)
         rt = self.type_v(f.value)
+        if isinstance(rt, TIter) and f.attr == "__next__":
+            return f"rt::Next({self.recv_code(f)})"
         if rt == STR:
             return self.cg_str_method(e)
         if rt == BYTES:

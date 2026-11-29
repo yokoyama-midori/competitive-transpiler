@@ -11,13 +11,31 @@ from __future__ import annotations
 from .libs import LIBS
 from .types import BOOL, BYTES, FLOAT, INT, NONE, STR, TDict, TList, TTuple, Type
 
-SUPPORTED_MODULES = ("atexit", "sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
+SUPPORTED_MODULES = ("atexit", "builtins", "sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
                      "time", "copy", "random", "fractions", "os", "string", "io", "pprint") + tuple(LIBS.modules)
 # import だけを読み飛ばす（型注釈にしか使われない）モジュール
 IGNORED_MODULES = ("typing", "__future__", "abc")
 
 # モジュールとして扱う名前（`from sys import stdin` や `sys.stdin.readline` の途中の名前）
-MODULE_PATHS = {"atexit", "sys", "sys.stdin", "sys.stdout", "sys.stderr", "sys.stdin.buffer", "sys.stdout.buffer", "math", "heapq", "bisect", "collections", "functools", "itertools", "itertools.chain", "operator", "time", "copy", "random", "fractions", "os", "os.path", "string", "io", "pprint"} | LIBS.module_paths
+MODULE_PATHS = {"atexit", "builtins", "sys", "sys.stdin", "sys.stdout", "sys.stderr", "sys.stdin.buffer", "sys.stdout.buffer", "math", "heapq", "bisect", "collections", "functools", "itertools", "itertools.chain", "operator", "time", "copy", "random", "fractions", "os", "os.path", "string", "io", "pprint"} | LIBS.module_paths
+
+BUILTINS = {
+    "print", "input", "pow", "repr", "ord", "chr", "format", "filter", "tuple", "hash", "iter", "next", "divmod", "__nn", "bin", "oct", "hex", "int", "float", "str", "bool", "len", "abs", "round", "min", "max", "sum",
+    "sorted", "reversed", "list", "range", "any", "all", "map", "enumerate", "zip",
+    "set", "dict", "isinstance", "bytearray", "bytes", "ascii", "slice", "callable", "type", "__type_is",
+}
+
+
+EXPORTED_BUILTINS = {name for name in BUILTINS if not name.startswith("__")} | {"open"}
+
+
+def qualified_builtin(path: str | None) -> str | None:
+    if path is not None and path.startswith("builtins."):
+        name = path.removeprefix("builtins.")
+        if name in EXPORTED_BUILTINS:
+            return name
+    return None
+
 
 # itertools の関数（結果は、すべて list として先に作る。無限に続く count、cycle、repeat は未対応）
 ITERTOOLS = {
@@ -78,6 +96,8 @@ CONSTS.update(LIBS.consts)
 
 def star_names(module: str) -> list[str]:
     """`from module import *` が持ち込む、対応済みの名前（`module.名前` のうち、名前が 1 つだけのもの）。"""
+    if module == "builtins":
+        return sorted(EXPORTED_BUILTINS)
     tables = (DECORATOR_ONLY, FUNCS, CONSTS, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,
               COPYFUNCS, SORTED_SLICE_FUNCS, LIBS.funcs.keys(), SPECIAL_NATIVE_FUNCS)
     prefix = module + "."
@@ -86,6 +106,6 @@ def star_names(module: str) -> list[str]:
 
 
 def is_known(path: str) -> bool:
-    return (path in DECORATOR_ONLY or path in FUNCS or path in CONSTS or path in MODULE_PATHS or path in GENERIC or path in CTORS
+    return (qualified_builtin(path) is not None or path in DECORATOR_ONLY or path in FUNCS or path in CONSTS or path in MODULE_PATHS or path in GENERIC or path in CTORS
             or path in ITERTOOLS or path in OPERATOR_BINARY or path in OPERATOR_COMPARE or path in OPERATOR_OTHER
             or path in COPYFUNCS or path in SORTED_SLICE_FUNCS or path in LIBS.funcs or path in SPECIAL_NATIVE_FUNCS)

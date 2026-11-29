@@ -10,6 +10,7 @@
   - f を読む場所は、すべて呼び出しの関数の位置（`f(...)`）である
   - 式は、呼び出し（1 回だけ評価して、一時変数に入れる）か、そのスコープで 1 回だけ代入される名前である
     （名前なら、そのまま `名前.メソッド(...)` にする。あとで名前が別の値になると、意味が変わるため）
+Tuple assignments capture each receiver at assignment time.
 標準ライブラリのモジュールの属性（`x = math.sqrt` など）は、別の仕組みで扱うので、ここでは扱わない。
 条件を満たさないものは、そのまま残す（`map(f, ...)` のように、値として渡す形は、未対応のまま）。
 """
@@ -26,52 +27,78 @@ def scope_nodes(scope: ast.AST) -> list[ast.AST]:
     return list(ast.walk(scope))
 
 
+def method_aliases(stmt: ast.stmt) -> list[tuple[ast.Name, ast.Attribute]]:
+    if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
+        return []
+    target = stmt.targets[0]
+    if isinstance(target, ast.Name) and isinstance(stmt.value, ast.Attribute):
+        return [(target, stmt.value)]
+    if isinstance(target, ast.Tuple) and isinstance(stmt.value, ast.Tuple):
+        if len(target.elts) != len(stmt.value.elts):
+            return []
+        pairs = [(name, method) for name, method in zip(target.elts, stmt.value.elts)
+                 if isinstance(name, ast.Name) and isinstance(method, ast.Attribute)]
+        if len(pairs) == len(target.elts):
+            return pairs
+    return []
+
+
 def rewrite_scope(scope: ast.Module | ast.FunctionDef, imported: set[str], gen: NameGen) -> bool:
     body = scope.body
     nodes = scope_nodes(scope)
+    # A method declaration binds its name in the class, outside this scope.
+    class_methods = {id(member) for node in nodes if isinstance(node, ast.ClassDef)
+                     for member in node.body if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    bindings = [node for node in nodes if id(node) not in class_methods]
     changed = False
     for stmt in list(body):
-        if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
-                and isinstance(stmt.value, ast.Attribute)):
+        aliases = method_aliases(stmt)
+        if not aliases:
             continue
-        f = stmt.targets[0].id
-        obj, method = stmt.value.value, stmt.value.attr
-        if count_binds(nodes, f) != 1:
-            continue
-        # 式: 呼び出しか、1 回だけ代入される名前（標準ライブラリのモジュールの名前ではない）
-        if isinstance(obj, ast.Call):
-            temp: str | None = gen.fresh(f"__bm_{f}")
-        elif isinstance(obj, ast.Name) and obj.id not in imported and count_binds(nodes, obj.id) == 1:
-            temp = None
+        plans = []
+        for name, value in aliases:
+            obj = value.value
+            if count_binds(bindings, name.id) != 1:
+                break
+            if isinstance(obj, ast.Call):
+                capture = True
+            elif isinstance(obj, ast.Name) and obj.id not in imported:
+                capture = len(aliases) > 1
+                if not capture and count_binds(bindings, obj.id) != 1:
+                    break
+            else:
+                break
+            calls = [node for node in nodes if isinstance(node, ast.Call)
+                     and isinstance(node.func, ast.Name) and node.func.id == name.id]
+            callee_ids = {id(call.func) for call in calls}
+            if any(isinstance(node, ast.Name) and node.id == name.id and isinstance(node.ctx, ast.Load)
+                   and id(node) not in callee_ids for node in nodes):
+                break
+            plans.append((name, value, calls, capture))
         else:
-            continue
-        callee_ids = {id(c.func) for c in nodes if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
-                      and c.func.id == f}
-        loads = [x for x in nodes if isinstance(x, ast.Name) and x.id == f and isinstance(x.ctx, ast.Load)]
-        if any(id(x) not in callee_ids for x in loads):
-            continue  # 値として使われている
-        if temp is None and not isinstance(obj, ast.Name):
-            continue
-        for c in nodes:
-            if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == f:
-                base: ast.expr = ast.Name(id=temp, ctx=ast.Load()) if temp is not None else ast.copy_location(
-                    ast.Name(id=obj.id, ctx=ast.Load()), c)  # type: ignore[union-attr]
-                c.func = ast.copy_location(ast.Attribute(value=base, attr=method, ctx=ast.Load()), c.func)
-        i = body.index(stmt)
-        if temp is not None:
-            body[i] = ast.copy_location(
-                ast.Assign(targets=[ast.Name(id=temp, ctx=ast.Store())], value=obj), stmt)
-        else:
-            del body[i]
+            captures = []
+            for name, value, calls, capture in plans:
+                if capture:
+                    receiver = gen.fresh(f"__bm_{name.id}")
+                    binding = ast.Assign(targets=[ast.Name(id=receiver, ctx=ast.Store())], value=value.value)
+                    captures.append(ast.copy_location(binding, stmt))
+                else:
+                    assert isinstance(value.value, ast.Name)
+                    receiver = value.value.id
+                for call in calls:
+                    base = ast.copy_location(ast.Name(id=receiver, ctx=ast.Load()), call.func)
+                    call.func = ast.copy_location(ast.Attribute(value=base, attr=value.attr, ctx=ast.Load()), call.func)
+            index = body.index(stmt)
+            body[index:index + 1] = captures
             if not body:
-                body.append(ast.Pass())
-        changed = True
+                body.append(ast.copy_location(ast.Pass(), stmt))
+            changed = True
     return changed
 
 
 def rewrite_bound_methods(tree: ast.Module, gen: NameGen | None = None) -> ast.Module:
     gen = gen or NameGen(tree)
-    if not any(isinstance(s, ast.Assign) and isinstance(s.value, ast.Attribute) for s in ast.walk(tree)):
+    if not any(method_aliases(s) for s in ast.walk(tree) if isinstance(s, ast.stmt)):
         return tree
     imported: set[str] = set()
     for n in ast.walk(tree):
