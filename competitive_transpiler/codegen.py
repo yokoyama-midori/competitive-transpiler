@@ -1302,6 +1302,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         value = self.native_func_value(path)
         if value is not None:
             return value
+        if e.attr == "__next__" and isinstance(self.type_v(e.value), TIter):
+            iterator = self.recv_code(e)
+            return f"{ctype(self.type_of(e))}([iterator = {iterator}]() {{ return rt::Next(iterator); }})"
         code = self.cg_class_attr(e)
         if code is not None:
             return code
@@ -2785,6 +2788,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if dunder is not None:  # x.__repr__()、x.__add__(y) など: repr(x)、x + y などとして出力する
             return self.cg_call(dunder, as_stmt) if isinstance(dunder, ast.Call) else self.cg(dunder)
         rt = self.type_v(f.value)
+        if isinstance(rt, TIter) and f.attr == "__next__":
+            return f"rt::Next({self.recv_code(f)})"
         if rt == STR:
             return self.cg_str_method(e)
         if rt == BYTES:

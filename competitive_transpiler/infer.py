@@ -1968,6 +1968,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if ci is not None:  # クラス.変数
             return self.attr_type(ci, e.attr, e, via_class=True)
         bt = self.tyv(e.value, scope)
+        if isinstance(bt, TIter) and e.attr == "__next__":
+            return TFunc(frozenset(), (), bt.elem)
         if isinstance(bt, TClass):
             return self.attr_type(self.classes[bt.name], e.attr, e)
         if isinstance(bt, TArray) and bt.code != "bytearray" and e.attr in ("typecode", "itemsize"):
@@ -3791,6 +3793,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             for a in e.args:
                 self.ty(a, scope)
             return BOTTOM
+        if isinstance(rt, TIter) and name == "__next__":
+            self.args_exact(e, 0, "__next__")
+            return rt.elem
         node = self.special_method_call(e, rt, name, scope)
         if node is not None:
             self.dunder_calls[id(e)] = node
