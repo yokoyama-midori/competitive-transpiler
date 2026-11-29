@@ -1939,6 +1939,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         path = self.native_path(e, scope)
         if path in CONSTS:
             return CONSTS[path][0]
+        if path == "sys.stdin.readline":
+            return TFunc(frozenset(), (), STR)
         if path is not None:
             raise CompileError(f"{path} は未対応です（定数以外は呼び出しのみ対応）", e.lineno)
         ci = self.class_ref(e.value, scope)
@@ -2233,7 +2235,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError(f"関数ではない値（{ft}）は呼べません", e.lineno)
         if ft.params is not None and len(ft.params) != len(arg_types):
             raise CompileError(f"関数の引数は {len(ft.params)} 個ですが、{len(arg_types)} 個渡されています", e.lineno)
-        ret: Type = BOTTOM
+        ret = ft.ret
         for ref in ft.refs:
             r = self.fn_ret(ref.node, arg_types, ref.scope, e)
             if not self.final:

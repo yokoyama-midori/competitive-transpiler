@@ -1269,6 +1269,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         path = self.inf.native_path(e, self.scope)
         if path in CONSTS:
             return CONSTS[path][1]
+        if path == "sys.stdin.readline":
+            return f"{ctype(self.type_of(e))}(rt::ReadLine)"
         code = self.cg_class_attr(e)
         if code is not None:
             return code
