@@ -321,6 +321,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.func_by_node: dict[int, FuncInfo] = {}  # 関数定義のノード（id）-> 関数情報
         self.ref_sigs: dict[FuncRef, tuple[tuple, Type]] = {}  # 値として使う関数 -> 呼び出された引数の型と戻り値の型
         self.fn_arg_types: dict[int, Type] = {}  # operator.itemgetter(...) の呼び出し（id）-> 渡される値の型
+        self.star_arg_counts: dict[int, tuple[int, bool]] = {}
         self.bound: dict[int, list[ast.expr]] = {}  # 呼び出し（id）-> 仮引数の並びに直した実引数（既定値を含む）
         self.os_calls: list[tuple[str, ast.Call]] = []  # os.read、os.write、os.close の呼び出し
         self.rebinds_stdio = rebinds_standard_stream(tree)
@@ -2860,7 +2861,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         """実引数（位置、キーワード、既定値）を、仮引数の並び（params の、skip 以降）に直す。skip は、先頭の self / cls の分。
 
         *args には、余った位置引数を `tuple([...])` に、**kwargs には、余ったキーワード引数を `{"名前": 値}` に直した式を渡す。
-        呼び出し側の `f(*seq)` は、seq の要素を、添字で取り出して、仮引数に渡す（seq は、変数、属性、添字のみ）。
+        For `f(*seq)`, index the sequence after evaluating it once at the call site.
         """
         if any(k.arg is None for k in e.keywords):
             raise CompileError("** による展開は未対応です", e.lineno)
@@ -2883,15 +2884,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         rest_expr: ast.expr | None = None  # *args へ渡す、星付きの引数の残り（tuple へ展開する式）
         if star is not None:
             val = star.value
-            pure = isinstance(val, (ast.Name, ast.Attribute, ast.Subscript)) or (
-                isinstance(val, (ast.List, ast.Tuple)) and all(isinstance(x, ast.Constant) for x in val.elts))
-            if not pure:  # 要素を、添字で複数回取り出すので、副作用のない式のみ
-                raise CompileError("星付きの引数は、変数、属性、添字、定数のリストと tuple のみ対応しています", e.lineno)
             st = unopt(self.ty(val, scope))
             if isinstance(st, TTuple):  # 長さが決まっているので、要素を位置引数にする
                 args += [synth(ast.Subscript(value=val, slice=const(i), ctx=ast.Load())) for i in range(len(st.elems))]
             elif isinstance(st, (TList, TVTuple)) or st == BOTTOM:
                 need = max(n_pos - len(args), 0)  # 位置引数のうち、星付きの引数から取る個数
+                self.star_arg_counts[id(e)] = (need, fi.vararg is None)
                 if need and any(fi.defaults[skip + len(args) + j] is not None for j in range(need)):
                     raise CompileError("星付きの引数に、既定値のある仮引数が続く形は未対応です", e.lineno)
                 args += [synth(ast.Subscript(value=val, slice=const(j), ctx=ast.Load())) for j in range(need)]

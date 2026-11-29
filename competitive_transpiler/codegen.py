@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 
-from .calls import BUILTIN, CLASS, EXCEPTION, NATIVE, OPEN_STDIN, SUPER, USER, VALUE
+from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
 from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS
@@ -135,7 +135,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.in_handler = 0  # except の本体の入れ子の深さ（引数のない raise の検査）
         self.break_flags: list[str | None] = []  # 外側のループごとの、break を記録する変数（else がなければ None）
         self.tmp = 0
-        self.exit_receivers: dict[int, str] = {}
+        self.expr_overrides: dict[int, str] = {}
 
     # ------------------------------------------------------------ 補助
     def new_tmp(self, prefix: str = "t") -> str:
@@ -1163,15 +1163,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "型注釈を付けるか、空のコンテナを使う前に要素を入れてください）", getattr(node, "lineno", None))
 
     def cg(self, e: ast.expr, expected: Type | None = None) -> str:
-        if id(e) in self.exit_receivers:
-            return self.exit_receivers[id(e)]
         m = getattr(self, "cg_" + type(e).__name__, None)
         if m is None:
             raise CompileError(f"未対応の式: {type(e).__name__}", getattr(e, "lineno", None))
         if expected is not None:
             self.check_flow(e, expected)
         ud = self.inf.union_memo.get(id(e)) if self.inf.union_seen else None
-        if self.inf.union_seen and id(e) in self.inf.chain_lowered:  # ユニオン型を含む、連鎖した比較
+        if id(e) in self.expr_overrides:
+            code = self.expr_overrides[id(e)]
+        elif self.inf.union_seen and id(e) in self.inf.chain_lowered:  # ユニオン型を含む、連鎖した比較
             code = self.cg(self.inf.chain_lowered[id(e)], expected)
         elif ud is not None:  # ユニオン型の被演算子を持つ操作は、arm ごとのコードへ、実行時に振り分ける
             code = self.cg_dispatch(ud[1], expected, False)  # type: ignore[arg-type]
@@ -1853,6 +1853,47 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if ud is not None:
             return self.cg_dispatch(ud[1], expected, as_stmt)  # type: ignore[arg-type]
         target = self.inf.resolve_call(e, self.scope)
+        if id(e) in self.inf.bound and e.args and isinstance(e.args[-1], ast.Starred):
+            return self.cg_star_call(e, target, as_stmt, expected)
+        return self.cg_resolved_call(e, target, as_stmt, expected)
+
+    def cg_star_call(self, e: ast.Call, target: CallTarget, as_stmt: bool, expected: Type | None) -> str:
+        star = e.args[-1]
+        assert isinstance(star, ast.Starred)
+        operands = list(e.args[:-1]) + [star.value] + [kw.value for kw in e.keywords]
+        if target.kind == METHOD and isinstance(e.func, ast.Attribute) and self.inf.class_ref(e.func.value, self.scope) is None:
+            operands.insert(0, e.func.value)
+
+        declarations = []
+        overrides = {}
+        for operand in operands:
+            name = self.new_tmp("arg")
+            declarations.append(f"auto {name} = {self.cg(operand)};")
+            if operand is star.value and len(e.args) > 1 and e.keywords and isinstance(unopt(self.type_of(operand)), TList):
+                # CPython extends a fresh positional-argument list before evaluating keywords.
+                sequence = name
+                if isinstance(self.type_of(operand), TOpt):
+                    sequence = self.unwrap(name, "TypeError", "argument after * must be iterable, not NoneType")
+                declarations.append(f"{name} = rt::ListCall({sequence});")
+            overrides[id(operand)] = name
+
+        count = self.inf.star_arg_counts.get(id(e))
+        if count is not None:
+            minimum, exact = count
+            sequence = overrides[id(star.value)]
+            if isinstance(self.type_of(star.value), TOpt):
+                sequence = self.unwrap(sequence, "TypeError", "argument after * must be iterable, not NoneType")
+            declarations.append(f"rt::CheckStarArgumentCount(({sequence}).size(), {minimum}, {str(exact).lower()});")
+
+        saved = self.expr_overrides
+        self.expr_overrides = saved | overrides
+        try:
+            call = self.cg_resolved_call(e, target, as_stmt, expected)
+        finally:
+            self.expr_overrides = saved
+        return "([&]() { " + " ".join(declarations) + f" return {call}; }})()"
+
+    def cg_resolved_call(self, e: ast.Call, target: CallTarget, as_stmt: bool, expected: Type | None) -> str:
         if target.kind == CLASS:
             return self.cg_class_new(target.ref, e)
         if target.kind == NATIVE:
@@ -2150,12 +2191,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     name = self.new_tmp("receiver")
                     capture = f"{name} = {self.obj_code(receiver, callback.attr)}" if self.class_of(receiver) \
                         else f"{name} = {self.cg(receiver)}"
-                    self.exit_receivers[id(receiver)] = name
+                    self.expr_overrides[id(receiver)] = name
             try:
                 body = self.cg_call(call, as_stmt=True)
             finally:
                 if receiver is not None:
-                    del self.exit_receivers[id(receiver)]
+                    del self.expr_overrides[id(receiver)]
             if self.inf.expr_types[id(call)] == NONE:
                 value = f"[{capture}]() {{ {body}; }}"
             else:
