@@ -115,6 +115,14 @@
     .editor { flex: none; height: 45vh; height: 45dvh; }
   }
   .editor .cm-editor { min-height: 0; height: 100%; }
+  .editor .cm-editor[hidden] { display: none !important; }
+  #outputError[hidden] { display: none; }
+  #outputError {
+    background: var(--editor-bg, var(--panel));
+    margin: 0; padding: 12px; min-height: 0; overflow: auto;
+    font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
   .editor .cm-scroller { overflow: auto; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
   .editor .cm-content { padding: 10px 0; }
   .editor .cm-line { padding: 0 12px; }
@@ -125,8 +133,8 @@
   #diagnosticsToggle:not([hidden]) { display: flex; align-items: center; gap: 8px; }
   .diagnostic-count:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
   .diagnostic-count svg { width: 16px; height: 16px; }
-  #errorCount svg, .msg.err svg { color: var(--err); }
-  #warningCount svg, .msg.warn svg { color: var(--warn); }
+  #outputError svg { color: var(--err); }
+  #warningCount svg, #messages svg { color: var(--warn); }
   #messages {
     position: absolute; top: 100%; right: 12px; z-index: 1;
     width: min(560px, calc(100% - 24px)); max-height: 40vh; overflow: auto;
@@ -198,24 +206,6 @@
         <div id="status" role="status">Starting…</div>
         <div class="pane-actions">
           <button id="diagnosticsToggle" type="button" aria-controls="messages" aria-expanded="false" hidden>
-            <span id="errorCount" class="diagnostic-count" aria-hidden="true" hidden>
-              <svg aria-hidden="true"
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="m15 9-6 6" />
-                <path d="m9 9 6 6" />
-              </svg>
-              <span></span>
-            </span>
             <span id="warningCount" class="diagnostic-count" aria-hidden="true" hidden>
               <svg aria-hidden="true"
                 xmlns="http://www.w3.org/2000/svg"
@@ -254,7 +244,26 @@
         </div>
         <div id="messages" hidden></div>
       </div>
-      <div class="editor" id="out"></div>
+      <div class="editor" id="out">
+        <div id="outputError" class="msg" hidden>
+          <svg aria-hidden="true"
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="10" />
+            <path d="m15 9-6 6" />
+            <path d="m9 9 6 6" />
+          </svg>
+          <span id="outputErrorText"></span>
+        </div>
+      </div>
     </div>
   </div>
 </main>
@@ -409,33 +418,25 @@ document.addEventListener("click", (event) => {
   }
 }, {capture: true});
 
-function showMessages(items) {
-  const box = $("messages");
-  box.replaceChildren(...items.map(({ kind, text }) => {
-    const div = document.createElement("div");
-    div.className = "msg " + kind;
-    const isError = kind === "err";
-    const icon = $(isError ? "errorCount" : "warningCount").querySelector("svg").cloneNode(true);
-    icon.removeAttribute("aria-hidden");
-    icon.setAttribute("role", "img");
-    icon.setAttribute("aria-label", isError ? "Error" : "Warning");
-    const message = document.createElement("span");
-    message.textContent = text;
-    div.append(icon, message);
-    return div;
+function showWarnings(warnings) {
+  const group = $("warningCount");
+  const icon = group.querySelector("svg");
+  $("messages").replaceChildren(...warnings.map(({ line, message }) => {
+    const row = document.createElement("div");
+    row.className = "msg";
+    const text = document.createElement("span");
+    text.textContent = line ? "Line " + line + ": " + message : message;
+    row.append(icon.cloneNode(true), text);
+    return row;
   }));
-  const errors = items.filter(({ kind }) => kind === "err").length;
-  const warnings = items.length - errors;
-  const label = [errors && errors + (errors === 1 ? " error" : " errors"), warnings && warnings + (warnings === 1 ? " warning" : " warnings")].filter(Boolean).join(", ");
-  diagnosticsToggle.hidden = items.length === 0;
+  const count = warnings.length;
+  const label = count + (count === 1 ? " warning" : " warnings");
+  diagnosticsToggle.hidden = count === 0;
   diagnosticsToggle.setAttribute("aria-label", label);
   diagnosticsToggle.title = label;
-  for (const [id, count] of [["errorCount", errors], ["warningCount", warnings]]) {
-    const group = $(id);
-    group.hidden = count === 0;
-    group.lastElementChild.textContent = String(count);
-  }
-  setDiagnosticsOpen(items.length > 0 && !$("messages").hidden);
+  group.hidden = count === 0;
+  group.lastElementChild.textContent = String(count);
+  setDiagnosticsOpen(count > 0 && !$("messages").hidden);
 }
 
 function request() {
@@ -451,9 +452,22 @@ function request() {
   });
 }
 
+function showOutput(cpp, error = "") {
+  const outputError = $("outputError");
+  $("outputErrorText").textContent = error;
+  outputError.hidden = !error;
+  outputEditor.dom.hidden = Boolean(error);
+  outputEditor.dispatch({changes: {from: 0, to: outputEditor.state.doc.length, insert: cpp}});
+  $("copy").disabled = $("download").disabled = !cpp;
+}
+
 worker.onmessage = (ev) => {
   const m = ev.data;
-  if (m.type === "status") { setStatus(m.text); return; }
+  if (m.type === "status") {
+    if (m.failed) showOutput("", m.text);
+    setStatus(m.text);
+    return;
+  }
   if (m.type === "ready") {
     ready = true;
     $("convert").disabled = false;
@@ -462,17 +476,15 @@ worker.onmessage = (ev) => {
     return;
   }
   if (m.type !== "result" || m.id !== latest) return; // 古い結果は、捨てる
-  const items = m.warnings.map((w) => ({ kind: "warn", text: (w.line ? "Line " + w.line + ": " : "") + w.message }));
   if (m.error) {
-    items.push({ kind: "err", text: m.error });
+    showOutput("", m.error);
     setStatus("Conversion failed (" + Math.round(m.ms) + " ms)");
   } else {
-    outputEditor.dispatch({changes: {from: 0, to: outputEditor.state.doc.length, insert: m.cpp}});
+    showOutput(m.cpp);
     const lines = m.cpp.split("\n").length - 1;
     setStatus(lines + " lines, " + Math.round(new Blob([m.cpp]).size / 1024) + " KB (" + Math.round(m.ms) + " ms)");
   }
-  showMessages(items);
-  $("copy").disabled = $("download").disabled = outputEditor.state.doc.length === 0;
+  showWarnings(m.warnings);
 };
 
 $("convert").onclick = request;
