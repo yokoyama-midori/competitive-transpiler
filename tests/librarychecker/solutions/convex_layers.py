@@ -1,98 +1,85 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/convex_layers
 import sys
+from bisect import bisect_right
 
-data = sys.stdin.buffer.read().split()
-n = int(data[0])
-xs = [int(data[1 + 2 * i]) for i in range(n)]
-ys = [int(data[2 + 2 * i]) for i in range(n)]
-# (x, y) の昇順に並べる。位置 j は、並べたあとの番号
-order = sorted(range(n), key=lambda i: (xs[i], ys[i]))
-px = [xs[i] for i in order]
-py = [ys[i] for i in order]
+tokens = list(map(int, sys.stdin.buffer.read().split()))
+n = tokens[0]
+order = sorted(range(n), key=lambda i: (tokens[1 + 2 * i], tokens[2 + 2 * i]))
+px = [tokens[1 + 2 * i] for i in order]
+py = [tokens[2 + 2 * i] for i in order]
 
 
-def boundary(pl):
-    # 位置の列 pl（(x, y) の昇順）の点の凸包の、辺上も含む境界の点（昇順で、重複なし）
-    m = len(pl)
-    if m <= 2:
-        return pl[:]
-    x_min = px[pl[0]]
-    x_max = px[pl[m - 1]]
-    lo = []
-    for j in pl:
-        if len(lo) > 0 and px[lo[-1]] == px[j]:
-            continue
-        while len(lo) >= 2:
-            a = lo[-2]
-            b = lo[-1]
-            if (px[b] - px[a]) * (py[j] - py[a]) - (py[b] - py[a]) * (px[j] - px[a]) < 0:
-                lo.pop()
-            else:
+def cross(a, b, c):
+    return (px[b] - px[a]) * (py[c] - py[a]) - (py[b] - py[a]) * (px[c] - px[a])
+
+
+def chain(points, lower, strict):
+    result = []
+    for p in points:
+        while len(result) >= 2:
+            turn = cross(result[-2], result[-1], p)
+            if turn == 0:
+                if not strict:
+                    break
+            elif (turn > 0) == lower:
                 break
-        lo.append(j)
-    up = []
-    for t in range(m - 1, -1, -1):
-        j = pl[t]
-        if len(up) > 0 and px[up[-1]] == px[j]:
-            continue
-        while len(up) >= 2:
-            a = up[-2]
-            b = up[-1]
-            if (px[b] - px[a]) * (py[j] - py[a]) - (py[b] - py[a]) * (px[j] - px[a]) < 0:
-                up.pop()
-            else:
-                break
-        up.append(j)
-    mark = {}
-    for j in lo:
-        mark[j] = 1
-    for j in up:
-        mark[j] = 1
-    t = 0
-    while t < m and px[pl[t]] == x_min:
-        mark[pl[t]] = 1
-        t += 1
-    t = m - 1
-    while t >= 0 and px[pl[t]] == x_max:
-        mark[pl[t]] = 1
-        t -= 1
-    res = []
-    for j in pl:
-        if j in mark:
-            res.append(j)
-    return res
+            result.pop()
+        result.append(p)
+    return result
 
 
-B = 512
-num_blocks = (n + B - 1) // B
-alive = [True] * n
-cand = []
-for b in range(num_blocks):
-    lo_pos = b * B
-    hi_pos = min(n, lo_pos + B)
-    cand.append(boundary(list(range(lo_pos, hi_pos))))
+def block_vertices(points):
+    # Only corners are needed to find the global hull. Other boundary points
+    # are recovered from the original points in each block that touches it.
+    if len(points) < 3:
+        return points
+    return sorted(set(chain(points, True, True)) | set(chain(points, False, True)))
+
+
+def on_chain(p, vertices, i):
+    if i < 0:
+        return False
+    a = vertices[i]
+    if a == p:
+        return True
+    if i + 1 >= len(vertices):
+        return False
+    return cross(a, vertices[i + 1], p) == 0
+
+block_size = 512
+blocks = [list(range(i, min(i + block_size, n))) for i in range(0, n, block_size)]
+corners = [block_vertices(points) for points in blocks]
+active_blocks = list(range(len(blocks)))
 layer = [0] * n
-remaining = n
-k = 0
-while remaining > 0:
-    k += 1
-    allc = []
-    for b in range(num_blocks):
-        for j in cand[b]:
-            allc.append(j)
-    bd = boundary(allc)
-    dirty = {}
-    for j in bd:
-        alive[j] = False
-        layer[order[j]] = k
-        dirty[j // B] = 1
-    remaining -= len(bd)
-    for b in dirty:
-        lo_pos = b * B
-        hi_pos = min(n, lo_pos + B)
-        pl = []
-        for j in range(lo_pos, hi_pos):
-            if alive[j]:
-                pl.append(j)
-        cand[b] = boundary(pl)
+unassigned = n
+depth = 0
+while unassigned:
+    depth += 1
+    candidates = [p for b in active_blocks for p in corners[b]]
+    lower = chain(candidates, True, False)
+    upper = chain(candidates, False, False)
+    touched = set()
+    for p in lower:
+        touched.add(p // block_size)
+    for p in upper:
+        touched.add(p // block_size)
+    for b in touched:
+        points = blocks[b]
+        # Walk the global hull edges as the block's point indices increase.
+        low = bisect_right(lower, points[0]) - 1
+        high = bisect_right(upper, points[0]) - 1
+        remaining = []
+        for p in points:
+            while low + 1 < len(lower) and lower[low + 1] <= p:
+                low += 1
+            while high + 1 < len(upper) and upper[high + 1] <= p:
+                high += 1
+            if on_chain(p, lower, low) or on_chain(p, upper, high):
+                layer[order[p]] = depth
+                unassigned -= 1
+            else:
+                remaining.append(p)
+        blocks[b] = remaining
+        corners[b] = block_vertices(remaining)
+    active_blocks = [b for b in active_blocks if len(blocks[b]) > 0]
 print("\n".join(map(str, layer)))
