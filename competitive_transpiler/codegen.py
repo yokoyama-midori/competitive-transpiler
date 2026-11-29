@@ -2257,6 +2257,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 isinstance(f, ast.Name) and (self.inf.native_path(f, self.scope) or "").startswith("operator.")):
             return self.method_callable_code(f, nargs)  # operator.add、from operator import add の add
         assert isinstance(f, ast.Name)
+        if self.inf.var_of(f, self.scope) is not None:
+            return self.cg(f)
         if self.inf.native_path(f, self.scope) in LIBS.value_funcs:
             return LIBS.value_funcs[self.inf.native_path(f, self.scope)][1]
         if f.id in ("max", "min") and nargs == 2:

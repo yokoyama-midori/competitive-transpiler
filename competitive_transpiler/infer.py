@@ -2233,23 +2233,26 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError("関数の値の呼び出しは、位置引数のみ対応しています", e.lineno)
         ft = self.ty(e.func, scope)
         arg_types = [self.ty(a, scope) for a in e.args]
+        return self.callable_value_ret(e.func, ft, arg_types, scope, e)
+
+    def callable_value_ret(self, func: ast.expr, ft: Type, arg_types: list[Type], scope: Scope, node: ast.AST) -> Type:
         if ft == BOTTOM:  # 関数の値が、まだ決まっていない
-            self.refine(e.func, TFunc(frozenset(), tuple(arg_types)), scope)
+            self.refine(func, TFunc(frozenset(), tuple(arg_types)), scope)
             return BOTTOM
         if not isinstance(ft, TFunc):
-            raise CompileError(f"関数ではない値（{ft}）は呼べません", e.lineno)
+            raise CompileError(f"関数ではない値（{ft}）は呼べません", getattr(node, "lineno", None))
         if ft.params is not None and len(ft.params) != len(arg_types):
-            raise CompileError(f"関数の引数は {len(ft.params)} 個ですが、{len(arg_types)} 個渡されています", e.lineno)
+            raise CompileError(f"関数の引数は {len(ft.params)} 個ですが、{len(arg_types)} 個渡されています", getattr(node, "lineno", None))
         ret = ft.ret
         for ref in ft.refs:
-            r = self.fn_ret(ref.node, arg_types, ref.scope, e)
+            r = self.fn_ret(ref.node, arg_types, ref.scope, node)
             if not self.final:
-                self.note_ref_call(ref, arg_types, r, e)
+                self.note_ref_call(ref, arg_types, r, node)
             try:
-                ret = join(ret, r, self.lossy_cb(e, "関数の値の戻り値"))
+                ret = join(ret, r, self.lossy_cb(node, "関数の値の戻り値"))
             except JoinError:
-                raise CompileError(f"関数の値の戻り値の型が、関数ごとに異なります: {ret} と {r}", e.lineno)
-        self.refine(e.func, TFunc(frozenset(), tuple(arg_types), ret), scope)
+                raise CompileError(f"関数の値の戻り値の型が、関数ごとに異なります: {ret} と {r}", getattr(node, "lineno", None))
+        self.refine(func, TFunc(frozenset(), tuple(arg_types), ret), scope)
         return ret
 
     def note_ref_call(self, ref: FuncRef, args: list[Type], ret: Type, node: ast.AST) -> None:
@@ -2437,6 +2440,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         """関数 f（lambda、組み込み関数、def で定義した関数）を、arg_types の引数で呼んだときの戻り値の型。"""
         if isinstance(f, ast.Lambda):
             return self.lambda_ty(f, arg_types, scope)
+        if isinstance(f, ast.Name) and self.var_of(f, scope) is not None:
+            return self.callable_value_ret(f, self.ty(f, scope), arg_types, scope, node)
         if self.is_cmp_key(f, scope):
             if len(arg_types) != 1:
                 raise CompileError("cmp_to_key は、要素 1 個のキーとして使います", node.lineno)  # type: ignore[attr-defined]
