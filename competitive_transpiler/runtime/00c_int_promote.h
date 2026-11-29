@@ -179,6 +179,29 @@ __attribute__((always_inline)) inline Int Mod(const Int& a, const Int& b) {
   if (b.is_zero()) Fatal("ZeroDivisionError", "integer modulo by zero");
   return a % b;
 }
+template <bool ProductFits = false>
+inline Int MulMod(const Int& a, const Int& b, const Int& modulus) {
+  if (modulus.is_zero()) Fatal("ZeroDivisionError", "integer modulo by zero");
+  if (a.fits_i64() && b.fits_i64() && modulus.fits_i64()) {
+    const int64_t x = a.to_i64();
+    const int64_t y = b.to_i64();
+    const int64_t m = modulus.to_i64();
+    if (m == -1) return 0;
+    int64_t product;
+    int64_t remainder;
+    if constexpr (ProductFits) {
+      remainder = (x * y) % m;
+    } else if (!__builtin_mul_overflow(x, y, &product)) {
+      remainder = product % m;
+    } else {
+      remainder = static_cast<int64_t>((static_cast<__int128>(x) * y) % m);
+    }
+    if (remainder != 0 && ((remainder < 0) != (m < 0))) remainder += m;
+    return remainder;
+  }
+  return (a * b) % modulus;
+}
+
 inline Int IntPow(const Int& base, const Int& exp) {
   if (exp.sign() < 0)
     Fatal("ValueError",

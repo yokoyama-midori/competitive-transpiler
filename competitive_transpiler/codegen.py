@@ -1409,11 +1409,36 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"(~{self.as_int(x, t)})"
         raise CompileError("未対応の単項演算です", e.lineno)
 
+    def int_bounds(self, e: ast.expr) -> tuple[int, int] | None:
+        constant = self.const_int_of(e)
+        if constant is not None:
+            return constant, constant
+        if (isinstance(e, ast.BinOp) and isinstance(e.op, ast.Mod)
+                and self.type_of(e.left) == INT and self.type_of(e.right) == INT):
+            divisor = self.const_int_of(e.right)
+            if divisor:
+                return (0, divisor - 1) if divisor > 0 else (divisor + 1, 0)
+        return None
+
     def cg_BinOp(self, e: ast.BinOp, expected) -> str:
         if id(e) in self.inf.percent_plans:
             return self.percent_code(e)
         if id(e) in self.inf.none_binops:  # None を被演算子に持つ演算: 両辺を評価してから、TypeError
             return f"rt::OperandError({self.cg(e.left)}, {self.cg(e.right)}, {cpp_str(self.inf.none_binops[id(e)])})"
+        if self.int_overflow == "promote" and isinstance(e.op, ast.Mod):
+            product = e.left
+            if isinstance(product, ast.BinOp) and isinstance(product.op, ast.Mult):
+                operands = [product.left, product.right, e.right]
+                if all(self.type_of(operand) == INT for operand in operands):
+                    left = self.int_bounds(product.left)
+                    right = self.int_bounds(product.right)
+                    fn = "rt::MulMod"
+                    if left is not None and right is not None:
+                        endpoints = [a * b for a in left for b in right]
+                        if -(1 << 63) <= min(endpoints) and max(endpoints) < (1 << 63):
+                            fn += "<true>"
+                    return self.ordered(operands, [self.cg(operand) for operand in operands],
+                                        lambda c: f"{fn}({', '.join(c)})")
         if self.int_overflow == "promote" and isinstance(e.op, (ast.FloorDiv, ast.Mod)):
             k = self.const_int_of(e.right)
             if k is not None and k != 0 and self.type_of(e.left) == INT and self.type_of(e.right) == INT:
