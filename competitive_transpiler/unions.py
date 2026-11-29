@@ -155,7 +155,7 @@ class UnionInfer:
                 cands = [e.args[0]]
         elif isinstance(e, ast.Subscript):
             cands = [e.value]
-        elif isinstance(e, ast.Attribute) and isinstance(e.ctx, ast.Load) and not self.is_type_name(e) and self.native_path(e, scope) is None \
+        elif isinstance(e, ast.Attribute) and isinstance(e.ctx, ast.Load) and self.native_path(e, scope) is None \
                 and self.class_ref(e.value, scope) is None and not (  # type: ignore[attr-defined]
                     isinstance(e.value, ast.Name) and self.var_of(e.value, scope) is None):  # type: ignore[attr-defined]
             cands = [e.value]

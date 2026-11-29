@@ -22,7 +22,7 @@ MODULE_PATHS = {"atexit", "builtins", "sys", "sys.stdin", "sys.stdout", "sys.std
 BUILTINS = {
     "print", "input", "pow", "repr", "ord", "chr", "format", "filter", "tuple", "hash", "iter", "next", "divmod", "__nn", "bin", "oct", "hex", "int", "float", "str", "bool", "len", "abs", "round", "min", "max", "sum",
     "sorted", "reversed", "list", "range", "any", "all", "map", "enumerate", "zip",
-    "set", "dict", "isinstance", "bytearray", "bytes", "ascii", "slice", "callable", "__type_is",
+    "set", "dict", "isinstance", "bytearray", "bytes", "ascii", "slice", "callable", "type", "__type_is",
 }
 
 

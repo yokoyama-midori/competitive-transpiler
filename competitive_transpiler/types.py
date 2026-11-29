@@ -228,6 +228,7 @@ FLOAT = TPrim("float")
 BOOL = TPrim("bool")
 STR = TPrim("str")
 NONE = TPrim("None")
+CLASS_REF = TOpaque("class reference", "rt::ClassRef")
 EXC = TPrim("Exception")  # 例外のインスタンス（C++ では rt::PyException。`except E as e` の e など）
 BYTES = TPrim("bytes")  # bytes（C++ では rt::Bytes。std::string を継承し、添字と反復は int、repr は b'...'）
 FRACTION = TPrim("Fraction")  # fractions.Fraction（C++ では rt::Fraction。分子と分母は 64 ビット）

@@ -1,7 +1,7 @@
 """`type(x)` の比較の、書き換え（AST）。
 
 `type(x) is T`、`type(x) == T`、`type(x) is not T`、`type(x) != T`（T の側が左でもよい）を、`__type_is(x, T)`（と、その `not`）にする。
-`type(x)` の値そのものは、型の値として扱えないので、この比較の形だけに対応する。
+Only comparisons against statically named classes use this narrowing pass.
 isinstance と違い、型が完全に一致するときだけ真になる（`type(True) is int` は偽、派生クラスの値は、基底クラスでは偽）。
 ユーザーが `type` という名前を定義しているときは、書き換えない。
 """
@@ -19,14 +19,20 @@ def is_type_call(e: ast.expr) -> bool:
 
 
 class Rewrite(ast.NodeTransformer):
+    def __init__(self, known_types: set[str]) -> None:
+        self.known_types = known_types
+
+    def is_known_type(self, node: ast.expr) -> bool:
+        return isinstance(node, ast.Name) and node.id in self.known_types
+
     def visit_Compare(self, node: ast.Compare) -> ast.AST:
         self.generic_visit(node)
         if len(node.ops) != 1 or not isinstance(node.ops[0], (ast.Is, ast.Eq, ast.IsNot, ast.NotEq)):
             return node
         left, right = node.left, node.comparators[0]
-        if is_type_call(left) and isinstance(right, (ast.Name, ast.Attribute)):
+        if is_type_call(left) and self.is_known_type(right):
             subject, target = left.args[0], right  # type: ignore[attr-defined]
-        elif is_type_call(right) and isinstance(left, (ast.Name, ast.Attribute)):
+        elif is_type_call(right) and self.is_known_type(left):
             subject, target = right.args[0], left  # type: ignore[attr-defined]
         else:
             return node
@@ -42,6 +48,8 @@ def rewrite_type_checks(tree: ast.Module) -> ast.Module:
         return tree
     if not any(is_type_call(n) for n in ast.walk(tree)):
         return tree
-    tree = Rewrite().visit(tree)
+    names = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes"}
+    names.update(node.name for node in tree.body if isinstance(node, ast.ClassDef))
+    tree = Rewrite(names).visit(tree)
     ast.fix_missing_locations(tree)
     return tree

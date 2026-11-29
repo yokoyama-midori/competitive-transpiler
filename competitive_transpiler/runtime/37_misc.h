@@ -42,6 +42,13 @@ List<T> StarRest(const List<T>& list, Idx before, Idx after) {
   return result;
 }
 
+inline void CheckStarArgumentCount(size_t count, size_t required, bool exact) {
+  if (count < required)
+    Fatal("TypeError", "missing required positional arguments");
+  if (exact && count > required)
+    Fatal("TypeError", "too many positional arguments");
+}
+
 inline int64_t BitLength(Idx x) {
   uint64_t u = x < 0 ? 0 - static_cast<uint64_t>(x) : static_cast<uint64_t>(x);
   return u == 0 ? 0 : 64 - __builtin_clzll(u);

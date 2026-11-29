@@ -24,7 +24,6 @@ from .iowrap import rewrite_io
 from .lambda_def import rewrite_lambda_assignments
 from .match_desugar import desugar_match
 from .method_alias import alias_class_methods
-from .star_args import hoist_star_args
 from .redefined import rewrite_redefined_functions
 from .typechecks import rewrite_type_checks
 from .with_open import rewrite_with_open
@@ -69,9 +68,6 @@ PASSES: list[Pass] = [
     Pass("alias_class_methods", lambda t, g, f: alias_class_methods(t),
          "なし",
          "class 本体の `別名 = メソッド名`（前に定義されたメソッド）は、そのメソッドの複製（別名の def）になっている"),
-    Pass("hoist_star_args", lambda t, g, f: hoist_star_args(t, g),
-         "なし。式文、代入、return、if の条件、for の反復する式にある呼び出しだけを扱う",
-         "`f(*式)` の、副作用を持ちうる式は、先に評価して一時変数に入れている（式の評価の順序が変わらないときだけ）"),
     Pass("drop_unused_lambdas", lambda t, g, f: drop_unused_lambdas(t),
          "なし",
          "どこからも読まれない `名前 = lambda ...`（既定値なし。クラス本体は除く）の代入は、取り除かれている"),

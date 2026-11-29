@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 
-from .calls import BUILTIN, CLASS, EXCEPTION, NATIVE, OPEN_STDIN, SUPER, USER, VALUE
+from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
 from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
@@ -16,7 +16,7 @@ from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
 from .infer import FuncInfo, Infer, Scope, Var, is_main_guard, supports_text_stream_identity
 from .types import (
-    TArray, TQueue, BOOL, BOTTOM, BYTES, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt,
+    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -135,7 +135,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.in_handler = 0  # except の本体の入れ子の深さ（引数のない raise の検査）
         self.break_flags: list[str | None] = []  # 外側のループごとの、break を記録する変数（else がなければ None）
         self.tmp = 0
-        self.exit_receivers: dict[int, str] = {}
+        self.expr_overrides: dict[int, str] = {}
 
     # ------------------------------------------------------------ 補助
     def new_tmp(self, prefix: str = "t") -> str:
@@ -1163,15 +1163,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "型注釈を付けるか、空のコンテナを使う前に要素を入れてください）", getattr(node, "lineno", None))
 
     def cg(self, e: ast.expr, expected: Type | None = None) -> str:
-        if id(e) in self.exit_receivers:
-            return self.exit_receivers[id(e)]
         m = getattr(self, "cg_" + type(e).__name__, None)
         if m is None:
             raise CompileError(f"未対応の式: {type(e).__name__}", getattr(e, "lineno", None))
         if expected is not None:
             self.check_flow(e, expected)
         ud = self.inf.union_memo.get(id(e)) if self.inf.union_seen else None
-        if self.inf.union_seen and id(e) in self.inf.chain_lowered:  # ユニオン型を含む、連鎖した比較
+        if id(e) in self.expr_overrides:
+            code = self.expr_overrides[id(e)]
+        elif self.inf.union_seen and id(e) in self.inf.chain_lowered:  # ユニオン型を含む、連鎖した比較
             code = self.cg(self.inf.chain_lowered[id(e)], expected)
         elif ud is not None:  # ユニオン型の被演算子を持つ操作は、arm ごとのコードへ、実行時に振り分ける
             code = self.cg_dispatch(ud[1], expected, False)  # type: ignore[arg-type]
@@ -1249,6 +1249,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         raise CompileError("未対応の定数です", e.lineno)
 
     def cg_Name(self, e: ast.Name, expected) -> str:
+        builtin_class = self.inf.builtin_class_refs.get(id(e))
+        if builtin_class is not None:
+            return f'rt::ClassRef{{"{builtin_class}"}}'
         if self.inf.var_of(e, self.scope) is None:
             path = self.inf.native_path(e, self.scope)
             if path in CONSTS:
@@ -1256,6 +1259,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             value = self.native_func_value(path)
             if value is not None:
                 return value
+            if e.id in self.inf.classes:
+                return f'rt::ClassRef{{"{e.id}", true}}'
             return self.func_value_code(e, expected)  # 関数を値として使う
         return self.cname(self.lookup(e))
 
@@ -1279,21 +1284,46 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             result = result.replace(receiver, "stream", 1)
         return f"{ctype(ft)}([{capture}]({args}) {{ return {result}; }})"
 
+    def class_ref_value(self, code: str, ty: Type, node: ast.AST) -> str:
+        if isinstance(ty, TOpt):
+            value = self.new_tmp("object")
+            present = self.class_ref_value(f"*{value}", ty.inner, node)
+            return f'([&](const auto& {value}) {{ return {value} ? {present} : rt::ClassRef{{"NoneType"}}; }})({code})'
+        if isinstance(ty, TClass):
+            cls = self.inf.classes[ty.name]
+            name = "value->PyClassName()" if cls.base or cls.children else f'"{ty.name}"'
+            return f'([&](const auto& value) {{ return value ? rt::ClassRef{{{name}, true}} : rt::ClassRef{{"NoneType"}}; }})({code})'
+        if isinstance(ty, TUnion):
+            value = self.new_tmp("object")
+            cases = " ".join(
+                f"case {i}: return {self.class_ref_value(f'std::get<{i}>({value}.v)', arm, node)};"
+                for i, arm in enumerate(ty.arms))
+            return f"([&](const auto& {value}) {{ switch ({value}.v.index()) {{ {cases} }} __builtin_unreachable(); }})({code})"
+        if ty == EXC:
+            return f"rt::ClassRef{{({code}).type}}"
+        names = {TList: "list", TDict: "dict", TSet: "set", TTuple: "tuple", TVTuple: "tuple", TDeque: "deque"}
+        if isinstance(ty, TArray):
+            name = ty.code if ty.code in ("range", "bytearray") else "array"
+        elif isinstance(ty, TDict) and ty.kind:
+            name = ty.kind
+        elif ty == CLASS_REF:
+            name = "type"
+        else:
+            name = self.BUILTIN_TYPE_NAMES.get(ty) or names.get(type(ty))
+        if name is None:
+            raise CompileError(f"Class references for {ty} are not supported", getattr(node, "lineno", None))
+        return f'((void)({code}), rt::ClassRef{{"{name}"}})'
+
     def cg_Attribute(self, e: ast.Attribute, expected) -> str:
-        if self.inf.is_type_name(e):  # type(x).__name__
-            arg = e.value.args[0]  # type: ignore[attr-defined]
-            t = unopt(self.type_of(arg))
-            if isinstance(t, TClass):
-                ci = self.inf.classes[t.name]
-                return f"rt::Str({self.obj_code(arg, '__class__')}->PyClassName())" if (ci.base or ci.children) \
-                    else f'rt::Str("{t.name}")'
-            if isinstance(t, TUnion):
-                return f"rt::Str(rt::UnionTypeName({self.cg(arg)}))"
-            names = {TList: "list", TDict: "dict", TSet: "set", TTuple: "tuple", TVTuple: "tuple", TDeque: "deque"}
-            name = self.BUILTIN_TYPE_NAMES.get(t) or next((n for k, n in names.items() if isinstance(t, k)), None)
-            if name is None:
-                raise CompileError(f"type({t}).__name__ は未対応です", e.lineno)
-            return f'((void)({self.cg(arg)}), rt::Str("{name}"))'
+        builtin_class = self.inf.builtin_class_refs.get(id(e))
+        if builtin_class is not None:
+            return f'rt::ClassRef{{"{builtin_class}"}}'
+        if e.attr == "__name__":
+            cls = self.inf.class_ref(e.value, self.scope)
+            if cls is not None and e.attr not in cls.class_vars:
+                return f'rt::Str("{cls.name}")'
+            if self.type_v(e.value) == CLASS_REF:
+                return f"({self.recv_code(e)}).name"
         path = self.inf.native_path(e, self.scope)
         if path in CONSTS:
             return CONSTS[path][1]
@@ -1302,6 +1332,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         value = self.native_func_value(path)
         if value is not None:
             return value
+        if e.attr == "__class__" and self.type_of(e) == CLASS_REF:
+            cls = self.class_of(e.value)
+            if cls is None or not any(e.attr in fields for fields in (cls.fields, cls.props, cls.class_vars, cls.methods)):
+                return self.class_ref_value(self.cg(e.value), self.type_of(e.value), e)
         if e.attr == "__next__" and isinstance(self.type_v(e.value), TIter):
             iterator = self.recv_code(e)
             return f"{ctype(self.type_of(e))}([iterator = {iterator}]() {{ return rt::Next(iterator); }})"
@@ -1504,6 +1538,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.Is, ast.IsNot)) and supports_text_stream_identity(at, bt):
                 symbol = "==" if isinstance(op, ast.Is) else "!="
                 return f"(rt::TextStreamIdentity({a}) {symbol} rt::TextStreamIdentity({b}))"
+            if isinstance(op, (ast.Is, ast.IsNot)) and unopt(at) == unopt(bt) == CLASS_REF:
+                symbol = "==" if isinstance(op, ast.Is) else "!="
+                return f"({a} {symbol} {b})"
+            if isinstance(op, (ast.Is, ast.IsNot)) and {at, bt} == {CLASS_REF, NONE}:
+                result = "false" if isinstance(op, ast.Is) else "true"
+                return f"(static_cast<void>({a}), static_cast<void>({b}), {result})"
             if (isinstance(unopt(at), TUnion) or isinstance(unopt(bt), TUnion)) and isinstance(op, (ast.Eq, ast.NotEq)) \
                     and at != NONE and bt != NONE:
                 eq = f"rt::UnionEq({a}, {b})" if isinstance(unopt(at), TUnion) else f"rt::UnionEq({b}, {a})"
@@ -1861,6 +1901,47 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if ud is not None:
             return self.cg_dispatch(ud[1], expected, as_stmt)  # type: ignore[arg-type]
         target = self.inf.resolve_call(e, self.scope)
+        if id(e) in self.inf.bound and e.args and isinstance(e.args[-1], ast.Starred):
+            return self.cg_star_call(e, target, as_stmt, expected)
+        return self.cg_resolved_call(e, target, as_stmt, expected)
+
+    def cg_star_call(self, e: ast.Call, target: CallTarget, as_stmt: bool, expected: Type | None) -> str:
+        star = e.args[-1]
+        assert isinstance(star, ast.Starred)
+        operands = list(e.args[:-1]) + [star.value] + [kw.value for kw in e.keywords]
+        if target.kind == METHOD and isinstance(e.func, ast.Attribute) and self.inf.class_ref(e.func.value, self.scope) is None:
+            operands.insert(0, e.func.value)
+
+        declarations = []
+        overrides = {}
+        for operand in operands:
+            name = self.new_tmp("arg")
+            declarations.append(f"auto {name} = {self.cg(operand)};")
+            if operand is star.value and len(e.args) > 1 and e.keywords and isinstance(unopt(self.type_of(operand)), TList):
+                # CPython extends a fresh positional-argument list before evaluating keywords.
+                sequence = name
+                if isinstance(self.type_of(operand), TOpt):
+                    sequence = self.unwrap(name, "TypeError", "argument after * must be iterable, not NoneType")
+                declarations.append(f"{name} = rt::ListCall({sequence});")
+            overrides[id(operand)] = name
+
+        count = self.inf.star_arg_counts.get(id(e))
+        if count is not None:
+            minimum, exact = count
+            sequence = overrides[id(star.value)]
+            if isinstance(self.type_of(star.value), TOpt):
+                sequence = self.unwrap(sequence, "TypeError", "argument after * must be iterable, not NoneType")
+            declarations.append(f"rt::CheckStarArgumentCount(({sequence}).size(), {minimum}, {str(exact).lower()});")
+
+        saved = self.expr_overrides
+        self.expr_overrides = saved | overrides
+        try:
+            call = self.cg_resolved_call(e, target, as_stmt, expected)
+        finally:
+            self.expr_overrides = saved
+        return "([&]() { " + " ".join(declarations) + f" return {call}; }})()"
+
+    def cg_resolved_call(self, e: ast.Call, target: CallTarget, as_stmt: bool, expected: Type | None) -> str:
         if target.kind == CLASS:
             return self.cg_class_new(target.ref, e)
         if target.kind == NATIVE:
@@ -2158,12 +2239,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     name = self.new_tmp("receiver")
                     capture = f"{name} = {self.obj_code(receiver, callback.attr)}" if self.class_of(receiver) \
                         else f"{name} = {self.cg(receiver)}"
-                    self.exit_receivers[id(receiver)] = name
+                    self.expr_overrides[id(receiver)] = name
             try:
                 body = self.cg_call(call, as_stmt=True)
             finally:
                 if receiver is not None:
-                    del self.exit_receivers[id(receiver)]
+                    del self.expr_overrides[id(receiver)]
             if self.inf.expr_types[id(call)] == NONE:
                 value = f"[{capture}]() {{ {body}; }}"
             else:
@@ -2468,6 +2549,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if self.inf.is_pure_ref(a[0]) or isinstance(a[0], ast.Name):
                 return r
             return f"(static_cast<void>({self.cg(a[0])}), {r})"
+        if name == "type":
+            return self.class_ref_value(self.cg(a[0]), self.type_of(a[0]), e)
         if name == "next" and isinstance(a[0], ast.GeneratorExp):
             return self.first_of_generator(e)
         if name == "dict" and a and isinstance(self.type_v(a[0]), TList) and not isinstance(self.type_v(a[0]), TDict):
