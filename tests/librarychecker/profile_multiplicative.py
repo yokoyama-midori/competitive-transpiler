@@ -1,5 +1,4 @@
-"""Measure the official max_00 case with three configurations on one runner."""
-import hashlib
+"""Measure the official max_00 case with four generated C++ variants on one runner."""
 import json
 import os
 from pathlib import Path
@@ -8,7 +7,6 @@ import statistics
 import subprocess
 import sys
 import time
-import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -18,8 +16,6 @@ NAME = "sum_of_multiplicative_function_large"
 # Official max.cpp at aecfa5165ff4cfc0cbbcf1312078f126c0775d8b, seed 0.
 INPUT = b"1\n10000000000000 192279222 156648748\n"
 EXPECTED = b"114263957"
-URL = "https://downloads.python.org/pypy/pypy3.11-v8.0.1-linux64.tar.gz"
-SHA256 = "706965bcf372752ba69dafd59d860e51bc2fadbb0f8a47cec3426125d7058ceb"
 
 
 def instrument(source, markers, stamp, report):
@@ -35,29 +31,25 @@ def main():
     summary = Path(os.environ["LC_SUMMARY"])
     work = summary.parent / "profile"
     work.mkdir(parents=True, exist_ok=True)
-    archive = work / "pypy.tar.gz"
-    with urllib.request.urlopen(URL, timeout=45) as reply:
-        data = reply.read()
-    if hashlib.sha256(data).hexdigest() != SHA256:
-        raise ValueError("Unexpected PyPy archive checksum")
-    archive.write_bytes(data)
-    subprocess.run(["tar", "-xzf", archive, "-C", work], check=True)
-    pypy = work / "pypy3.11-v8.0.1-linux64" / "bin" / "pypy3"
-    subprocess.run([pypy, "--version"], check=True)
-
-    py = work / "profile.py"
-    py.write_text("from time import perf_counter\n" + instrument(source.read_text(), (
-        ("    c_lo = [0]", None), ("    g_lo = [0]", "sieve"),
-        ("    ans = [(", "tables"), ("    out.append(", "dfs"),
-    ), "    stamp = perf_counter()\n",
-       lambda name: f"    print('{name}', perf_counter() - stamp, file=sys.stderr)\n"))
-    commands = {"PyPy": [pypy, py]}
-    for name, int_mode, bounds_mode in (
-        ("C++ check/check", "check", "check"), ("C++ wrap/off", "wrap", "off"),
+    commands = {}
+    original = compile_file(source, int_overflow="wrap", bounds_check="off")
+    old_mod = "if (r != 0 && ((r < 0) != (b < 0))) r += b;"
+    assert original.count(old_mod) == 1
+    for name, force_inline, simplify_mod in (
+        ("baseline", False, False),
+        ("inline_big_g", True, False),
+        ("mod_sign", False, True),
+        ("combined", True, True),
     ):
-        cpp = work / f"{int_mode}.cpp"
-        exe = work / int_mode
-        code = compile_file(source, int_overflow=int_mode, bounds_check=bounds_mode)
+        code = original
+        if force_inline:
+            assert code.count("rt::Int big_g(rt::Int v)") == 2
+            code = code.replace("rt::Int big_g(rt::Int v)",
+                                "__attribute__((always_inline)) inline rt::Int big_g(rt::Int v)")
+        if simplify_mod:
+            code = code.replace(old_mod, "if (b > 0 ? r < 0 : r > 0) r += b;")
+        cpp = work / f"{name}.cpp"
+        exe = work / name
         cpp.write_text("#include <chrono>\n" + instrument(code, (
             ("            c_lo = rt::Mul", None), ("            g_lo = rt::Mul", "sieve"),
             ("            ans = rt::MakeList", "tables"), ("            rt::Append(out", "dfs"),
@@ -68,8 +60,8 @@ def main():
         commands[name] = [exe]
 
     results = {name: [] for name in commands}
-    orders = [tuple(commands), tuple(list(commands)[1:] + list(commands)[:1]),
-              tuple(list(commands)[2:] + list(commands)[:2])]
+    order = tuple(commands)
+    orders = [order, order[::-1], order[2:] + order[:2]]
     for order in orders:
         for name in order:
             cpu = resource.getrusage(resource.RUSAGE_CHILDREN)
