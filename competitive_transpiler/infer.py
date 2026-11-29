@@ -20,7 +20,10 @@ from .classes import EXC_ALIASES, EXC_NAMES, SYMBOLS, ClassInfer
 from .strings import STR_SPECS, StrInfer
 from .unions import UnionInfer
 from .libs import LIBS
+from .iowrap import rebinds_standard_stream
 from .libs.file_lib import FILE
+from .libs.io_lib import STRINGIO
+from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS, TEXT_STREAM
 from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
 from .stdlib import (
@@ -320,10 +323,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.fn_arg_types: dict[int, Type] = {}  # operator.itemgetter(...) の呼び出し（id）-> 渡される値の型
         self.bound: dict[int, list[ast.expr]] = {}  # 呼び出し（id）-> 仮引数の並びに直した実引数（既定値を含む）
         self.os_calls: list[tuple[str, ast.Call]] = []  # os.read、os.write、os.close の呼び出し
+        self.rebinds_stdio = rebinds_standard_stream(tree)
         self.exit_callback_calls: dict[int, ast.Call] = {}
         self.used_libs: set[str] = set()  # 使った libs のライブラリ（出力するランタイムのファイルを決める）
         self.used_paths: dict[str, int] = {}  # 呼び出される標準ライブラリ、組み込み関数の名前 -> 最初の行番号
-        self.native: dict[str, str] = {"exit": "sys.exit", "quit": "sys.exit", "__zip_star": "builtins.zip_star", "__set_stdin": "sys.set_stdin", "__set_stdin_file": "sys.set_stdin_file",
+        self.native: dict[str, str] = {"exit": "sys.exit", "quit": "sys.exit", "__zip_star": "builtins.zip_star",
                                      "__dec_set_prec": "decimal.set_prec", "__dec_set_rounding": "decimal.set_rounding"}  # import や別名の代入で導入された名前 -> 標準ライブラリのパス（"math.sqrt" など）
         self.collect()
         self.split_variables()
@@ -540,6 +544,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         path = self.native_path(s.value, None)
         if path is None or not is_known(path) or path in DECORATOR_ONLY:
             return False
+        if self.rebinds_stdio and (path in STDIO_METHOD_RECEIVERS or path in STREAM_SLOTS):
+            return False
         for t in s.targets:  # `a = b = bisect_left` のような連鎖の代入も、すべて別名にする
             self.native[t.id] = path  # type: ignore[attr-defined]
         return True
@@ -566,7 +572,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.native[e.id]
         if isinstance(e, ast.Attribute):
             if isinstance(e.value, ast.Call) and self.is_open_stdin(e.value, scope):
-                base: str | None = "sys.stdin"
+                base: str | None = "sys.__stdin__"
             else:
                 base = self.native_path(e.value, scope)
             if base is not None and base in MODULE_PATHS:
@@ -869,6 +875,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             else:
                 raise CompileError(f"{t} は展開できません", target.lineno)
         elif isinstance(target, ast.Attribute):
+            if self.native_path(target, scope) in STREAM_SLOTS:
+                if unopt(t) not in (BOTTOM, NONE, FILE, STRINGIO, TEXT_STREAM):
+                    raise CompileError("Standard streams must be text streams or None", target.lineno)
+                return
             self.assign_attr(target, t, scope, node)
         elif isinstance(target, ast.Subscript):
             if isinstance(target.slice, ast.Slice):
@@ -2074,8 +2084,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return not (isinstance(a, ast.Name) and a.id in piped)
 
         used = self.used_paths
-        readers = [p for p in used if p in ("builtins.input", "builtins.open(0)", "sys.set_stdin", "sys.set_stdin_file")
-                   or p == "sys.stdin" or p.startswith("sys.stdin.")]
+        readers = [p for p in used if p in ("builtins.input", "builtins.open(0)", "sys.__stdin__")
+                   or p == "sys.stdin" or p.startswith(("sys.stdin.", "sys.__stdin__."))]
         writers = [p for p in used if p == "builtins.print" or p in ("pprint.pprint", "pprint.pp") or p == "sys.stdout" or p.startswith("sys.stdout.")
                    or p == "sys.stderr" or p.startswith("sys.stderr.")]
         for path, call in self.os_calls:
@@ -3015,8 +3025,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if k.arg == "file":
                 if self.native_path(k.value, scope) in ("sys.stdout", "sys.stderr"):
                     continue
-                if self.tyv(k.value, scope) != FILE:
-                    raise CompileError("print の file は sys.stdout、sys.stderr か、open で開いたファイルのみ対応しています", e.lineno)
+                if unopt(self.ty(k.value, scope)) not in (FILE, STRINGIO, TEXT_STREAM, NONE, BOTTOM):
+                    raise CompileError("print() file must be a text stream or None", e.lineno)
                 continue
             if k.arg == "flush":
                 self.ty(k.value, scope)

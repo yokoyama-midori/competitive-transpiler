@@ -11,7 +11,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_47_FILE_H_
 #include "00_prelude.h"
 #include "32_exceptions.h"
-#include "26_sys.h"
+#include "07_io.h"
 #include "38_os_fd.h"
 #include "31_bytes.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
@@ -182,40 +182,12 @@ inline void FileFlush(const File& f) {
   if (f->closed) FileClosedError();
 }
 
-// sys.stdin = f: the rest of the file becomes the standard input
-inline void SetStdinFile(const File& f) {
-  Str rest = FileRead(f);
-  SetStdin(rest);
-}
-
-// print(..., file=f)
-template <typename... Args>
-void Print(const File& f, const Str& sep, const Str& end, const Args&... args) {
-  std::string out;
-  bool first = true;
-  (
-      (void)[&] {
-        if (!first) out += sep;
-        first = false;
-        out += ToStr(args);
-      }(),
-      ...);
-  out += end;
-  FileWrite(f, out);
-}
-
-template <typename... Args>
-void PrintSpread(const File& f, const Str& sep, const Str& end,
-                 const Args&... args) {
-  std::vector<Str> parts;
-  (AppendPart(parts, args), ...);
-  std::string out;
-  for (size_t i = 0; i < parts.size(); ++i) {
-    if (i > 0) out += sep;
-    out += parts[i];
-  }
-  out += end;
-  FileWrite(f, out);
+inline TextStream TextStreamOf(const File& file) {
+  return std::make_shared<TextStreamOps>(TextStreamOps{
+      [file](StreamSize size) { return FileRead(file, size); },
+      [file](StreamSize size) { return FileReadline(file, size); },
+      [file](const Str& text) { return FileWrite(file, text); },
+      [file] { FileFlush(file); }});
 }
 
 }  // namespace pyrt

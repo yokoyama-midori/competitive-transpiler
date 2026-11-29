@@ -4,7 +4,7 @@
 衝突して、エラーなしで、CPython と異なる動作になる。そのため、最初に、構文木のすべての名前を集め、新しい名前は、必ず
 `NameGen.fresh` で作る（使われていない名前を返し、その名前を使用済みにする）。
 
-内部の目印として使う名前（`__nn`、`__zip_star`、`__set_stdin`）は、ユーザーのコードで使われていると、変換エラーにする。
+内部の目印として使う名前（`__nn`、`__zip_star`）は、ユーザーのコードで使われていると、変換エラーにする。
 """
 
 from __future__ import annotations
@@ -22,8 +22,6 @@ MARKERS: dict[str, tuple[str, str, str]] = {
     "__dec_set_prec": ("getcontext().prec = n（Decimal の精度）", "decctx.rewrite_decimal_context", "infer.native の decimal.set_prec（libs/decimal_lib.py）"),
     "__dec_set_rounding": ("getcontext().rounding = r（Decimal の丸め）", "decctx.rewrite_decimal_context", "infer.native の decimal.set_rounding（libs/decimal_lib.py）"),
     "__type_is": ("type(x) is T の比較（型が完全に一致するか）", "typechecks.rewrite_type_checks", "infer の bi___type_is と、codegen の type_is_code"),
-    "__set_stdin": ("sys.stdin = io.StringIO(x)（標準入力を文字列に差し替える）", "iowrap.rewrite_io", "infer.native の sys.set_stdin（stdlib.FUNCS）"),
-    "__set_stdin_file": ("sys.stdin = open(...)、sys.stdin = f（標準入力をファイルの残りに差し替える）", "iowrap.rewrite_io", "infer.native の sys.set_stdin_file（libs/file_lib.py）"),
 }
 RESERVED = set(MARKERS)
 

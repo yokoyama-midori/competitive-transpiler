@@ -5,6 +5,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_39_IO_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_39_IO_H_
 #include "00_prelude.h"
+#include "07_io.h"
 #include "32_exceptions.h"
 #include "31_bytes.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
@@ -157,6 +158,14 @@ class MemoryStream {
 
 using BytesIO = MemoryStream<Bytes, false>;
 using StringIO = MemoryStream<Str, true>;
+
+inline TextStream TextStreamOf(const StringIO& stream) {
+  return std::make_shared<TextStreamOps>(TextStreamOps{
+      [stream](StreamSize size) { return stream.Read(size); },
+      [stream](StreamSize size) { return stream.ReadLine(size); },
+      [stream](const Str& text) { return stream.Write(text); },
+      [stream] { stream.Flush(); }, [stream] { return stream.GetValue(); }});
+}
 
 }  // namespace pyrt
 

@@ -17,7 +17,6 @@ from .registry import INT_KIND, LIBS, OPT_INT_KIND, P, Kind, STR_KIND, _plain
 LIBS.module("builtins.open", runtime=("47_file",))
 
 FILE = LIBS.opaque_type("file", "rt::File")
-FILE_KIND = Kind("file", lambda t: t == FILE, _plain)
 LINES_KIND = Kind(
     "str の反復できる値",
     lambda t: t == BOTTOM or (isinstance(t, (TList, TSet, TDeque, TVTuple, TIter)) and t.elem in (STR, BOTTOM)),
@@ -59,5 +58,4 @@ LIBS.method(FILE, "flush", [], NONE, "rt::FileFlush({self})")
 LIBS.attr(FILE, "closed", BOOL, "({self})->closed")
 LIBS.attr(FILE, "name", STR, "({self})->name")
 LIBS.attr(FILE, "mode", STR, "({self})->mode")
-LIBS.func("sys.set_stdin_file", [P("f", FILE_KIND)], NONE, "rt::SetStdinFile({f})")  # sys.stdin = f（__set_stdin_file(f) に書き換える）
 LIBS.iterable(FILE, STR)  # for line in f、list(f) など

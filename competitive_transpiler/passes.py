@@ -90,7 +90,7 @@ PASSES: list[Pass] = [
          "`type(x) is T`、`type(x) == T` などの比較は、`__type_is(x, T)`（と、その `not`）になっている"),
     Pass("rewrite_io", lambda t, g, f: rewrite_io(t),
          "なし",
-         "`sys.stdin = io.StringIO(x)` は `__set_stdin(x)` に、使われない `io` の import は、取り除かれている"),
+         "Conditional self-assignments to sys.stdin are simplified, and unused io imports are removed."),
     Pass("rewrite_with_open", lambda t, g, f: rewrite_with_open(t, g),
          "なし",
          "すべての項目が `open(...)` の `with` 文は、`f = open(...)` と、`try`/`finally`（`f.close()`）になっている"),

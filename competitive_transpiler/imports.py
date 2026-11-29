@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 
+from .iowrap import rebinds_standard_stream
 from .scopes import bound_names, stmt_lists, walk_stmt_lists
 
 
@@ -89,12 +90,24 @@ def hoist_aliases(tree: ast.Module) -> ast.Module:
         elif isinstance(s, ast.ImportFrom) and not s.level:  # `from sys import stdin` の stdin のような、持ち込んだ名前
             modules |= {a.asname or a.name for a in s.names if a.name != "*"}
     split_alias_tuple_assignments(tree, modules)
+    dynamic_streams = rebinds_standard_stream(tree)
+    stream_aliases = {
+        alias.asname or alias.name for stmt in tree.body
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "sys" and not stmt.level
+        for alias in stmt.names if alias.name in ("stdin", "stdout")
+    }
     top = {id(s) for s in tree.body}
     groups: dict[str, list[tuple[ast.AST, ast.Assign]]] = {}
     for node, _, sub in walk_stmt_lists(tree):
         for s in sub:
             if (isinstance(s, ast.Assign) and id(s) not in top and len(s.targets) == 1
                     and isinstance(s.targets[0], ast.Name) and is_module_attr(s.value, modules)):
+                if dynamic_streams and any(
+                    (isinstance(part, ast.Attribute) and part.attr in ("stdin", "stdout"))
+                    or (isinstance(part, ast.Name) and part.id in stream_aliases)
+                    for part in ast.walk(s.value)
+                ):
+                    continue
                 groups.setdefault(s.targets[0].id, []).append((node, s))
     movable: list[ast.Assign] = []
     for name, items in groups.items():

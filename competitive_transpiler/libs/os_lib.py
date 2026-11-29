@@ -20,6 +20,7 @@ LIBS.attr(STAT, "st_size", INT, "({self}).st_size")
 LIBS.func("os.remove", [P("path", STR_KIND)], NONE, "rt::OsRemove({path})")
 LIBS.func("os.unlink", [P("path", STR_KIND)], NONE, "rt::OsRemove({path})")
 LIBS.func("os.getcwd", [], STR, "rt::OsGetcwd()")
+LIBS.const("os.devnull", STR, 'rt::Str("/dev/null")')
 
 # os.path（存在の確認は、C++ の実装が 26_sys.h で、名前から選ばれる。getsize と join は 38_os_fd.h）
 LIBS.module("os.path", runtime=("38_os_fd",))

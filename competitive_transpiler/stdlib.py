@@ -72,7 +72,6 @@ FUNCS: dict[str, tuple[int, int | None, str, Type, str]] = {
 # 定数: パス -> (型, C++ の式)
 CONSTS: dict[str, tuple[Type, str]] = {
     "os.environ": (TDict(STR, STR), "rt::Environ()"),
-    "sys.stdin": (TList(STR), "rt::ReadLines()"),  # sys.stdin を値として使う（for line in sys.stdin など）: 残りの行の list（open(0) と同じ）
 }
 CONSTS.update(LIBS.consts)
 

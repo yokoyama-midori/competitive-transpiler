@@ -10,6 +10,7 @@ from .flow import compatible, emitted, mismatch
 from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS
 from .classes import SYMBOLS, ClassCodegen
 from .libs import LIBS
+from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
@@ -562,6 +563,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(bt, TDict):
                 return bt.val
         if isinstance(t, ast.Attribute):
+            if self.inf.native_path(t, self.scope) in STREAM_SLOTS:
+                return None
             return self.class_attr_type(t)
         if isinstance(t, ast.Tuple) and not any(isinstance(x, ast.Starred) for x in t.elts):
             parts = [self.target_type(x) for x in t.elts]
@@ -677,6 +680,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 value = f"rt::ConvertList<{self.ct(v.ty.elem, node, ': リストの要素型')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
+            slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
+            if slot is not None:
+                self.em.emit(f"rt::{slot}() = rt::TextStreamOf({value});")
+                return
             if not self.assign_class_attr(target, value):
                 raise CompileError("未対応の代入先です", getattr(node, "lineno", None))
         elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Slice):
@@ -1260,10 +1267,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if spec is None or spec.callable_type is None:
             return None
         ft = spec.callable_type
-        names = {param.name: f"arg{i}" for i, param in enumerate(spec.params)}
-        args = ", ".join(f"{ctype(ty)} {name}" for ty, name in zip(ft.params or (), names.values()))
+        names = {param.name: f"arg{i}" if i < len(ft.params or ()) else param.default
+                 for i, param in enumerate(spec.params)}
+        args = ", ".join(f"{ctype(ty)} arg{i}" for i, ty in enumerate(ft.params or ()))
         result = spec.cpp.format_map(names)
-        return f"{ctype(ft)}([]({args}) {{ return {result}; }})"
+        receiver = STDIO_METHOD_RECEIVERS.get(path or "")
+        capture = ""
+        if receiver is not None:
+            attr = spec.path.rsplit(".", 1)[-1]
+            capture = f'stream = rt::BindTextStream({receiver}, "{attr}")'
+            result = result.replace(receiver, "stream", 1)
+        return f"{ctype(ft)}([{capture}]({args}) {{ return {result}; }})"
 
     def cg_Attribute(self, e: ast.Attribute, expected) -> str:
         if self.inf.is_type_name(e):  # type(x).__name__
@@ -1848,8 +1862,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return code
         if target.kind == OPEN_STDIN:
             if isinstance(e.args[0], ast.NamedExpr):  # open(x := 0): x に 0 を代入してから、標準入力を読む
-                return f"(static_cast<void>({self.cg(e.args[0])}), rt::ReadLines())"
-            return "rt::ReadLines()"
+                return f"(static_cast<void>({self.cg(e.args[0])}), rt::StreamReadlines(rt::OriginalStdin()))"
+            return "rt::StreamReadlines(rt::OriginalStdin())"
         if target.kind == USER:
             return self.cg_user_call(target.ref, e, as_stmt)
         if target.kind == BUILTIN:
@@ -2120,7 +2134,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_exit_callback(self, e: ast.Call) -> str:
         callback = e.args[0]
         call = self.inf.exit_callback_calls.get(id(e))
-        if isinstance(callback, ast.Lambda):
+        native_value = self.native_func_value(self.inf.native_path(callback, self.scope))
+        if native_value is not None:
+            value = native_value
+        elif isinstance(callback, ast.Lambda):
             value = self.callable_code(callback, 0, capture="")
         elif (call is None or (isinstance(callback, ast.Name) and self.inf.var_of(callback, self.scope) is not None)):
             value = self.cg(callback)
@@ -2494,16 +2511,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 s = kwmap.get("sep", 'rt::Str(" ")')
                 en = kwmap.get("end", 'rt::Str("\\n")')
                 fn = "rt::PrintSpread" if any(starred) else "rt::Print"
-                target = kwmap.get("file") or ("true" if stderr else "false")
-                call = f"{fn}({target}, {s}, {en}" + "".join(", " + c for c in cs[:n]) + ")"
+                target = ("rt::OriginalStderr()" if stderr else "rt::Stdout()")
+                if "file" in kwmap:
+                    target = f"rt::PrintStream(rt::TextStreamOf({kwmap['file']}))"
+                args = f"{s}, {en}" + "".join(", " + c for c in cs[:n])
                 if "flush" in kwmap:
-                    return f"({call}, rt::FlushIf(rt::Truth({kwmap['flush']})))"
-                return call
+                    flush = kwmap["flush"]
+                    return f"([&](const auto& output) {{ {fn}(output, {args}); " \
+                           f"rt::StreamFlushIf(output, rt::Truth({flush})); }})({target})"
+                return f"{fn}({target}, {args})"
 
             return self.ordered(exprs, codes + kwcodes, build)
         if name == "input":
             if a:  # プロンプトを、標準出力へ書いてから、1 行読む
-                return f"(rt::Write(rt::ToStr({self.cg(a[0])})), rt::Input())"
+                return f"rt::Input(rt::ToStr({self.cg(a[0])}))"
             return "rt::Input()"
         if name == "pow":
             if len(a) == 3:

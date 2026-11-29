@@ -1,11 +1,10 @@
 // ---------------------------------------------------------------------------
 // sys
 
-// sys.stdin.readline(): keeps the trailing newline; returns "" at EOF.
-// sys.stdin = io.StringIO(s): the standard input becomes the string s.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_26_SYS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_26_SYS_H_
 #include "00_prelude.h"
+#include "07_io.h"
 #include "17_str_methods.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
@@ -14,48 +13,7 @@
 
 namespace pyrt {
 
-inline void SetStdin(const Str& s) {
-  std::cin.rdbuf(new std::stringbuf(
-      s, std::ios_base::in));  // (not freed: it lives until the program ends)
-  std::cin.clear();
-}
-
-inline Str ReadLine() {
-  std::string line;
-  if (!std::getline(std::cin, line)) return "";
-  if (!std::cin.eof()) line += '\n';
-  return line;
-}
-
-// sys.stdin.read()
-inline Str ReadAll() {
-  return std::string(std::istreambuf_iterator<char>(std::cin),
-                     std::istreambuf_iterator<char>());
-}
-
-// sys.stdin.readlines()
-inline List<Str> ReadLines() {
-  List<Str> lines;
-  for (;;) {
-    Str line = ReadLine();
-    if (line.empty()) break;
-    lines.vec().push_back(line);
-  }
-  return lines;
-}
-
-// sys.stdout.write(s)
-inline int64_t Write(const Str& s) {
-  Out(s);
-  return static_cast<int64_t>(s.size());
-}
-
-inline void Flush() { std::fflush(stdout); }
 inline void FlushErr() { std::fflush(stderr); }
-
-inline void FlushIf(bool condition) {
-  if (condition) std::fflush(stdout);
-}
 
 // sys.stderr.write(s)
 inline int64_t WriteErr(const Str& s) {
