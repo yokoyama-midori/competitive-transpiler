@@ -24,21 +24,15 @@ namespace pyrt {
   Fatal("IndexError", message);
 }
 
-// The slow path: i is negative or not less than n.
-__attribute__((noinline, cold)) inline int64_t NormalizeIndexSlow(
-    int64_t i, int64_t n, const char* message) {
-  if (i < 0) i += n;
-  if (i < 0 || i >= n) IndexFail(message);
-  return i;
-}
-
 inline int64_t NormalizeIndex(int64_t i, int64_t n, const char* message) {
 #ifdef COMPETITIVE_TRANSPILER_NO_BOUNDS
   (void)message;
   return i < 0 ? i + n : i;
 #else
+  // Negative indices are common in stack-like list code.
+  if (i < 0) i += n;
   if (__builtin_expect(static_cast<uint64_t>(i) >= static_cast<uint64_t>(n), 0))
-    i = NormalizeIndexSlow(i, n, message);
+    IndexFail(message);
   return i;
 #endif
 }
