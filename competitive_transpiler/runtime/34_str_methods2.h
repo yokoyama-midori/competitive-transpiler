@@ -35,7 +35,8 @@ inline int64_t StrFind(const Str& s, const Str& sub, OptInt start, OptInt end) {
   return static_cast<int64_t>(pos);
 }
 
-inline int64_t StrRFind(const Str& s, const Str& sub, OptInt start, OptInt end) {
+inline int64_t StrRFind(const Str& s, const Str& sub, OptInt start,
+                        OptInt end) {
   int64_t st, en;
   ClampRange(static_cast<int64_t>(s.size()), start, end, &st, &en);
   const int64_t m = static_cast<int64_t>(sub.size());
@@ -45,19 +46,22 @@ inline int64_t StrRFind(const Str& s, const Str& sub, OptInt start, OptInt end) 
   return static_cast<int64_t>(pos);
 }
 
-inline int64_t StrIndex(const Str& s, const Str& sub, OptInt start, OptInt end) {
+inline int64_t StrIndex(const Str& s, const Str& sub, OptInt start,
+                        OptInt end) {
   const int64_t i = StrFind(s, sub, start, end);
   if (i < 0) Fatal("ValueError", "substring not found");
   return i;
 }
 
-inline int64_t StrRIndex(const Str& s, const Str& sub, OptInt start, OptInt end) {
+inline int64_t StrRIndex(const Str& s, const Str& sub, OptInt start,
+                         OptInt end) {
   const int64_t i = StrRFind(s, sub, start, end);
   if (i < 0) Fatal("ValueError", "substring not found");
   return i;
 }
 
-inline int64_t StrCount(const Str& s, const Str& sub, OptInt start, OptInt end) {
+inline int64_t StrCount(const Str& s, const Str& sub, OptInt start,
+                        OptInt end) {
   int64_t st, en;
   ClampRange(static_cast<int64_t>(s.size()), start, end, &st, &en);
   const int64_t m = static_cast<int64_t>(sub.size());
@@ -74,20 +78,24 @@ inline int64_t StrCount(const Str& s, const Str& sub, OptInt start, OptInt end) 
   return count;
 }
 
-inline bool StrStartsWith(const Str& s, const Str& prefix, OptInt start, OptInt end) {
+inline bool StrStartsWith(const Str& s, const Str& prefix, OptInt start,
+                          OptInt end) {
   int64_t st, en;
   ClampRange(static_cast<int64_t>(s.size()), start, end, &st, &en);
   const int64_t m = static_cast<int64_t>(prefix.size());
   if (en - st < m) return false;
-  return s.compare(static_cast<size_t>(st), static_cast<size_t>(m), prefix) == 0;
+  return s.compare(static_cast<size_t>(st), static_cast<size_t>(m), prefix) ==
+         0;
 }
 
-inline bool StrEndsWith(const Str& s, const Str& suffix, OptInt start, OptInt end) {
+inline bool StrEndsWith(const Str& s, const Str& suffix, OptInt start,
+                        OptInt end) {
   int64_t st, en;
   ClampRange(static_cast<int64_t>(s.size()), start, end, &st, &en);
   const int64_t m = static_cast<int64_t>(suffix.size());
   if (en - st < m) return false;
-  return s.compare(static_cast<size_t>(en - m), static_cast<size_t>(m), suffix) == 0;
+  return s.compare(static_cast<size_t>(en - m), static_cast<size_t>(m),
+                   suffix) == 0;
 }
 
 inline List<Str> AsStrList(const List<Str>& list) { return list; }
@@ -103,21 +111,24 @@ List<Str> AsStrList(const std::tuple<Ts...>& t) {
   return result;
 }
 
-inline bool StrStartsWithAny(const Str& s, const List<Str>& prefixes, OptInt start, OptInt end) {
+inline bool StrStartsWithAny(const Str& s, const List<Str>& prefixes,
+                             OptInt start, OptInt end) {
   for (const auto& p : prefixes.vec()) {
     if (StrStartsWith(s, p, start, end)) return true;
   }
   return false;
 }
 
-inline bool StrEndsWithAny(const Str& s, const List<Str>& suffixes, OptInt start, OptInt end) {
+inline bool StrEndsWithAny(const Str& s, const List<Str>& suffixes,
+                           OptInt start, OptInt end) {
   for (const auto& p : suffixes.vec()) {
     if (StrEndsWith(s, p, start, end)) return true;
   }
   return false;
 }
 
-// strip(chars) / lstrip(chars) / rstrip(chars); mode 0 = both, 1 = left, 2 = right.
+// strip(chars) / lstrip(chars) / rstrip(chars); mode 0 = both, 1 = left, 2 =
+// right.
 inline Str StripChars(const Str& s, const std::optional<Str>& chars, int mode) {
   if (!chars) return mode == 0 ? Strip(s) : mode == 1 ? LStrip(s) : RStrip(s);
   size_t b = 0;
@@ -132,7 +143,8 @@ inline Str StripChars(const Str& s, const std::optional<Str>& chars, int mode) {
 }
 
 // split(sep, maxsplit) with an explicit separator or whitespace (sep = None).
-inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep, Idx maxsplit) {
+inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep,
+                        Idx maxsplit) {
   List<Str> result;
   const size_t n = s.size();
   if (!sep) {
@@ -157,7 +169,8 @@ inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep, Idx maxspli
   size_t i = 0;
   int64_t count = 0;
   while (true) {
-    const size_t j = (maxsplit >= 0 && count >= maxsplit) ? std::string::npos : s.find(*sep, i);
+    const size_t j = (maxsplit >= 0 && count >= maxsplit) ? std::string::npos
+                                                          : s.find(*sep, i);
     if (j == std::string::npos) {
       result.vec().push_back(s.substr(i));
       break;
@@ -169,7 +182,8 @@ inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep, Idx maxspli
   return result;
 }
 
-inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep, Idx maxsplit) {
+inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep,
+                         Idx maxsplit) {
   std::vector<Str> parts;
   if (!sep) {
     size_t j = s.size();
@@ -192,9 +206,10 @@ inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep, Idx maxspl
     size_t end = s.size();
     int64_t count = 0;
     while (true) {
-      const size_t pos = (maxsplit >= 0 && count >= maxsplit || end < sep->size())
-                             ? std::string::npos
-                             : s.rfind(*sep, end - sep->size());
+      const size_t pos =
+          (maxsplit >= 0 && count >= maxsplit || end < sep->size())
+              ? std::string::npos
+              : s.rfind(*sep, end - sep->size());
       if (pos == std::string::npos) {
         parts.push_back(s.substr(0, end));
         break;
@@ -215,8 +230,8 @@ inline List<Str> SplitLines(const Str& s, bool keepends) {
   size_t i = 0;
   while (i < n) {
     size_t j = i;
-    while (j < n && s[j] != '\n' && s[j] != '\r' && s[j] != '\v' && s[j] != '\f' &&
-           s[j] != '\x1c' && s[j] != '\x1d' && s[j] != '\x1e') {
+    while (j < n && s[j] != '\n' && s[j] != '\r' && s[j] != '\v' &&
+           s[j] != '\f' && s[j] != '\x1c' && s[j] != '\x1d' && s[j] != '\x1e') {
       ++j;
     }
     size_t line_end = j;
@@ -275,13 +290,15 @@ inline Str ZFill(const Str& s, Idx width) {
   const int64_t n = static_cast<int64_t>(s.size());
   if (n >= width) return s;
   const Str zeros(static_cast<size_t>(width - n), '0');
-  if (!s.empty() && (s[0] == '+' || s[0] == '-')) return s.substr(0, 1) + zeros + s.substr(1);
+  if (!s.empty() && (s[0] == '+' || s[0] == '-'))
+    return s.substr(0, 1) + zeros + s.substr(1);
   return zeros + s;
 }
 
 // rjust (mode 0), ljust (mode 1), center (mode 2)
 inline Str Justify(const Str& s, Idx width, const Str& fill, int mode) {
-  if (fill.size() != 1) Fatal("TypeError", "The fill character must be exactly one character long");
+  if (fill.size() != 1)
+    Fatal("TypeError", "The fill character must be exactly one character long");
   const int64_t n = static_cast<int64_t>(s.size());
   if (n >= width) return s;
   const int64_t pad = width - n;
@@ -291,11 +308,14 @@ inline Str Justify(const Str& s, Idx width, const Str& fill, int mode) {
   } else if (mode == 2) {
     left = pad / 2 + (pad & width & 1);
   }
-  return Str(static_cast<size_t>(left), fill[0]) + s + Str(static_cast<size_t>(pad - left), fill[0]);
+  return Str(static_cast<size_t>(left), fill[0]) + s +
+         Str(static_cast<size_t>(pad - left), fill[0]);
 }
 
 inline Str RemovePrefix(const Str& s, const Str& prefix) {
-  return s.compare(0, prefix.size(), prefix) == 0 && s.size() >= prefix.size() ? s.substr(prefix.size()) : s;
+  return s.compare(0, prefix.size(), prefix) == 0 && s.size() >= prefix.size()
+             ? s.substr(prefix.size())
+             : s;
 }
 
 inline Str RemoveSuffix(const Str& s, const Str& suffix) {
@@ -305,11 +325,17 @@ inline Str RemoveSuffix(const Str& s, const Str& suffix) {
              : s;
 }
 
-inline bool IsAsciiAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+inline bool IsAsciiAlpha(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
 inline bool IsAsciiUpper(char c) { return c >= 'A' && c <= 'Z'; }
 inline bool IsAsciiLower(char c) { return c >= 'a' && c <= 'z'; }
-inline char AsciiUpper(char c) { return IsAsciiLower(c) ? static_cast<char>(c - 'a' + 'A') : c; }
-inline char AsciiLower(char c) { return IsAsciiUpper(c) ? static_cast<char>(c - 'A' + 'a') : c; }
+inline char AsciiUpper(char c) {
+  return IsAsciiLower(c) ? static_cast<char>(c - 'a' + 'A') : c;
+}
+inline char AsciiLower(char c) {
+  return IsAsciiUpper(c) ? static_cast<char>(c - 'A' + 'a') : c;
+}
 
 inline bool IsAlpha(const Str& s) {
   if (s.empty()) return false;
@@ -362,7 +388,8 @@ inline bool IsSpaceStr(const Str& s) {
 
 inline Str Capitalize(const Str& s) {
   Str r = s;
-  for (size_t i = 0; i < r.size(); ++i) r[i] = i == 0 ? AsciiUpper(r[i]) : AsciiLower(r[i]);
+  for (size_t i = 0; i < r.size(); ++i)
+    r[i] = i == 0 ? AsciiUpper(r[i]) : AsciiLower(r[i]);
   return r;
 }
 

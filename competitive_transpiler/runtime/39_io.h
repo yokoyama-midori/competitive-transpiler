@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
-// io.BytesIO and io.StringIO: an in-memory stream with a position. The handle is a reference (copies share the stream),
-// as a Python object is. A StringIO counts positions in bytes, because str is taken to be ASCII.
+// io.BytesIO and io.StringIO: an in-memory stream with a position. The handle
+// is a reference (copies share the stream), as a Python object is. A StringIO
+// counts positions in bytes, because str is taken to be ASCII.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_39_IO_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_39_IO_H_
 #include "00_prelude.h"
@@ -17,7 +18,9 @@ template <typename S, bool kText>
 class MemoryStream {
  public:
   MemoryStream() : st_(std::make_shared<State>()) {}
-  explicit MemoryStream(const S& initial) : st_(std::make_shared<State>()) { st_->buf = initial; }
+  explicit MemoryStream(const S& initial) : st_(std::make_shared<State>()) {
+    st_->buf = initial;
+  }
 
   S Read(std::optional<int64_t> size) const {
     State& s = Open();
@@ -36,7 +39,8 @@ class MemoryStream {
     size_t end = s.buf.find('\n', s.pos);
     end = end == std::string::npos ? s.buf.size() : end + 1;
     const int64_t n = size.value_or(-1);
-    if (n >= 0 && s.pos + static_cast<size_t>(n) < end) end = s.pos + static_cast<size_t>(n);
+    if (n >= 0 && s.pos + static_cast<size_t>(n) < end)
+      end = s.pos + static_cast<size_t>(n);
     S out(s.buf.substr(s.pos, end - s.pos));
     s.pos = end;
     return out;
@@ -60,14 +64,16 @@ class MemoryStream {
     State& s = Open();
     const size_t n = data.size();
     if (n == 0) return 0;
-    if (s.pos > s.buf.size()) s.buf.resize(s.pos, '\0');  // writing past the end pads with zeros
+    if (s.pos > s.buf.size())
+      s.buf.resize(s.pos, '\0');  // writing past the end pads with zeros
     if (s.pos + n > s.buf.size()) s.buf.resize(s.pos + n);
     s.buf.replace(s.pos, n, data);
     s.pos += n;
     return static_cast<int64_t>(n);
   }
 
-  NoneType WriteLines(const List<S>& lines) const {  // these return None, so that their value can be used
+  NoneType WriteLines(const List<S>& lines)
+      const {  // these return None, so that their value can be used
     for (const auto& line : lines.vec()) Write(line);
     return NoneType{};
   }
@@ -77,20 +83,24 @@ class MemoryStream {
   int64_t Seek(Idx offset, Idx whence) const {
     State& s = Open();
     if (whence < 0 || whence > 2) {
-      Fatal("ValueError", std::string(kText ? "Invalid" : "invalid") + " whence (" + std::to_string(whence) +
+      Fatal("ValueError", std::string(kText ? "Invalid" : "invalid") +
+                              " whence (" + std::to_string(whence) +
                               ", should be 0, 1 or 2)");
     }
     if (whence == 0) {
       if (offset < 0) {
-        Fatal("ValueError", std::string(kText ? "Negative seek position " : "negative seek value ") +
+        Fatal("ValueError", std::string(kText ? "Negative seek position "
+                                              : "negative seek value ") +
                                 std::to_string(offset));
       }
       s.pos = static_cast<size_t>(offset);
-    } else if (kText) {  // a StringIO can only seek to the current position or the end
+    } else if (kText) {  // a StringIO can only seek to the current position or
+                         // the end
       if (offset != 0) Fatal("OSError", "Can't do nonzero cur-relative seeks");
       if (whence == 2) s.pos = s.buf.size();
     } else {  // a BytesIO clamps at 0
-      const int64_t base = whence == 1 ? static_cast<int64_t>(s.pos) : static_cast<int64_t>(s.buf.size());
+      const int64_t base = whence == 1 ? static_cast<int64_t>(s.pos)
+                                       : static_cast<int64_t>(s.buf.size());
       s.pos = base + offset < 0 ? 0 : static_cast<size_t>(base + offset);
     }
     return static_cast<int64_t>(s.pos);
@@ -102,9 +112,12 @@ class MemoryStream {
     State& s = Open();
     const int64_t n = size.value_or(static_cast<int64_t>(s.pos));
     if (n < 0) {
-      Fatal("ValueError", std::string(kText ? "Negative size value " : "negative size value ") + std::to_string(n));
+      Fatal("ValueError", std::string(kText ? "Negative size value "
+                                            : "negative size value ") +
+                              std::to_string(n));
     }
-    if (static_cast<size_t>(n) < s.buf.size()) s.buf.resize(static_cast<size_t>(n));  // it never grows
+    if (static_cast<size_t>(n) < s.buf.size())
+      s.buf.resize(static_cast<size_t>(n));  // it never grows
     return n;
   }
 
@@ -130,9 +143,12 @@ class MemoryStream {
     bool closed = false;
   };
 
-  // The message of CPython's StringIO has no full stop, except in readlines (which is IOBase's method).
+  // The message of CPython's StringIO has no full stop, except in readlines
+  // (which is IOBase's method).
   State& Open(bool dotted = false) const {
-    if (st_->closed) Fatal("ValueError", (kText && !dotted) ? "I/O operation on closed file" : "I/O operation on closed file.");
+    if (st_->closed)
+      Fatal("ValueError", (kText && !dotted) ? "I/O operation on closed file"
+                                             : "I/O operation on closed file.");
     return *st_;
   }
 

@@ -46,7 +46,8 @@ bool operator!=(const NoneType&, const std::optional<T>& a) {
 
 // Takes the value out of an Optional; None raises the given exception.
 template <typename T>
-T Unwrap(const std::optional<T>& value, const Str& exception, const Str& message) {
+T Unwrap(const std::optional<T>& value, const Str& exception,
+         const Str& message) {
   if (!value) Fatal(exception.c_str(), message);
   return *value;
 }
@@ -75,18 +76,21 @@ const T& Val(const T& value) {
 }
 
 template <typename A, typename B>
-void CheckBin(const A& a, const B& b, const Str& op, const Str& type_a, const Str& type_b) {
+void CheckBin(const A& a, const B& b, const Str& op, const Str& type_a,
+              const Str& type_b) {
   if (IsNone(a) || IsNone(b)) {
-    Fatal("TypeError", std::string("unsupported operand type(s) for ") + op + ": '" +
-                           (IsNone(a) ? "NoneType" : type_a) + "' and '" +
-                           (IsNone(b) ? "NoneType" : type_b) + "'");
+    Fatal("TypeError", std::string("unsupported operand type(s) for ") + op +
+                           ": '" + (IsNone(a) ? "NoneType" : type_a) +
+                           "' and '" + (IsNone(b) ? "NoneType" : type_b) + "'");
   }
 }
 
 template <typename A, typename B>
-void CheckCmp(const A& a, const B& b, const Str& op, const Str& type_a, const Str& type_b) {
+void CheckCmp(const A& a, const B& b, const Str& op, const Str& type_a,
+              const Str& type_b) {
   if (IsNone(a) || IsNone(b)) {
-    Fatal("TypeError", std::string("'") + op + "' not supported between instances of '" +
+    Fatal("TypeError", std::string("'") + op +
+                           "' not supported between instances of '" +
                            (IsNone(a) ? "NoneType" : type_a) + "' and '" +
                            (IsNone(b) ? "NoneType" : type_b) + "'");
   }
@@ -98,7 +102,8 @@ List<T> UnwrapList(const List<std::optional<T>>& list) {
   List<T> result;
   result.vec().reserve(list.vec().size());
   for (const auto& x : list.vec()) {
-    if (!x) Fatal("TypeError", "sequence item: expected a value, NoneType found");
+    if (!x)
+      Fatal("TypeError", "sequence item: expected a value, NoneType found");
     result.vec().push_back(*x);
   }
   return result;

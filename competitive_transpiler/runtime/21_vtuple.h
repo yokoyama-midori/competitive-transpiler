@@ -34,7 +34,8 @@ struct Hasher<VTuple<T>> {
   size_t operator()(const VTuple<T>& value) const {
     size_t seed = value.vec().size();
     for (const auto& x : value.vec()) {
-      seed ^= Hasher<T>()(x) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
+      seed ^=
+          Hasher<T>()(x) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
     }
     return seed;
   }
@@ -77,7 +78,8 @@ List<T> AsList(const VTuple<T>& t) {
 
 template <typename T, typename U>
 VTuple<T> VTupleOf(const List<U>& list) {
-  std::vector<typename VTuple<T>::Slot> items(list.vec().begin(), list.vec().end());
+  std::vector<typename VTuple<T>::Slot> items(list.vec().begin(),
+                                              list.vec().end());
   return VTuple<T>(std::move(items));
 }
 
@@ -134,13 +136,18 @@ VTuple<T> Add(const VTuple<T>& a, const VTuple<T>& b) {
   return VTuple<T>(std::move(items));
 }
 
-// tuple[T, ...] and a fixed-length tuple: == / != compare the length and the elements.
+// tuple[T, ...] and a fixed-length tuple: == / != compare the length and the
+// elements.
 template <typename T, typename... Ts>
 bool operator==(const VTuple<T>& a, const std::tuple<Ts...>& b) {
   if (a.size() != static_cast<int64_t>(sizeof...(Ts))) return false;
   size_t i = 0;
   bool equal = true;
-  std::apply([&](const auto&... xs) { ((equal = equal && (a.vec()[i++] == xs)), ...); }, b);
+  std::apply(
+      [&](const auto&... xs) {
+        ((equal = equal && (a.vec()[i++] == xs)), ...);
+      },
+      b);
   return equal;
 }
 template <typename T, typename... Ts>
@@ -160,13 +167,17 @@ bool operator!=(const std::tuple<Ts...>& b, const VTuple<T>& a) {
 template <typename T, typename... Ts>
 VTuple<T> Add(const VTuple<T>& a, const std::tuple<Ts...>& b) {
   std::vector<typename VTuple<T>::Slot> items = a.vec();
-  std::apply([&](const auto&... xs) { (items.push_back(static_cast<T>(xs)), ...); }, b);
+  std::apply(
+      [&](const auto&... xs) { (items.push_back(static_cast<T>(xs)), ...); },
+      b);
   return VTuple<T>(std::move(items));
 }
 template <typename T, typename... Ts>
 VTuple<T> Add(const std::tuple<Ts...>& a, const VTuple<T>& b) {
   std::vector<typename VTuple<T>::Slot> items;
-  std::apply([&](const auto&... xs) { (items.push_back(static_cast<T>(xs)), ...); }, a);
+  std::apply(
+      [&](const auto&... xs) { (items.push_back(static_cast<T>(xs)), ...); },
+      a);
   items.insert(items.end(), b.vec().begin(), b.vec().end());
   return VTuple<T>(std::move(items));
 }
@@ -174,7 +185,8 @@ VTuple<T> Add(const std::tuple<Ts...>& a, const VTuple<T>& b) {
 template <typename T>
 VTuple<T> Mul(const VTuple<T>& t, Idx n) {
   std::vector<typename VTuple<T>::Slot> items;
-  for (int64_t i = 0; i < n; ++i) items.insert(items.end(), t.vec().begin(), t.vec().end());
+  for (int64_t i = 0; i < n; ++i)
+    items.insert(items.end(), t.vec().begin(), t.vec().end());
   return VTuple<T>(std::move(items));
 }
 
@@ -201,25 +213,31 @@ std::string ToStr(const VTuple<T>& t) {
   return Repr(t);
 }
 
-
-// A tuple as a tuple[T, ...]: the same elements (a tuple is immutable, so this is a copy of values).
+// A tuple as a tuple[T, ...]: the same elements (a tuple is immutable, so this
+// is a copy of values).
 template <typename T, typename... Ts>
 VTuple<T> ToVTuple(const std::tuple<Ts...>& t) {
   std::vector<typename VTuple<T>::Slot> items;
   items.reserve(sizeof...(Ts));
-  std::apply([&](const auto&... xs) { (items.push_back(static_cast<typename VTuple<T>::Slot>(T(xs))), ...); }, t);
+  std::apply(
+      [&](const auto&... xs) {
+        (items.push_back(static_cast<typename VTuple<T>::Slot>(T(xs))), ...);
+      },
+      t);
   return VTuple<T>(std::move(items));
 }
 
 template <typename T, typename... Ts>
-std::optional<VTuple<T>> ToOptVTuple(const std::optional<std::tuple<Ts...>>& o) {
+std::optional<VTuple<T>> ToOptVTuple(
+    const std::optional<std::tuple<Ts...>>& o) {
   if (!o.has_value()) return std::nullopt;
   return ToVTuple<T>(*o);
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 template <typename T>
-VTuple<T> Slice(const VTuple<T>& t, const std::optional<Int>& lo, const std::optional<Int>& hi, const std::optional<Int>& step) {
+VTuple<T> Slice(const VTuple<T>& t, const std::optional<Int>& lo,
+                const std::optional<Int>& hi, const std::optional<Int>& step) {
   return Slice(t, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
 #endif

@@ -93,11 +93,13 @@ void SortBy(const List<T>& list, F key, bool reverse) {
   keyed.reserve(v.size());
   for (size_t i = 0; i < v.size(); ++i) keyed.emplace_back(key(v[i]), i);
   if (reverse) {
-    std::stable_sort(keyed.begin(), keyed.end(),
-                     [](const auto& a, const auto& b) { return b.first < a.first; });
+    std::stable_sort(
+        keyed.begin(), keyed.end(),
+        [](const auto& a, const auto& b) { return b.first < a.first; });
   } else {
-    std::stable_sort(keyed.begin(), keyed.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::stable_sort(
+        keyed.begin(), keyed.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; });
   }
   std::vector<Slot> sorted;
   sorted.reserve(v.size());
@@ -105,14 +107,19 @@ void SortBy(const List<T>& list, F key, bool reverse) {
   v = std::move(sorted);
 }
 
-// list.sort(key=cmp_to_key(cmp)) and sorted(..., key=cmp_to_key(cmp)): cmp(a, b) < 0 means a comes first.
+// list.sort(key=cmp_to_key(cmp)) and sorted(..., key=cmp_to_key(cmp)): cmp(a,
+// b) < 0 means a comes first.
 template <typename T, typename F>
 void SortCmp(const List<T>& list, F cmp, bool reverse) {
   auto& v = list.vec();
   if (reverse) {
-    std::stable_sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return cmp(b, a) < 0; });
+    std::stable_sort(v.begin(), v.end(), [&](const auto& a, const auto& b) {
+      return cmp(b, a) < 0;
+    });
   } else {
-    std::stable_sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return cmp(a, b) < 0; });
+    std::stable_sort(v.begin(), v.end(), [&](const auto& a, const auto& b) {
+      return cmp(a, b) < 0;
+    });
   }
 }
 
@@ -130,7 +137,8 @@ List<T> SortedBy(const List<T>& list, F key, bool reverse) {
   return result;
 }
 
-// min(list, key=...) / max(list, key=...): the first element with the extreme key.
+// min(list, key=...) / max(list, key=...): the first element with the extreme
+// key.
 template <typename T, typename F>
 typename List<T>::Slot MinBy(const List<T>& list, F key) {
   auto& v = list.vec();
@@ -189,7 +197,8 @@ auto MapN(F f, const List<T>& first, const List<Ts>&... rest) {
   using R = std::decay_t<decltype(f(first.vec()[0], rest.vec()[0]...))>;
   List<R> result;
   result.vec().reserve(n);
-  for (size_t i = 0; i < n; ++i) result.vec().push_back(f(first.vec()[i], rest.vec()[i]...));
+  for (size_t i = 0; i < n; ++i)
+    result.vec().push_back(f(first.vec()[i], rest.vec()[i]...));
   return result;
 }
 
@@ -197,7 +206,8 @@ auto MapN(F f, const List<T>& first, const List<Ts>&... rest) {
 template <typename Acc, typename T, typename F>
 Acc Reduce(const List<T>& list, F f) {
   auto& v = list.vec();
-  if (v.empty()) Fatal("TypeError", "reduce() of empty iterable with no initial value");
+  if (v.empty())
+    Fatal("TypeError", "reduce() of empty iterable with no initial value");
   Acc acc = v[0];
   for (size_t i = 1; i < v.size(); ++i) acc = f(acc, v[i]);
   return acc;

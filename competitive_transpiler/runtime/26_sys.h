@@ -15,7 +15,8 @@
 namespace pyrt {
 
 inline void SetStdin(const Str& s) {
-  std::cin.rdbuf(new std::stringbuf(s, std::ios_base::in));  // (not freed: it lives until the program ends)
+  std::cin.rdbuf(new std::stringbuf(
+      s, std::ios_base::in));  // (not freed: it lives until the program ends)
   std::cin.clear();
 }
 
@@ -81,7 +82,8 @@ inline void Nop(Idx) {}
 [[noreturn]] inline void ExitMessage(const Str& message) {
   std::fflush(stdout);
   std::fprintf(stderr, "%s\n", message.c_str());
-  std::_Exit(1);  // skip destructors: freeing a long chain of objects would recurse deeply
+  std::_Exit(1);  // skip destructors: freeing a long chain of objects would
+                  // recurse deeply
 }
 
 // time.time() / time.perf_counter() / time.monotonic()
@@ -103,7 +105,8 @@ inline double CpuTime() {
 
 extern "C" char** environ;
 
-// os.environ: a snapshot of the environment variables, in the order the process has them.
+// os.environ: a snapshot of the environment variables, in the order the process
+// has them.
 inline Dict<Str, Str> Environ() {
   Dict<Str, Str> result;
   for (char** p = environ; p != nullptr && *p != nullptr; ++p) {
@@ -121,7 +124,8 @@ inline std::optional<Str> GetEnv(const Str& key) {
   return v == nullptr ? std::optional<Str>() : std::optional<Str>(Str(v));
 }
 
-// os.getenv(key, default): the value, or the default when the variable is not set.
+// os.getenv(key, default): the value, or the default when the variable is not
+// set.
 template <typename R, typename D>
 R GetEnvOr(const Str& key, const D& fallback) {
   const char* v = std::getenv(key.c_str());
@@ -139,12 +143,13 @@ inline void Sleep(double seconds) {
   if (seconds < 0) Fatal("ValueError", "sleep length must be non-negative");
   struct timespec ts;
   ts.tv_sec = static_cast<time_t>(seconds);
-  ts.tv_nsec = static_cast<long>((seconds - static_cast<double>(ts.tv_sec)) * 1e9);
+  ts.tv_nsec =
+      static_cast<long>((seconds - static_cast<double>(ts.tv_sec)) * 1e9);
   nanosleep(&ts, nullptr);
 }
 
-
-// sys.argv: 実行ファイルの名前と、コマンドラインの引数（CPython では、argv[0] がスクリプトの名前）。main が SetArgv で渡す。
+// sys.argv: 実行ファイルの名前と、コマンドラインの引数（CPython では、argv[0]
+// がスクリプトの名前）。main が SetArgv で渡す。
 inline List<Str>& ArgvStore() {
   static List<Str> argv;
   return argv;

@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
-// fractions.Fraction: an exact rational number, kept in lowest terms with a positive denominator.
-// The numerator and the denominator are 64 bits (Python's are unlimited): a result that does not fit raises
-// OverflowError like the integer arithmetic does. Intermediate products use 128 bits.
+// fractions.Fraction: an exact rational number, kept in lowest terms with a
+// positive denominator. The numerator and the denominator are 64 bits (Python's
+// are unlimited): a result that does not fit raises OverflowError like the
+// integer arithmetic does. Intermediate products use 128 bits.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_30_FRACTION_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_30_FRACTION_H_
 #include "00_prelude.h"
@@ -18,7 +19,8 @@ using Int128 = __int128;
 inline std::string Int128Str(Int128 v) {
   if (v == 0) return "0";
   const bool negative = v < 0;
-  unsigned __int128 u = negative ? static_cast<unsigned __int128>(0) - static_cast<unsigned __int128>(v)
+  unsigned __int128 u = negative ? static_cast<unsigned __int128>(0) -
+                                       static_cast<unsigned __int128>(v)
                                  : static_cast<unsigned __int128>(v);
   std::string s;
   while (u > 0) {
@@ -44,18 +46,24 @@ struct Fraction {
   int64_t num = 0;
   int64_t den = 1;
   Fraction() = default;
-  template <typename T, typename = std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>>
-  Fraction(T n) : num(static_cast<int64_t>(n)), den(1) {}  // NOLINT: an int is a Fraction.
+  template <typename T, typename = std::enable_if_t<std::is_integral_v<T> &&
+                                                    !std::is_same_v<T, bool>>>
+  Fraction(T n)
+      : num(static_cast<int64_t>(n)),
+        den(1) {}                               // NOLINT: an int is a Fraction.
   Fraction(bool b) : num(b ? 1 : 0), den(1) {}  // NOLINT
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-  Fraction(const Int& n) : num(IdxOf(n)), den(1) {}  // NOLINT: 64 ビットを超える整数は、OverflowError
+  Fraction(const Int& n)
+      : num(IdxOf(n)),
+        den(1) {}  // NOLINT: 64 ビットを超える整数は、OverflowError
 #endif
   Fraction(Idx n, Idx d, int) : num(n), den(d) {}  // already in lowest terms
   explicit operator double() const;
   Fraction& operator+=(const Fraction& other);
 };
 
-// n / d in lowest terms; a zero denominator is a ZeroDivisionError naming the pair, like CPython's.
+// n / d in lowest terms; a zero denominator is a ZeroDivisionError naming the
+// pair, like CPython's.
 inline Fraction FracMake(Int128 n, Int128 d) {
   if (d == 0) Fatal("ZeroDivisionError", "Fraction(" + Int128Str(n) + ", 0)");
   if (d < 0) {
@@ -67,7 +75,8 @@ inline Fraction FracMake(Int128 n, Int128 d) {
     n /= g;
     d /= g;
   }
-  const Int128 kMax = static_cast<Int128>(INT64_MAX), kMin = static_cast<Int128>(INT64_MIN);
+  const Int128 kMax = static_cast<Int128>(INT64_MAX),
+               kMin = static_cast<Int128>(INT64_MIN);
 #ifndef COMPETITIVE_TRANSPILER_INT_WRAP
   if (n > kMax || n < kMin || d > kMax) IntOverflow();
 #endif
@@ -76,16 +85,20 @@ inline Fraction FracMake(Int128 n, Int128 d) {
 
 inline double FracToDouble(const Fraction& f) {
   if (f.den == 1) return static_cast<double>(f.num);
-  return static_cast<double>(static_cast<long double>(f.num) / static_cast<long double>(f.den));
+  return static_cast<double>(static_cast<long double>(f.num) /
+                             static_cast<long double>(f.den));
 }
 inline Fraction::operator double() const { return FracToDouble(*this); }
 
 template <typename T>
 inline constexpr bool IsFracOperand =
-    std::is_same_v<T, Fraction> || std::is_integral_v<T> || std::is_same_v<T, Int> || std::is_floating_point_v<T>;
+    std::is_same_v<T, Fraction> || std::is_integral_v<T> ||
+    std::is_same_v<T, Int> || std::is_floating_point_v<T>;
 template <typename A, typename B>
-using IfFrac = std::enable_if_t<(std::is_same_v<A, Fraction> || std::is_same_v<B, Fraction>) &&
-                                    IsFracOperand<A> && IsFracOperand<B>, int>;
+using IfFrac = std::enable_if_t<(std::is_same_v<A, Fraction> ||
+                                 std::is_same_v<B, Fraction>) &&
+                                    IsFracOperand<A> && IsFracOperand<B>,
+                                int>;
 template <typename T>
 inline constexpr bool IsFloating = std::is_floating_point_v<T>;
 
@@ -112,8 +125,9 @@ auto operator+(const A& a, const B& b) {
     return FracDouble(a) + FracDouble(b);
   } else {
     const Fraction x = ToFrac(a), y = ToFrac(b);
-    return FracMake(static_cast<Int128>(x.num) * y.den + static_cast<Int128>(y.num) * x.den,
-                    static_cast<Int128>(x.den) * y.den);
+    return FracMake(
+        static_cast<Int128>(x.num) * y.den + static_cast<Int128>(y.num) * x.den,
+        static_cast<Int128>(x.den) * y.den);
   }
 }
 template <typename A, typename B, IfFrac<A, B> = 0>
@@ -122,8 +136,9 @@ auto operator-(const A& a, const B& b) {
     return FracDouble(a) - FracDouble(b);
   } else {
     const Fraction x = ToFrac(a), y = ToFrac(b);
-    return FracMake(static_cast<Int128>(x.num) * y.den - static_cast<Int128>(y.num) * x.den,
-                    static_cast<Int128>(x.den) * y.den);
+    return FracMake(
+        static_cast<Int128>(x.num) * y.den - static_cast<Int128>(y.num) * x.den,
+        static_cast<Int128>(x.den) * y.den);
   }
 }
 template <typename A, typename B, IfFrac<A, B> = 0>
@@ -132,7 +147,8 @@ auto operator*(const A& a, const B& b) {
     return FracDouble(a) * FracDouble(b);
   } else {
     const Fraction x = ToFrac(a), y = ToFrac(b);
-    return FracMake(static_cast<Int128>(x.num) * y.num, static_cast<Int128>(x.den) * y.den);
+    return FracMake(static_cast<Int128>(x.num) * y.num,
+                    static_cast<Int128>(x.den) * y.den);
   }
 }
 template <typename A, typename B, IfFrac<A, B> = 0>
@@ -141,26 +157,31 @@ auto operator/(const A& a, const B& b) {
     return FloatDiv(FracDouble(a), FracDouble(b));
   } else {
     const Fraction x = ToFrac(a), y = ToFrac(b);
-    return FracMake(static_cast<Int128>(x.num) * y.den, static_cast<Int128>(x.den) * y.num);
+    return FracMake(static_cast<Int128>(x.num) * y.den,
+                    static_cast<Int128>(x.den) * y.num);
   }
 }
 inline Fraction& Fraction::operator+=(const Fraction& other) {
   *this = *this + other;
   return *this;
 }
-inline Fraction operator-(const Fraction& a) { return FracMake(-static_cast<Int128>(a.num), a.den); }
+inline Fraction operator-(const Fraction& a) {
+  return FracMake(-static_cast<Int128>(a.num), a.den);
+}
 inline Fraction operator+(const Fraction& a) { return a; }
 
 // -1, 0, 1 (2: unordered, for a NaN).
 template <typename A, typename B>
 int FracCompare(const A& a, const B& b) {
   if constexpr (IsFloating<A> || IsFloating<B>) {
-    const long double x = static_cast<long double>(FracDouble(a)), y = static_cast<long double>(FracDouble(b));
+    const long double x = static_cast<long double>(FracDouble(a)),
+                      y = static_cast<long double>(FracDouble(b));
     if (std::isnan(x) || std::isnan(y)) return 2;
     return x < y ? -1 : (x > y ? 1 : 0);
   } else {
     const Fraction x = ToFrac(a), y = ToFrac(b);
-    const Int128 l = static_cast<Int128>(x.num) * y.den, r = static_cast<Int128>(y.num) * x.den;
+    const Int128 l = static_cast<Int128>(x.num) * y.den,
+                 r = static_cast<Int128>(y.num) * x.den;
     return l < r ? -1 : (l > r ? 1 : 0);
   }
 }
@@ -202,14 +223,16 @@ inline bool Truth(const Fraction& f) { return f.num != 0; }
 
 // round(f): to the nearest integer, ties to even.
 inline int64_t Round(const Fraction& f) {
-  const Int128 n = 2 * static_cast<Int128>(f.num) + f.den, d = 2 * static_cast<Int128>(f.den);
+  const Int128 n = 2 * static_cast<Int128>(f.num) + f.den,
+               d = 2 * static_cast<Int128>(f.den);
   Int128 q = n / d;
-  if (n % d != 0 && (n < 0)) --q;  // floor
+  if (n % d != 0 && (n < 0)) --q;       // floor
   if (n % d == 0 && (q % 2 != 0)) --q;  // a tie goes to the even neighbor
   return static_cast<int64_t>(q);
 }
 
-// a // b and a % b (a Fraction and an int or Fraction give an int and a Fraction; a float gives floats).
+// a // b and a % b (a Fraction and an int or Fraction give an int and a
+// Fraction; a float gives floats).
 template <typename A, typename B, IfFrac<A, B> = 0>
 auto FracFloorDiv(const A& a, const B& b) {
   if constexpr (IsFloating<A> || IsFloating<B>) {
@@ -231,7 +254,9 @@ inline Fraction FracIntPow(const Fraction& f, Idx e_) {
   int64_t e = e_;
   if (e < 0) {
     if (f.num == 0) Fatal("ZeroDivisionError", "Fraction(1, 0)");
-    return FracIntPow(Fraction(f.den * (f.num < 0 ? -1 : 1), f.num < 0 ? -f.num : f.num, 0), -e);
+    return FracIntPow(
+        Fraction(f.den * (f.num < 0 ? -1 : 1), f.num < 0 ? -f.num : f.num, 0),
+        -e);
   }
   Fraction result(1);
   Fraction base = f;
@@ -242,7 +267,8 @@ inline Fraction FracIntPow(const Fraction& f, Idx e_) {
   }
   return result;
 }
-// The typed forms: Fraction ** int is a Fraction, anything with a float is a float.
+// The typed forms: Fraction ** int is a Fraction, anything with a float is a
+// float.
 template <typename B>
 Fraction FracPowInt(const Fraction& a, const B& b) {
   return FracIntPow(a, static_cast<int64_t>(b));
@@ -251,16 +277,21 @@ Fraction FracPowInt(const Fraction& a, const B& b) {
 inline std::string ToStr(const Fraction& f) {
   return f.den == 1 ? ToStr(f.num) : ToStr(f.num) + "/" + ToStr(f.den);
 }
-inline std::string Repr(const Fraction& f) { return "Fraction(" + ToStr(f.num) + ", " + ToStr(f.den) + ")"; }
+inline std::string Repr(const Fraction& f) {
+  return "Fraction(" + ToStr(f.num) + ", " + ToStr(f.den) + ")";
+}
 
 template <>
 struct Hasher<Fraction> {
   size_t operator()(const Fraction& f) const {
-    return f.den == 1 ? Hasher<int64_t>()(f.num) : Hasher<int64_t>()(f.num) * 31 + Hasher<int64_t>()(f.den);
+    return f.den == 1
+               ? Hasher<int64_t>()(f.num)
+               : Hasher<int64_t>()(f.num) * 31 + Hasher<int64_t>()(f.den);
   }
 };
 
-// hash(f): the same value as hash() of an equal int or float, and CPython's formula otherwise.
+// hash(f): the same value as hash() of an equal int or float, and CPython's
+// formula otherwise.
 inline int64_t HashOf(const Fraction& f) {
   constexpr int64_t kModulus = (int64_t{1} << 61) - 1;
   if (f.den == 1) {
@@ -269,11 +300,13 @@ inline int64_t HashOf(const Fraction& f) {
     return h == -1 ? -2 : h;
   }
   Int128 inverse = 1, base = f.den % kModulus;
-  for (int64_t e = kModulus - 2; e > 0; e >>= 1) {  // den ** (P - 2) mod P: the modular inverse
+  for (int64_t e = kModulus - 2; e > 0;
+       e >>= 1) {  // den ** (P - 2) mod P: the modular inverse
     if (e & 1) inverse = inverse * base % kModulus;
     base = base * base % kModulus;
   }
-  const Int128 magnitude = static_cast<Int128>(f.num < 0 ? -static_cast<Int128>(f.num) : f.num);
+  const Int128 magnitude =
+      static_cast<Int128>(f.num < 0 ? -static_cast<Int128>(f.num) : f.num);
   int64_t h = static_cast<int64_t>((magnitude % kModulus) * inverse % kModulus);
   if (f.num < 0) h = -h;
   return h == -1 ? -2 : h;
@@ -286,9 +319,11 @@ inline Fraction FracNew(Idx n) { return Fraction(n); }
 inline Fraction FracNew(bool b) { return Fraction(b); }
 inline Fraction FracNew(double x) {
   if (std::isnan(x)) Fatal("ValueError", "cannot convert NaN to integer ratio");
-  if (std::isinf(x)) Fatal("OverflowError", "cannot convert Infinity to integer ratio");
+  if (std::isinf(x))
+    Fatal("OverflowError", "cannot convert Infinity to integer ratio");
   int exponent = 0;
-  double mantissa = std::frexp(x, &exponent);  // x = mantissa * 2**exponent, 0.5 <= |mantissa| < 1
+  double mantissa = std::frexp(
+      x, &exponent);  // x = mantissa * 2**exponent, 0.5 <= |mantissa| < 1
   Int128 n = static_cast<Int128>(std::ldexp(mantissa, 53));
   exponent -= 53;
   Int128 d = 1;
@@ -302,7 +337,9 @@ inline Fraction FracNew(double x) {
   return FracMake(n, d);
 }
 inline Fraction FracNew(const Str& original) {
-  auto invalid = [&]() -> Fraction { Fatal("ValueError", "Invalid literal for Fraction: " + Repr(original)); };
+  auto invalid = [&]() -> Fraction {
+    Fatal("ValueError", "Invalid literal for Fraction: " + Repr(original));
+  };
   const Str s = Strip(original);
   size_t i = 0;
   bool negative = false;
@@ -366,10 +403,13 @@ Fraction FracNew(const A& a, const B& b) {
   return ToFrac(a) / ToFrac(b);
 }
 
-// f.limit_denominator(max_denominator): the closest Fraction with a denominator at most max_denominator.
-inline Fraction LimitDenominator(const Fraction& f, Idx max_denominator_ = 1000000) {
+// f.limit_denominator(max_denominator): the closest Fraction with a denominator
+// at most max_denominator.
+inline Fraction LimitDenominator(const Fraction& f,
+                                 Idx max_denominator_ = 1000000) {
   const int64_t max_denominator = max_denominator_;
-  if (max_denominator < 1) Fatal("ValueError", "max_denominator should be at least 1");
+  if (max_denominator < 1)
+    Fatal("ValueError", "max_denominator should be at least 1");
   if (f.den <= max_denominator) return f;
   const Int128 denominator = f.den;
   Int128 whole = f.num / denominator;
@@ -398,17 +438,20 @@ inline Fraction LimitDenominator(const Fraction& f, Idx max_denominator_ = 10000
 
   const Int128 left_distance = lower.gap * upper.den;
   const Int128 right_distance = upper.gap * lower.den;
-  const bool take_lower = left_distance < right_distance ||
-                          (left_distance == right_distance && lower.den <= upper.den);
+  const bool take_lower =
+      left_distance < right_distance ||
+      (left_distance == right_distance && lower.den <= upper.den);
   const Bound& nearest = take_lower ? lower : upper;
   return FracMake(whole * nearest.den + nearest.num, nearest.den);
 }
 
-inline std::tuple<int64_t, int64_t> AsIntegerRatio(const Fraction& f) { return {f.num, f.den}; }
-
+inline std::tuple<int64_t, int64_t> AsIntegerRatio(const Fraction& f) {
+  return {f.num, f.den};
+}
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// Fraction は、64 ビットの範囲の分子と分母だけを扱う（範囲を超える Int は、OverflowError）
+// Fraction は、64 ビットの範囲の分子と分母だけを扱う（範囲を超える Int
+// は、OverflowError）
 inline Fraction FracNew(const Int& n) { return Fraction(IdxOf(n)); }
 #endif
 

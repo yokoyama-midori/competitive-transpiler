@@ -72,8 +72,9 @@ class Iter {
       while (HasNext()) rest.push_back(Next());
       return rest;
     }
-    std::vector<Slot> rest(state_->items.begin() + static_cast<std::ptrdiff_t>(state_->pos),
-                           state_->items.end());
+    std::vector<Slot> rest(
+        state_->items.begin() + static_cast<std::ptrdiff_t>(state_->pos),
+        state_->items.end());
     state_->pos = state_->items.size();
     return rest;
   }
@@ -94,7 +95,8 @@ Iter<T> Generate(F body) {
   return Iter<T>::Generate(std::move(body));
 }
 
-// zip(...) / enumerate(...) over iterators: items are taken one at a time, in argument order.
+// zip(...) / enumerate(...) over iterators: items are taken one at a time, in
+// argument order.
 template <typename... Ts>
 Iter<std::tuple<Ts...>> ZipIter(const Iter<Ts>&... iters) {
   return Generate<std::tuple<Ts...>>([=](auto& yielder) mutable {
@@ -139,7 +141,8 @@ void YieldFromList(const Y& yielder, const List<T>& list) {
 
 template <typename T>
 Iter<T> IterOf(const List<T>& list) {
-  return Iter<T>(std::vector<typename List<T>::Slot>(list.vec().begin(), list.vec().end()));
+  return Iter<T>(std::vector<typename List<T>::Slot>(list.vec().begin(),
+                                                     list.vec().end()));
 }
 
 template <typename T>

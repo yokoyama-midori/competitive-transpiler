@@ -11,9 +11,11 @@
 namespace pyrt {
 
 // ---------------------------------------------------------------------------
-// UnionValue<Ts...>: a value that holds one of several types (a variable that holds a list or an int, ...).
-// The containers in an arm are handles, so a list that is put in a Union is still shared with its other references.
-// An operation on a Union is expanded by the compiler into one statically typed piece of code per arm.
+// UnionValue<Ts...>: a value that holds one of several types (a variable that
+// holds a list or an int, ...). The containers in an arm are handles, so a list
+// that is put in a Union is still shared with its other references. An
+// operation on a Union is expanded by the compiler into one statically typed
+// piece of code per arm.
 
 template <typename... Ts>
 class UnionValue {
@@ -42,7 +44,8 @@ std::string Repr(const UnionValue<Ts...>& u) {
 
 template <typename... Ts>
 std::string Format(const UnionValue<Ts...>& u, const std::string& spec) {
-  return std::visit([&](const auto& x) -> std::string { return Format(x, spec); }, u.v);
+  return std::visit(
+      [&](const auto& x) -> std::string { return Format(x, spec); }, u.v);
 }
 
 template <typename... Ts>
@@ -50,7 +53,8 @@ bool Truth(const UnionValue<Ts...>& u) {
   return std::visit([](const auto& x) -> bool { return Truth(x); }, u.v);
 }
 
-// a == b for values of different types: numbers compare by value; the same type compares by its ==; anything else is False.
+// a == b for values of different types: numbers compare by value; the same type
+// compares by its ==; anything else is False.
 template <typename A, typename B>
 bool AnyEq(const A& a, const B& b) {
   if constexpr (IsNum<A> && IsNum<B>) {
@@ -72,13 +76,16 @@ bool UnionEq(const UnionValue<Ts...>& u, const UnionValue<Us...>& w) {
   return std::visit([&](const auto& a) { return UnionEq(w, a); }, u.v);
 }
 
-// A Union as another Union that has all of its arms: map[i] is the index in Dst of arm i.
+// A Union as another Union that has all of its arms: map[i] is the index in Dst
+// of arm i.
 template <typename Dst, size_t K = 0, typename X>
 void UnionSetArm(Dst& d, size_t k, const X& x) {
   constexpr size_t n = std::variant_size_v<typename Dst::V>;
   if constexpr (K < n) {
     if (k == K) {
-      if constexpr (std::is_constructible_v<std::variant_alternative_t<K, typename Dst::V>, const X&>) {
+      if constexpr (std::is_constructible_v<
+                        std::variant_alternative_t<K, typename Dst::V>,
+                        const X&>) {
         d.v.template emplace<K>(x);
       }
     } else {
@@ -90,7 +97,8 @@ void UnionSetArm(Dst& d, size_t k, const X& x) {
 template <typename Dst, typename... Ts, size_t N>
 Dst UnionConvert(const UnionValue<Ts...>& u, const std::array<size_t, N>& map) {
   Dst d;
-  std::visit([&](const auto& x) { UnionSetArm<Dst>(d, map[u.index()], x); }, u.v);
+  std::visit([&](const auto& x) { UnionSetArm<Dst>(d, map[u.index()], x); },
+             u.v);
   return d;
 }
 
@@ -115,7 +123,8 @@ constexpr size_t UnionIndexOf() {
   }
 }
 
-// A value that may already be a U (or an optional U), or one of the arms of the union U: as a value for a place of type U.
+// A value that may already be a U (or an optional U), or one of the arms of the
+// union U: as a value for a place of type U.
 template <typename U, typename X>
 auto UnionAdopt(X&& x) {
   using D = std::decay_t<X>;
@@ -123,17 +132,22 @@ auto UnionAdopt(X&& x) {
     return D(std::forward<X>(x));
   } else {
     using Plain = std::conditional_t<std::is_same_v<D, Bool8>, bool, D>;
-    return U::template Of<UnionIndexOf<Plain, typename U::V>()>(Plain(std::forward<X>(x)));
+    return U::template Of<UnionIndexOf<Plain, typename U::V>()>(
+        Plain(std::forward<X>(x)));
   }
 }
 
-// An element of one arm's list, as an element of the list of the union of the arms' element types.
+// An element of one arm's list, as an element of the list of the union of the
+// arms' element types.
 template <typename E, typename X>
 E ElemConvert(const X& x) {
   if constexpr (IsUnionValue<E>::value) {
     using Plain0 = std::conditional_t<std::is_same_v<X, Bool8>, bool, X>;
-    // bool 以外の整数の型（int64_t、int など）は、Python の int を表す Int のアームへ入れる（promote では、Int は、別の型）
-    using Plain = std::conditional_t<std::is_integral_v<Plain0> && !std::is_same_v<Plain0, bool>, Int, Plain0>;
+    // bool 以外の整数の型（int64_t、int など）は、Python の int を表す Int
+    // のアームへ入れる（promote では、Int は、別の型）
+    using Plain = std::conditional_t<std::is_integral_v<Plain0> &&
+                                         !std::is_same_v<Plain0, bool>,
+                                     Int, Plain0>;
     return E::template Of<UnionIndexOf<Plain, typename E::V>()>(Plain(x));
   } else {
     return static_cast<E>(x);
@@ -142,26 +156,33 @@ E ElemConvert(const X& x) {
 
 template <typename T>
 const char* ArithTypeName() {
-  if constexpr (std::is_same_v<T, bool>) return "bool";
-  else if constexpr (std::is_floating_point_v<T>) return "float";
-  else return "int";
+  if constexpr (std::is_same_v<T, bool>)
+    return "bool";
+  else if constexpr (std::is_floating_point_v<T>)
+    return "float";
+  else
+    return "int";
 }
 
-// Iterating over a Union: the elements of the arm that holds the value (a number is a TypeError).
+// Iterating over a Union: the elements of the arm that holds the value (a
+// number is a TypeError).
 template <typename E, typename... Ts>
 List<E> UnionToList(const UnionValue<Ts...>& u) {
   return std::visit(
       [](const auto& x) -> List<E> {
         using T = std::decay_t<decltype(x)>;
         if constexpr (IsNum<T>) {
-          Fatal("TypeError", std::string("'") + ArithTypeName<T>() + "' object is not iterable");
+          Fatal("TypeError", std::string("'") + ArithTypeName<T>() +
+                                 "' object is not iterable");
         } else {
           List<E> out;
           if constexpr (IsList<T>::value) {
-            for (const auto& e : x.vec()) out.vec().push_back(ElemConvert<E>(e));
+            for (const auto& e : x.vec())
+              out.vec().push_back(ElemConvert<E>(e));
           } else {
             auto l = AsList(x);
-            for (const auto& e : l.vec()) out.vec().push_back(ElemConvert<E>(e));
+            for (const auto& e : l.vec())
+              out.vec().push_back(ElemConvert<E>(e));
           }
           return out;
         }
@@ -169,18 +190,26 @@ List<E> UnionToList(const UnionValue<Ts...>& u) {
       u.v);
 }
 
-// The Python name of the type of a value in an arm (for the messages of the comparison).
+// The Python name of the type of a value in an arm (for the messages of the
+// comparison).
 template <typename T>
 std::string ArmTypeName(const T&) {
-  if constexpr (std::is_same_v<T, bool>) return "bool";
-  else if constexpr (IsInt<T> || std::is_same_v<T, Int>) return "int";
-  else if constexpr (std::is_floating_point_v<T>) return "float";
-  else if constexpr (std::is_same_v<T, Str>) return "str";
-  else if constexpr (IsList<T>::value) return "list";
-  else return "object";
+  if constexpr (std::is_same_v<T, bool>)
+    return "bool";
+  else if constexpr (IsInt<T> || std::is_same_v<T, Int>)
+    return "int";
+  else if constexpr (std::is_floating_point_v<T>)
+    return "float";
+  else if constexpr (std::is_same_v<T, Str>)
+    return "str";
+  else if constexpr (IsList<T>::value)
+    return "list";
+  else
+    return "object";
 }
 
-// a < b for values of arms: numbers by value, the same type by its <, anything else is a TypeError.
+// a < b for values of arms: numbers by value, the same type by its <, anything
+// else is a TypeError.
 template <typename A, typename B>
 bool AnyLess(const A& a, const B& b) {
   if constexpr (IsNum<A> && IsNum<B>) {
@@ -188,13 +217,18 @@ bool AnyLess(const A& a, const B& b) {
   } else if constexpr (std::is_same_v<A, B>) {
     return a < b;
   } else {
-    Fatal("TypeError", "'<' not supported between instances of '" + ArmTypeName(a) + "' and '" + ArmTypeName(b) + "'");
+    Fatal("TypeError", "'<' not supported between instances of '" +
+                           ArmTypeName(a) + "' and '" + ArmTypeName(b) + "'");
   }
 }
 
 template <typename... Ts>
 bool operator<(const UnionValue<Ts...>& a, const UnionValue<Ts...>& b) {
-  return std::visit([&](const auto& x) { return std::visit([&](const auto& y) { return AnyLess(x, y); }, b.v); }, a.v);
+  return std::visit(
+      [&](const auto& x) {
+        return std::visit([&](const auto& y) { return AnyLess(x, y); }, b.v);
+      },
+      a.v);
 }
 
 // Optional[union] == value: None is not equal to any value.
@@ -203,7 +237,8 @@ bool UnionEq(const std::optional<UnionValue<Ts...>>& o, const X& x) {
   return o.has_value() && UnionEq(*o, x);
 }
 
-// A Union used where an int is required (an index, range(), ...): an int or bool arm gives its value; any other arm is a TypeError.
+// A Union used where an int is required (an index, range(), ...): an int or
+// bool arm gives its value; any other arm is a TypeError.
 template <typename... Ts>
 int64_t UnionAsInt(const UnionValue<Ts...>& u, int index) {
   return std::visit(
@@ -213,15 +248,19 @@ int64_t UnionAsInt(const UnionValue<Ts...>& u, int index) {
           return static_cast<int64_t>(x);
         } else {
           const std::string name = ArmTypeName(x);
-          if (index) Fatal("TypeError", "list indices must be integers or slices, not " + name);
-          Fatal("TypeError", "'" + name + "' object cannot be interpreted as an integer");
+          if (index)
+            Fatal("TypeError",
+                  "list indices must be integers or slices, not " + name);
+          Fatal("TypeError",
+                "'" + name + "' object cannot be interpreted as an integer");
         }
       },
       u.v);
 }
 
 // ---------------------------------------------------------------------------
-// Hashing, equality and ordering of Union values (as dictionary keys, set elements, and elements that are sorted).
+// Hashing, equality and ordering of Union values (as dictionary keys, set
+// elements, and elements that are sorted).
 
 template <typename... Ts>
 struct Hasher<UnionValue<Ts...>> {
@@ -229,13 +268,15 @@ struct Hasher<UnionValue<Ts...>> {
     return std::visit(
         [](const auto& x) -> size_t {
           using T = std::decay_t<decltype(x)>;
-          // 整数の値は、すべて Hasher<Int> で、ハッシュにする（True、1、1.0 が、同じキーになるように、同じ関数を通す）
+          // 整数の値は、すべて Hasher<Int> で、ハッシュにする（True、1、1.0
+          // が、同じキーになるように、同じ関数を通す）
           if constexpr (std::is_same_v<T, bool>) {
             return Hasher<Int>()(Int(x ? 1 : 0));
           } else if constexpr (IsInt<T>) {
             return Hasher<Int>()(static_cast<Int>(x));
           } else if constexpr (std::is_floating_point_v<T>) {
-            if (std::isfinite(x) && x == std::floor(x) && std::fabs(x) < 9.0e18) {  // 1.0 and 1 are the same key
+            if (std::isfinite(x) && x == std::floor(x) &&
+                std::fabs(x) < 9.0e18) {  // 1.0 and 1 are the same key
               return Hasher<Int>()(Int(static_cast<int64_t>(x)));
             }
             return std::hash<double>()(x);
@@ -255,20 +296,25 @@ template <typename... Ts>
 bool operator!=(const UnionValue<Ts...>& a, const UnionValue<Ts...>& b) {
   return !UnionEq(a, b);
 }
-// A Union and a value that is not the same Union: compared by the value of the arm (std::tuple's == compares its elements this way).
-template <typename... Ts, typename X, typename = std::enable_if_t<!IsUnionValue<X>::value>>
+// A Union and a value that is not the same Union: compared by the value of the
+// arm (std::tuple's == compares its elements this way).
+template <typename... Ts, typename X,
+          typename = std::enable_if_t<!IsUnionValue<X>::value>>
 bool operator==(const UnionValue<Ts...>& a, const X& x) {
   return UnionEq(a, x);
 }
-template <typename... Ts, typename X, typename = std::enable_if_t<!IsUnionValue<X>::value>>
+template <typename... Ts, typename X,
+          typename = std::enable_if_t<!IsUnionValue<X>::value>>
 bool operator==(const X& x, const UnionValue<Ts...>& a) {
   return UnionEq(a, x);
 }
-template <typename... Ts, typename X, typename = std::enable_if_t<!IsUnionValue<X>::value>>
+template <typename... Ts, typename X,
+          typename = std::enable_if_t<!IsUnionValue<X>::value>>
 bool operator!=(const UnionValue<Ts...>& a, const X& x) {
   return !UnionEq(a, x);
 }
-template <typename... Ts, typename X, typename = std::enable_if_t<!IsUnionValue<X>::value>>
+template <typename... Ts, typename X,
+          typename = std::enable_if_t<!IsUnionValue<X>::value>>
 bool operator!=(const X& x, const UnionValue<Ts...>& a) {
   return !UnionEq(a, x);
 }
@@ -303,9 +349,12 @@ bool UnionIsArm(const UnionValue<Ts...>& u) {
 }
 
 // ---------------------------------------------------------------------------
-// The arguments of an exception (e.args[i]): None, or a bool, float, int or str.
+// The arguments of an exception (e.args[i]): None, or a bool, float, int or
+// str.
 
-using ScalarUnion = UnionValue<bool, double, Int, Str>;  // the arms are in the order of the names of their types
+using ScalarUnion =
+    UnionValue<bool, double, Int,
+               Str>;  // the arms are in the order of the names of their types
 using ExcArg = std::optional<ScalarUnion>;
 
 inline ExcArg MakeExcArg(NoneType) { return std::nullopt; }
@@ -314,9 +363,13 @@ inline ExcArg MakeExcArg(double x) { return ScalarUnion::Of<1>(x); }
 inline ExcArg MakeExcArg(const Int& x) { return ScalarUnion::Of<2>(x); }
 inline ExcArg MakeExcArg(const Str& x) { return ScalarUnion::Of<3>(x); }
 inline ExcArg MakeExcArg(const char* x) { return ScalarUnion::Of<3>(Str(x)); }
-inline ExcArg MakeExcArg(const Bool8& x) { return MakeExcArg(static_cast<bool>(x)); }
+inline ExcArg MakeExcArg(const Bool8& x) {
+  return MakeExcArg(static_cast<bool>(x));
+}
 inline ExcArg MakeExcArg(const ExcArg& x) { return x; }
-template <typename T, typename = std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool> && !std::is_same_v<T, int64_t>>>
+template <typename T, typename = std::enable_if_t<std::is_integral_v<T> &&
+                                                  !std::is_same_v<T, bool> &&
+                                                  !std::is_same_v<T, int64_t>>>
 ExcArg MakeExcArg(T x) {
   return ScalarUnion::Of<2>(static_cast<int64_t>(x));
 }
@@ -332,32 +385,42 @@ ExcArg MakeExcArg(const UnionValue<Ts...>& u) {
         if constexpr (IsNum<T> || std::is_same_v<T, Str>) {
           return MakeExcArg(x);
         } else {
-          Fatal("TypeError", "an exception argument must be a number, a string or None");
+          Fatal("TypeError",
+                "an exception argument must be a number, a string or None");
         }
       },
       u.v);
 }
 
 // ---------------------------------------------------------------------------
-// Operations on a list whose elements are Unions (the compiler cannot dispatch an element of a list by its arms).
+// Operations on a list whose elements are Unions (the compiler cannot dispatch
+// an element of a list by its arms).
 
-// "".join(list of Union): every element must be a str (TypeError like CPython's otherwise).
+// "".join(list of Union): every element must be a str (TypeError like CPython's
+// otherwise).
 template <typename... Ts>
 List<Str> UnionListAsStr(const List<UnionValue<Ts...>>& xs) {
   List<Str> out;
   const auto& v = xs.vec();
   for (size_t i = 0; i < v.size(); ++i) {
     const Str* s = nullptr;
-    std::visit([&](const auto& x) { if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Str>) s = &x; }, v[i].v);
+    std::visit(
+        [&](const auto& x) {
+          if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Str>) s = &x;
+        },
+        v[i].v);
     if (s == nullptr) {
-      Fatal("TypeError", "sequence item " + std::to_string(i) + ": expected str instance, " + UnionTypeName(v[i]) + " found");
+      Fatal("TypeError", "sequence item " + std::to_string(i) +
+                             ": expected str instance, " + UnionTypeName(v[i]) +
+                             " found");
     }
     out.vec().push_back(*s);
   }
   return out;
 }
 
-// a + b for the values in two arms: numbers add (an int sum is checked), strs concatenate, anything else is a TypeError.
+// a + b for the values in two arms: numbers add (an int sum is checked), strs
+// concatenate, anything else is a TypeError.
 template <typename R, typename A, typename B>
 R AnyAdd(const A& a, const B& b) {
   if constexpr (IsNum<A> && IsNum<B>) {
@@ -369,11 +432,13 @@ R AnyAdd(const A& a, const B& b) {
   } else if constexpr (std::is_same_v<A, Str> && std::is_same_v<B, Str>) {
     return ElemConvert<R>(Str(a + b));
   } else {
-    Fatal("TypeError", "unsupported operand type(s) for +: '" + ArmTypeName(a) + "' and '" + ArmTypeName(b) + "'");
+    Fatal("TypeError", "unsupported operand type(s) for +: '" + ArmTypeName(a) +
+                           "' and '" + ArmTypeName(b) + "'");
   }
 }
 
-// sum(list of Union, start): the sum is a Union R of the types that the additions can give.
+// sum(list of Union, start): the sum is a Union R of the types that the
+// additions can give.
 template <typename T, typename F>
 decltype(auto) VisitValue(const T& x, F&& f) {
   if constexpr (IsUnionValue<T>::value) {
@@ -388,13 +453,15 @@ R SumUnion(const List<UnionValue<Ts...>>& xs, const S& start) {
   R acc = ElemConvert<R>(start);
   for (const auto& x : xs.vec()) {
     acc = VisitValue(acc, [&](const auto& a) -> R {
-      return std::visit([&](const auto& b) -> R { return AnyAdd<R>(a, b); }, x.v);
+      return std::visit([&](const auto& b) -> R { return AnyAdd<R>(a, b); },
+                        x.v);
     });
   }
   return acc;
 }
 
-// A new list (the result of split(), sorted(), ...) passed to a variable that holds a list of Unions: the same elements, as Unions.
+// A new list (the result of split(), sorted(), ...) passed to a variable that
+// holds a list of Unions: the same elements, as Unions.
 template <typename E, typename T>
 List<E> ToUnionList(const List<T>& xs) {
   List<E> out;
@@ -403,7 +470,8 @@ List<E> ToUnionList(const List<T>& xs) {
   return out;
 }
 
-// t[i] for a tuple whose elements have different types, and an index known only at run time: the element as a Union R.
+// t[i] for a tuple whose elements have different types, and an index known only
+// at run time: the element as a Union R.
 template <typename R, typename... Ts>
 R TupleAtUnion(const std::tuple<Ts...>& t, Idx i) {
   constexpr int64_t n = sizeof...(Ts);
@@ -411,7 +479,11 @@ R TupleAtUnion(const std::tuple<Ts...>& t, Idx i) {
   if (i < 0 || i >= n) Fatal("IndexError", "tuple index out of range");
   R result{};
   int64_t k = 0;
-  std::apply([&](const auto&... xs) { ((k++ == i ? (result = ElemConvert<R>(xs), 0) : 0), ...); }, t);
+  std::apply(
+      [&](const auto&... xs) {
+        ((k++ == i ? (result = ElemConvert<R>(xs), 0) : 0), ...);
+      },
+      t);
   return result;
 }
 

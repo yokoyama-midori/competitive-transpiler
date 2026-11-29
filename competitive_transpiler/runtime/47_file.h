@@ -1,9 +1,12 @@
 // ---------------------------------------------------------------------------
-// Text files: open(path, mode), the methods of a file object, print(..., file=f).
+// Text files: open(path, mode), the methods of a file object, print(...,
+// file=f).
 //
-// A file opened for reading is loaded at its first read, with CPython's universal newlines ("\r\n" and "\r" become
-// "\n"). A write goes straight to the file with write(2), so nothing is lost when the program ends with _Exit.
-// Strings are byte strings here (as everywhere in this runtime), so read(n) counts bytes.
+// A file opened for reading is loaded at its first read, with CPython's
+// universal newlines ("\r\n" and "\r" become
+// "\n"). A write goes straight to the file with write(2), so nothing is lost
+// when the program ends with _Exit. Strings are byte strings here (as
+// everywhere in this runtime), so read(n) counts bytes.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_47_FILE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_47_FILE_H_
 #include "00_prelude.h"
@@ -26,7 +29,8 @@ struct FileObj {
   bool loaded = false;
   Str name;
   Str mode;
-  Str data;  // the contents of a file opened for reading, after the newline translation
+  Str data;  // the contents of a file opened for reading, after the newline
+             // translation
   size_t pos = 0;
   ~FileObj() {
     if (fd >= 0) ::close(fd);
@@ -39,11 +43,24 @@ inline File OpenFile(const Str& path, const Str& mode) {
   int flags = O_CLOEXEC;
   auto file = std::make_shared<FileObj>();
   switch (mode.empty() ? '?' : mode[0]) {
-    case 'r': flags |= O_RDONLY; file->readable = true; break;
-    case 'w': flags |= O_WRONLY | O_CREAT | O_TRUNC; file->writable = true; break;
-    case 'a': flags |= O_WRONLY | O_CREAT | O_APPEND; file->writable = true; break;
-    case 'x': flags |= O_WRONLY | O_CREAT | O_EXCL; file->writable = true; break;
-    default: Fatal("ValueError", "invalid mode: " + Repr(mode));
+    case 'r':
+      flags |= O_RDONLY;
+      file->readable = true;
+      break;
+    case 'w':
+      flags |= O_WRONLY | O_CREAT | O_TRUNC;
+      file->writable = true;
+      break;
+    case 'a':
+      flags |= O_WRONLY | O_CREAT | O_APPEND;
+      file->writable = true;
+      break;
+    case 'x':
+      flags |= O_WRONLY | O_CREAT | O_EXCL;
+      file->writable = true;
+      break;
+    default:
+      Fatal("ValueError", "invalid mode: " + Repr(mode));
   }
   int fd;
   do {
@@ -61,7 +78,9 @@ inline File OpenFile(const Str& path, const Str& mode) {
   return file;
 }
 
-[[noreturn]] inline void FileClosedError() { Fatal("ValueError", "I/O operation on closed file."); }
+[[noreturn]] inline void FileClosedError() {
+  Fatal("ValueError", "I/O operation on closed file.");
+}
 
 inline FileObj& FileForRead(const File& f) {
   if (f->closed) FileClosedError();
@@ -96,18 +115,21 @@ inline FileObj& FileForRead(const File& f) {
 inline Str FileRead(const File& f, std::optional<int64_t> size = std::nullopt) {
   FileObj& o = FileForRead(f);
   size_t take = o.data.size() - o.pos;
-  if (size.has_value() && *size >= 0 && static_cast<size_t>(*size) < take) take = static_cast<size_t>(*size);
+  if (size.has_value() && *size >= 0 && static_cast<size_t>(*size) < take)
+    take = static_cast<size_t>(*size);
   Str out = o.data.substr(o.pos, take);
   o.pos += take;
   return out;
 }
 
 // f.readline(size=-1): the line with its "\n"; "" at the end of the file.
-inline Str FileReadline(const File& f, std::optional<int64_t> size = std::nullopt) {
+inline Str FileReadline(const File& f,
+                        std::optional<int64_t> size = std::nullopt) {
   FileObj& o = FileForRead(f);
   size_t end = o.data.find('\n', o.pos);
   size_t take = (end == Str::npos ? o.data.size() : end + 1) - o.pos;
-  if (size.has_value() && *size >= 0 && static_cast<size_t>(*size) < take) take = static_cast<size_t>(*size);
+  if (size.has_value() && *size >= 0 && static_cast<size_t>(*size) < take)
+    take = static_cast<size_t>(*size);
   Str out = o.data.substr(o.pos, take);
   o.pos += take;
   return out;
@@ -183,7 +205,8 @@ void Print(const File& f, const Str& sep, const Str& end, const Args&... args) {
 }
 
 template <typename... Args>
-void PrintSpread(const File& f, const Str& sep, const Str& end, const Args&... args) {
+void PrintSpread(const File& f, const Str& sep, const Str& end,
+                 const Args&... args) {
   std::vector<Str> parts;
   (AppendPart(parts, args), ...);
   std::string out;

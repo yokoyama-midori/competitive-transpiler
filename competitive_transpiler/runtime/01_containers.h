@@ -30,22 +30,38 @@ class Bool8 {
 // True == 1 など。Bool8 と Int の比較（bool を Int にして比べる）
 // （テンプレートにして、bool からの変換で、候補にならないようにする）
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-bool operator==(const B& a, const Int& b) { return Int(static_cast<bool>(a) ? 1 : 0) == b; }
+bool operator==(const B& a, const Int& b) {
+  return Int(static_cast<bool>(a) ? 1 : 0) == b;
+}
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-bool operator==(const Int& a, const B& b) { return b == a; }
+bool operator==(const Int& a, const B& b) {
+  return b == a;
+}
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-bool operator!=(const B& a, const Int& b) { return !(a == b); }
+bool operator!=(const B& a, const Int& b) {
+  return !(a == b);
+}
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-bool operator!=(const Int& a, const B& b) { return !(b == a); }
+bool operator!=(const Int& a, const B& b) {
+  return !(b == a);
+}
 // True + 1 など（bool を Int にして計算する）
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-Int operator+(const Int& a, const B& b) { return a + Int(static_cast<bool>(b) ? 1 : 0); }
+Int operator+(const Int& a, const B& b) {
+  return a + Int(static_cast<bool>(b) ? 1 : 0);
+}
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-Int operator+(const B& a, const Int& b) { return Int(static_cast<bool>(a) ? 1 : 0) + b; }
+Int operator+(const B& a, const Int& b) {
+  return Int(static_cast<bool>(a) ? 1 : 0) + b;
+}
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-Int operator*(const Int& a, const B& b) { return a * Int(static_cast<bool>(b) ? 1 : 0); }
+Int operator*(const Int& a, const B& b) {
+  return a * Int(static_cast<bool>(b) ? 1 : 0);
+}
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
-Int operator*(const B& a, const Int& b) { return Int(static_cast<bool>(a) ? 1 : 0) * b; }
+Int operator*(const B& a, const Int& b) {
+  return Int(static_cast<bool>(a) ? 1 : 0) * b;
+}
 #endif
 
 template <typename T>
@@ -78,7 +94,9 @@ template <typename T, typename U>
 List<T> ConvertList(const List<U>& list) {
   List<T> result;
   result.vec().reserve(list.vec().size());
-  for (const auto& x : list.vec()) result.vec().push_back(static_cast<T>(x));  // Int から double など、暗黙には変換できない型もある
+  for (const auto& x : list.vec())
+    result.vec().push_back(static_cast<T>(
+        x));  // Int から double など、暗黙には変換できない型もある
   return result;
 }
 
@@ -103,14 +121,17 @@ struct Hasher {
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 template <>
 struct Hasher<Int> {
-  size_t operator()(const Int& value) const { return static_cast<size_t>(value.hash()); }
+  size_t operator()(const Int& value) const {
+    return static_cast<size_t>(value.hash());
+  }
 };
 #endif
 
 template <typename T>
 struct Hasher<std::optional<T>> {
   size_t operator()(const std::optional<T>& value) const {
-    return value ? Hasher<T>()(*value) : static_cast<size_t>(0x9e3779b97f4a7c15ULL);
+    return value ? Hasher<T>()(*value)
+                 : static_cast<size_t>(0x9e3779b97f4a7c15ULL);
   }
 };
 
@@ -143,13 +164,19 @@ class Dict {
   // mode: 0 = dict, 1 = defaultdict (a missing key is inserted with V()),
   // 2 = Counter (a missing key reads as V() without being inserted).
   Dict() : impl_(std::make_shared<Impl>()) {}
-  explicit Dict(int mode) : impl_(std::make_shared<Impl>()) { impl_->mode = mode; }
+  explicit Dict(int mode) : impl_(std::make_shared<Impl>()) {
+    impl_->mode = mode;
+  }
 
   int Mode() const { return impl_->mode; }
 
   // defaultdict(lambda: ...): the function that makes the initial value.
-  void SetFactory(std::function<V()> factory) const { impl_->factory = std::move(factory); }
-  void CopyFactoryFrom(const Dict& other) const { impl_->factory = other.impl_->factory; }
+  void SetFactory(std::function<V()> factory) const {
+    impl_->factory = std::move(factory);
+  }
+  void CopyFactoryFrom(const Dict& other) const {
+    impl_->factory = other.impl_->factory;
+  }
   V Default() const { return impl_->factory ? impl_->factory() : V(); }
 
   int64_t size() const { return static_cast<int64_t>(impl_->live); }
@@ -172,12 +199,14 @@ class Dict {
   V& Upsert(const K& key, const V& init) const {
     const size_t found = FindSlot(key);
     if (found != kNoSlot) return impl_->entries[impl_->slots[found] - 1].second;
-    // The key is new. Rebuild first when half of the slots are used (live entries and tombstones).
+    // The key is new. Rebuild first when half of the slots are used (live
+    // entries and tombstones).
     if ((impl_->used + 1) * 2 > impl_->slots.size()) Rebuild();
     impl_->entries.emplace_back(key, init);
     impl_->alive.push_back(1);
     ++impl_->live;
-    Place(impl_->entries.back().first, static_cast<uint32_t>(impl_->entries.size()));
+    Place(impl_->entries.back().first,
+          static_cast<uint32_t>(impl_->entries.size()));
     return impl_->entries.back().second;
   }
 
@@ -185,7 +214,8 @@ class Dict {
     const size_t p = FindSlot(key);
     if (p == kNoSlot) return false;
     impl_->alive[impl_->slots[p] - 1] = 0;
-    impl_->slots[p] = kTombstone;  // keeps the probe sequences of other keys intact
+    impl_->slots[p] =
+        kTombstone;  // keeps the probe sequences of other keys intact
     --impl_->live;
     CompactIfSparse();
     return true;
@@ -212,8 +242,9 @@ class Dict {
   struct Impl {
     std::vector<Entry> entries;
     std::vector<char> alive;
-    // The index: an open-addressing table (linear probing, a power-of-two size, at most half used).
-    // A slot holds 0 (empty), kTombstone (erased), or (position in entries) + 1.
+    // The index: an open-addressing table (linear probing, a power-of-two size,
+    // at most half used). A slot holds 0 (empty), kTombstone (erased), or
+    // (position in entries) + 1.
     std::vector<uint32_t> slots;
     size_t mask = 0;
     size_t used = 0;  // slots that are not empty (live entries and tombstones)
@@ -238,10 +269,13 @@ class Dict {
   static constexpr uint32_t kTombstone = 0xFFFFFFFFu;
   static constexpr size_t kNoSlot = static_cast<size_t>(-1);
 
-  // The hash is mixed (splitmix64) so that keys with a regular pattern (multiples of a prime or of a power of two,
-  // consecutive numbers) do not gather in a few slots. The order of iteration comes from |entries|, not from the hash.
+  // The hash is mixed (splitmix64) so that keys with a regular pattern
+  // (multiples of a prime or of a power of two, consecutive numbers) do not
+  // gather in a few slots. The order of iteration comes from |entries|, not
+  // from the hash.
   static size_t Home(const K& key, size_t mask) {
-    uint64_t x = static_cast<uint64_t>(Hasher<K>()(key)) + 0x9e3779b97f4a7c15ULL;
+    uint64_t x =
+        static_cast<uint64_t>(Hasher<K>()(key)) + 0x9e3779b97f4a7c15ULL;
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
     x ^= x >> 31;
@@ -260,15 +294,18 @@ class Dict {
     }
   }
 
-  // Puts the (position + 1) of a key that is not in the table into the first empty or erased slot of its probe sequence.
+  // Puts the (position + 1) of a key that is not in the table into the first
+  // empty or erased slot of its probe sequence.
   void Place(const K& key, uint32_t position_plus_1) const {
     size_t p = Home(key, impl_->mask);
-    while (impl_->slots[p] != 0 && impl_->slots[p] != kTombstone) p = (p + 1) & impl_->mask;
+    while (impl_->slots[p] != 0 && impl_->slots[p] != kTombstone)
+      p = (p + 1) & impl_->mask;
     if (impl_->slots[p] == 0) ++impl_->used;
     impl_->slots[p] = position_plus_1;
   }
 
-  // Rebuilds the table from the live entries, with room for at least four times as many keys.
+  // Rebuilds the table from the live entries, with room for at least four times
+  // as many keys.
   void Rebuild() const {
     size_t n = 8;
     while (n < 4 * (impl_->live + 1)) n *= 2;
@@ -276,7 +313,8 @@ class Dict {
     impl_->mask = n - 1;
     impl_->used = 0;
     for (size_t i = 0; i < impl_->entries.size(); ++i) {
-      if (impl_->alive[i]) Place(impl_->entries[i].first, static_cast<uint32_t>(i + 1));
+      if (impl_->alive[i])
+        Place(impl_->entries[i].first, static_cast<uint32_t>(i + 1));
     }
   }
 

@@ -16,7 +16,8 @@ BOUNDS_CHECK_MODES = ("check", "off")
 
 
 def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | None = None,
-                   embed_runtime: bool = True, int_overflow: str = "check", bounds_check: str = "check") -> str:
+                   embed_runtime: bool = True, int_overflow: str = "check", bounds_check: str = "check",
+                   *, include_source: bool = False) -> str:
     """bounds_check: 添字の範囲の検査。check は、範囲外で IndexError、off は、検査しない（負の添字は、末尾からの位置のまま）。
     int_overflow: 64 ビットを超える整数演算の扱い。check は OverflowError で終了、wrap は検査せず 2 の補数で折り返す、
     promote は、Python の int を、任意の大きさの整数（Int のクラス）にする。"""
@@ -37,12 +38,27 @@ def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | Non
     inf.int_overflow = int_overflow
     inf.run()
     try:
-        return CodeGen(inf, diag, filename, embed_runtime, int_overflow, bounds_check).generate()
+        cpp = CodeGen(inf, diag, embed_runtime, int_overflow, bounds_check).generate()
     except ValueError as e:  # 型推論が、式の型を決められなかった（C++ の型にできない型）
         raise CompileError(f"型を決められない式があります: {e}") from e
 
+    header = "// Automatically transpiled from Python to C++ by Competitive Transpiler.\n"
+    return header + (source_comment(src) if include_source else "\n") + cpp
+
+
+def source_comment(src: str) -> str:
+    lines = src.replace("\r\n", "\n").replace("\r", "\n").removesuffix("\n").split("\n")
+    comments = ["//", "// ==================== BEGIN ORIGINAL PYTHON CODE ====================", "//"]
+    for line in lines:
+        # Prevent C++ line splicing, including when the compiler enables trigraphs.
+        suffix = " //" if line.rstrip().endswith(("\\", "??/")) else ""
+        comments.append(f"// {line}{suffix}" if line else "//")
+    comments.extend(("//", "// ===================== END ORIGINAL PYTHON CODE ====================="))
+    return "\n".join(comments) + "\n\n"
+
 
 def compile_file(path: str | Path, diag: Diagnostics | None = None, embed_runtime: bool = True,
-                 int_overflow: str = "check", bounds_check: str = "check") -> str:
+                 int_overflow: str = "check", bounds_check: str = "check", *, include_source: bool = False) -> str:
     p = Path(path)
-    return compile_source(p.read_text(encoding="utf-8"), str(p), diag, embed_runtime, int_overflow, bounds_check)
+    return compile_source(p.read_text(encoding="utf-8"), str(p), diag, embed_runtime,
+                          int_overflow, bounds_check, include_source=include_source)

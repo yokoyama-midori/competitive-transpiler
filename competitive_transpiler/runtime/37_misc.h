@@ -19,7 +19,8 @@ inline void Assert(bool condition, const Str& message, bool has_message) {
   } else {
     std::fprintf(stderr, "AssertionError\n");
   }
-  std::_Exit(1);  // skip destructors: freeing a long chain of objects would recurse deeply
+  std::_Exit(1);  // skip destructors: freeing a long chain of objects would
+                  // recurse deeply
 }
 
 // a, *b, c = list
@@ -63,10 +64,13 @@ void CheckUnpack(const List<T>& list, Idx expected) {
                           std::to_string(list.size()) + ")");
 }
 
-
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-inline int64_t BitLength(const Int& x) { return static_cast<int64_t>(x.bit_length()); }
-inline int64_t BitCount(const Int& x) { return static_cast<int64_t>(x.bit_count()); }
+inline int64_t BitLength(const Int& x) {
+  return static_cast<int64_t>(x.bit_length());
+}
+inline int64_t BitCount(const Int& x) {
+  return static_cast<int64_t>(x.bit_count());
+}
 #endif
 
 }  // namespace pyrt

@@ -1,10 +1,13 @@
 // ---------------------------------------------------------------------------
 // Indexing and slicing
 
-// The index of an element of a sequence of n elements: i for 0 <= i < n, i + n for -n <= i < 0 (counted from the end),
-// IndexError otherwise. The common case (0 <= i < n) takes one comparison: as an unsigned number, a negative i is huge.
-// The rest is on a slow path, and the error is raised by a function that is not inlined (it builds a std::string).
-// With COMPETITIVE_TRANSPILER_NO_BOUNDS (competitive_transpiler --bounds-check=off) the range is not checked; a negative i is still counted from the end.
+// The index of an element of a sequence of n elements: i for 0 <= i < n, i + n
+// for -n <= i < 0 (counted from the end), IndexError otherwise. The common case
+// (0 <= i < n) takes one comparison: as an unsigned number, a negative i is
+// huge. The rest is on a slow path, and the error is raised by a function that
+// is not inlined (it builds a std::string). With
+// COMPETITIVE_TRANSPILER_NO_BOUNDS (competitive_transpiler --bounds-check=off)
+// the range is not checked; a negative i is still counted from the end.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_08_INDEX_SLICE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_08_INDEX_SLICE_H_
 #include "00_prelude.h"
@@ -16,10 +19,14 @@
 
 namespace pyrt {
 
-[[noreturn]] __attribute__((noinline, cold)) inline void IndexFail(const char* message) { Fatal("IndexError", message); }
+[[noreturn]] __attribute__((noinline, cold)) inline void IndexFail(
+    const char* message) {
+  Fatal("IndexError", message);
+}
 
 // The slow path: i is negative or not less than n.
-__attribute__((noinline, cold)) inline int64_t NormalizeIndexSlow(int64_t i, int64_t n, const char* message) {
+__attribute__((noinline, cold)) inline int64_t NormalizeIndexSlow(
+    int64_t i, int64_t n, const char* message) {
   if (i < 0) i += n;
   if (i < 0 || i >= n) IndexFail(message);
   return i;
@@ -30,24 +37,29 @@ inline int64_t NormalizeIndex(int64_t i, int64_t n, const char* message) {
   (void)message;
   return i < 0 ? i + n : i;
 #else
-  if (__builtin_expect(static_cast<uint64_t>(i) >= static_cast<uint64_t>(n), 0)) i = NormalizeIndexSlow(i, n, message);
+  if (__builtin_expect(static_cast<uint64_t>(i) >= static_cast<uint64_t>(n), 0))
+    i = NormalizeIndexSlow(i, n, message);
   return i;
 #endif
 }
 
 // list[i]. Usable as an lvalue.
-// (The vector and its size are read once: reading them through the shared_ptr twice costs more instructions in a hot loop.)
+// (The vector and its size are read once: reading them through the shared_ptr
+// twice costs more instructions in a hot loop.)
 template <typename T>
 typename List<T>::Slot& At(const List<T>& list, Idx i) {
   auto& v = list.vec();
-  return v[static_cast<size_t>(NormalizeIndex(i, static_cast<int64_t>(v.size()), "list index out of range"))];
+  return v[static_cast<size_t>(NormalizeIndex(i, static_cast<int64_t>(v.size()),
+                                              "list index out of range"))];
 }
 
 // list[i] = value（代入のときだけエラーメッセージが異なる）
 template <typename T>
 typename List<T>::Slot& AtStore(const List<T>& list, Idx i) {
   auto& v = list.vec();
-  return v[static_cast<size_t>(NormalizeIndex(i, static_cast<int64_t>(v.size()), "list assignment index out of range"))];
+  return v[static_cast<size_t>(
+      NormalizeIndex(i, static_cast<int64_t>(v.size()),
+                     "list assignment index out of range"))];
 }
 
 // str[i]
@@ -78,7 +90,8 @@ struct SliceBounds {
   int64_t stop;
 };
 
-// Normalize both endpoints into the interval allowed by the direction of travel.
+// Normalize both endpoints into the interval allowed by the direction of
+// travel.
 inline SliceBounds SliceIndices(int64_t n, std::optional<int64_t> lo,
                                 std::optional<int64_t> hi,
                                 std::optional<int64_t> step_arg) {
@@ -96,8 +109,12 @@ inline SliceBounds SliceIndices(int64_t n, std::optional<int64_t> lo,
   const int64_t stop = endpoint(hi, reverse ? low : high);
   const int64_t distance = reverse ? start - stop : stop - start;
   // Unsigned magnitude also represents the stride INT64_MIN.
-  const uint64_t stride = reverse ? uint64_t{0} - static_cast<uint64_t>(step) : static_cast<uint64_t>(step);
-  const int64_t length = distance <= 0 ? 0 : 1 + static_cast<int64_t>(static_cast<uint64_t>(distance - 1) / stride);
+  const uint64_t stride = reverse ? uint64_t{0} - static_cast<uint64_t>(step)
+                                  : static_cast<uint64_t>(step);
+  const int64_t length =
+      distance <= 0 ? 0
+                    : 1 + static_cast<int64_t>(
+                              static_cast<uint64_t>(distance - 1) / stride);
   return {start, step, length, stop};
 }
 
@@ -126,22 +143,26 @@ inline Str Slice(const Str& s, std::optional<int64_t> lo,
   return result;
 }
 
-
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 // --int-overflow=promote: 添字とスライスの端が Int のとき
 template <typename T>
-List<T> Slice(const List<T>& list, const std::optional<Int>& lo, const std::optional<Int>& hi, const std::optional<Int>& step) {
+List<T> Slice(const List<T>& list, const std::optional<Int>& lo,
+              const std::optional<Int>& hi, const std::optional<Int>& step) {
   return Slice(list, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
-inline Str Slice(const Str& s, const std::optional<Int>& lo, const std::optional<Int>& hi, const std::optional<Int>& step) {
+inline Str Slice(const Str& s, const std::optional<Int>& lo,
+                 const std::optional<Int>& hi, const std::optional<Int>& step) {
   return Slice(s, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
 #endif
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 // キーが float の dict を、整数で引く（Python では、1 と 1.0 は同じキー）
-template <typename K, typename V, typename = std::enable_if_t<std::is_floating_point_v<K>>>
-V& At(const Dict<K, V>& dict, const Int& key) { return At(dict, static_cast<K>(key)); }
+template <typename K, typename V,
+          typename = std::enable_if_t<std::is_floating_point_v<K>>>
+V& At(const Dict<K, V>& dict, const Int& key) {
+  return At(dict, static_cast<K>(key));
+}
 #endif
 
 }  // namespace pyrt

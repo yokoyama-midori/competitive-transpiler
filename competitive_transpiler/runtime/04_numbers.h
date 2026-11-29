@@ -81,7 +81,9 @@ inline int64_t IntPow(int64_t base, int64_t exp) {
   while (exp > 0) {
     if (exp & 1) result = IMul(result, base);
     exp >>= 1;
-    if (exp > 0) base = IMul(base, base);  // not after the last bit: the square would not be used
+    if (exp > 0)
+      base = IMul(
+          base, base);  // not after the last bit: the square would not be used
   }
   return result;
 }
@@ -90,9 +92,7 @@ inline int64_t Abs(int64_t x) { return x < 0 ? INeg(x) : x; }
 inline double Abs(double x) { return std::fabs(x); }
 
 // Rounds half to even, like Python's round().
-inline Int Round(double x) {
-  return DoubleToInt(std::nearbyint(x));
-}
+inline Int Round(double x) { return DoubleToInt(std::nearbyint(x)); }
 
 }  // namespace pyrt
 

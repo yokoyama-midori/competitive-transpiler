@@ -22,7 +22,8 @@ inline std::tuple<double, double> DivMod(double a, double b) {
   return {q, Mod(a, b)};
 }
 
-// round(x, n) for a float: the correctly rounded decimal (ties to even on the exact value).
+// round(x, n) for a float: the correctly rounded decimal (ties to even on the
+// exact value).
 inline double RoundDigits(double x, Idx n) {
   if (!std::isfinite(x)) return x;
   if (n >= 0) {
@@ -83,8 +84,8 @@ Acc SumStart(const List<T>& list, const S& start) {
   return acc;
 }
 
-
-// dict.fromkeys(keys, value): どのキーにも、同じ値（list などは、同じオブジェクト）を入れる
+// dict.fromkeys(keys, value): どのキーにも、同じ値（list
+// などは、同じオブジェクト）を入れる
 template <typename D, typename L, typename V>
 D DictFromKeys(const L& keys, const V& value) {
   D d;
@@ -92,7 +93,8 @@ D DictFromKeys(const L& keys, const V& value) {
   return d;
 }
 
-// dict((キー, 値) のペアの list): 後のキーは、先のキーの値を上書きする（位置は、最初のまま）
+// dict((キー, 値) のペアの list):
+// 後のキーは、先のキーの値を上書きする（位置は、最初のまま）
 template <typename D, typename K, typename V>
 D DictFromPairs(const List<std::tuple<K, V>>& pairs) {
   D d;
@@ -101,11 +103,14 @@ D DictFromPairs(const List<std::tuple<K, V>>& pairs) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-inline std::tuple<Int, Int> DivMod(const Int& a, const Int& b) { return {FloorDiv(a, b), Mod(a, b)}; }
+inline std::tuple<Int, Int> DivMod(const Int& a, const Int& b) {
+  return {FloorDiv(a, b), Mod(a, b)};
+}
 #endif
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// round(x, n) の、整数 x と、n < 0（10 の累乗に、丸める。同じ距離のときは、偶数へ）
+// round(x, n) の、整数 x と、n < 0（10
+// の累乗に、丸める。同じ距離のときは、偶数へ）
 inline Int RoundIntDigits(const Int& x, const Int& n) {
   if (n.sign() >= 0) return x;
   Int p = Int::pow(Int(10), -n);

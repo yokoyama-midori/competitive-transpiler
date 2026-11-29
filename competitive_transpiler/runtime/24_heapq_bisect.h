@@ -22,11 +22,13 @@ void HeapRepairRoot(V& heap, size_t root) {
   while (path[depth] < heap.size() / 2) {
     const size_t left = path[depth] * 2 + 1;
     const size_t right = left + 1;
-    path[++depth] = right == heap.size() || heap[left] < heap[right] ? left : right;
+    path[++depth] =
+        right == heap.size() || heap[left] < heap[right] ? left : right;
   }
   const typename V::value_type value = heap[root];
   while (depth != 0 && value < heap[path[depth]]) --depth;
-  for (size_t level = 0; level < depth; ++level) heap[path[level]] = heap[path[level + 1]];
+  for (size_t level = 0; level < depth; ++level)
+    heap[path[level]] = heap[path[level + 1]];
   heap[path[depth]] = value;
 }
 
@@ -34,7 +36,8 @@ template <typename T, typename U>
 void HeapPush(const List<T>& heap, const U& x) {
   heap.vec().push_back(x);
   auto& values = heap.vec();
-  std::push_heap(values.begin(), values.end(), [](const auto& a, const auto& b) { return b < a; });
+  std::push_heap(values.begin(), values.end(),
+                 [](const auto& a, const auto& b) { return b < a; });
 }
 
 template <typename T>
@@ -79,7 +82,8 @@ typename List<T>::Slot HeapPushPop(const List<T>& heap, const U& x) {
 }
 
 template <typename V, typename Before>
-int64_t BisectPartition(const V& values, int64_t first, int64_t last, Before before) {
+int64_t BisectPartition(const V& values, int64_t first, int64_t last,
+                        Before before) {
   if (first < 0) Fatal("ValueError", "lo must be non-negative");
   const auto size = static_cast<int64_t>(values.size());
   if (last < 0) last = size;
@@ -100,28 +104,30 @@ int64_t BisectPartition(const V& values, int64_t first, int64_t last, Before bef
 
 template <typename T, typename U>
 int64_t BisectLeft(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
-  return BisectPartition(list.vec(), lo, hi, [&](const auto& value) { return value < x; });
+  return BisectPartition(list.vec(), lo, hi,
+                         [&](const auto& value) { return value < x; });
 }
 
 template <typename T, typename U>
 int64_t BisectRight(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
-  return BisectPartition(list.vec(), lo, hi, [&](const auto& value) { return !(x < value); });
+  return BisectPartition(list.vec(), lo, hi,
+                         [&](const auto& value) { return !(x < value); });
 }
 
 template <typename T, typename U>
-void InsortLeft(const List<T>& list, const U& x, Idx lo = 0,
-                Idx hi = -1) {
+void InsortLeft(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
   int64_t i = BisectLeft(list, x, lo, hi);
   auto& values = list.vec();
-  values.insert(values.begin() + std::min(i, static_cast<int64_t>(values.size())), x);
+  values.insert(
+      values.begin() + std::min(i, static_cast<int64_t>(values.size())), x);
 }
 
 template <typename T, typename U>
-void InsortRight(const List<T>& list, const U& x, Idx lo = 0,
-                 Idx hi = -1) {
+void InsortRight(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
   int64_t i = BisectRight(list, x, lo, hi);
   auto& values = list.vec();
-  values.insert(values.begin() + std::min(i, static_cast<int64_t>(values.size())), x);
+  values.insert(
+      values.begin() + std::min(i, static_cast<int64_t>(values.size())), x);
 }
 
 }  // namespace pyrt

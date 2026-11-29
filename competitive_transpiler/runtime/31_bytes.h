@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
-// bytes: a string of bytes. It derives from std::string, so the string functions take it; results that are
-// bytes are wrapped back (Bytes(...)). b[i] and iteration give ints, and the repr is b'...'.
+// bytes: a string of bytes. It derives from std::string, so the string
+// functions take it; results that are bytes are wrapped back (Bytes(...)). b[i]
+// and iteration give ints, and the repr is b'...'.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_31_BYTES_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_31_BYTES_H_
 #include "00_prelude.h"
@@ -14,7 +15,8 @@
 namespace pyrt {
 
 inline std::string BytesRepr(const std::string& s) {
-  const bool has_single = s.find('\'') != std::string::npos, has_double = s.find('"') != std::string::npos;
+  const bool has_single = s.find('\'') != std::string::npos,
+             has_double = s.find('"') != std::string::npos;
   const char quote = (has_single && !has_double) ? '"' : '\'';
   std::string out = "b";
   out.push_back(quote);
@@ -43,7 +45,9 @@ inline std::string BytesRepr(const std::string& s) {
 
 struct Bytes : std::string {
   Bytes() = default;
-  Bytes(const std::string& s) : std::string(s) {}  // NOLINT: the string functions' results become bytes implicitly.
+  Bytes(const std::string& s)
+      : std::string(s) {
+  }  // NOLINT: the string functions' results become bytes implicitly.
   Bytes(std::string&& s) : std::string(std::move(s)) {}  // NOLINT
   Bytes(const char* s, size_t n) : std::string(s, n) {}
 };
@@ -53,7 +57,9 @@ inline std::string Repr(const Bytes& b) { return BytesRepr(b); }
 
 template <>
 struct Hasher<Bytes> {
-  size_t operator()(const Bytes& b) const { return std::hash<std::string>()(b); }
+  size_t operator()(const Bytes& b) const {
+    return std::hash<std::string>()(b);
+  }
 };
 
 inline bool BytesHasByte(const Bytes& b, Idx x) {
@@ -74,7 +80,9 @@ inline List<Int> BytesToList(const Bytes& b) {
   return result;
 }
 
-inline List<Int> AsList(const Bytes& b) { return BytesToList(b); }  // list(b), set(b), ...: the ints
+inline List<Int> AsList(const Bytes& b) {
+  return BytesToList(b);
+}  // list(b), set(b), ...: the ints
 
 inline List<Bytes> BytesList(const List<Str>& parts) {
   List<Bytes> result;
@@ -106,19 +114,26 @@ inline std::string BytesHex(const Bytes& b) {
 inline Int ToInt(const Bytes& b) {
   Str digits(b);
   size_t i = 0;
-  while (i < digits.size() && (digits[i] == ' ' || (digits[i] >= 9 && digits[i] <= 13))) ++i;
+  while (i < digits.size() &&
+         (digits[i] == ' ' || (digits[i] >= 9 && digits[i] <= 13)))
+    ++i;
   const Str stripped = Strip(digits);
   bool ok = !stripped.empty();
-  size_t k = (stripped.size() > 0 && (stripped[0] == '+' || stripped[0] == '-')) ? 1 : 0;
+  size_t k = (stripped.size() > 0 && (stripped[0] == '+' || stripped[0] == '-'))
+                 ? 1
+                 : 0;
   ok = ok && k < stripped.size();
-  for (size_t j = k; ok && j < stripped.size(); ++j) ok = (stripped[j] >= '0' && stripped[j] <= '9') || stripped[j] == '_';
-  if (!ok) Fatal("ValueError", "invalid literal for int() with base 10: " + BytesRepr(b));
+  for (size_t j = k; ok && j < stripped.size(); ++j)
+    ok = (stripped[j] >= '0' && stripped[j] <= '9') || stripped[j] == '_';
+  if (!ok)
+    Fatal("ValueError",
+          "invalid literal for int() with base 10: " + BytesRepr(b));
   return ToInt(stripped);
 }
 inline double ToFloat(const Bytes& b) { return ToFloat(Str(b)); }
 
-
-// bytes(): bytes()、bytes(n)、bytes(bytes)、bytes(整数の並び)、bytes(str, encoding)
+// bytes(): bytes()、bytes(n)、bytes(bytes)、bytes(整数の並び)、bytes(str,
+// encoding)
 inline Bytes BytesOf() { return Bytes(); }
 
 inline Bytes BytesOf(Idx n) {
@@ -141,11 +156,14 @@ Bytes BytesOf(const List<T>& items) {
 
 inline Bytes BytesOf(const std::string& s, const std::string& encoding) {
   const bool ascii = encoding == "ascii" || encoding == "us-ascii";
-  if (!ascii && encoding != "utf-8" && encoding != "utf8" && encoding != "latin-1" && encoding != "latin1") {
+  if (!ascii && encoding != "utf-8" && encoding != "utf8" &&
+      encoding != "latin-1" && encoding != "latin1") {
     Fatal("LookupError", "unknown encoding: " + encoding);
   }
   for (unsigned char c : s) {
-    if (ascii && c >= 0x80) Fatal("UnicodeEncodeError", "'ascii' codec can't encode a non-ASCII character");
+    if (ascii && c >= 0x80)
+      Fatal("UnicodeEncodeError",
+            "'ascii' codec can't encode a non-ASCII character");
   }
   return Bytes(s);
 }

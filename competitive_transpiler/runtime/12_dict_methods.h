@@ -49,7 +49,8 @@ V Pop(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
   return value;
 }
 
-// dict.pop(key, None): the value as T (an optional of the value type), or None when the key is missing.
+// dict.pop(key, None): the value as T (an optional of the value type), or None
+// when the key is missing.
 template <typename T, typename K, typename V>
 T PopOpt(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
   auto* entry = dict.Find(key);

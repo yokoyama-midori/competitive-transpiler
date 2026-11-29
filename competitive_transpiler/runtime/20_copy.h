@@ -14,7 +14,8 @@ namespace pyrt {
 
 template <typename T>
 T ShallowCopy(const T& x) {
-  return x;  // numbers, strings and tuples are immutable (a tuple's elements are shared)
+  return x;  // numbers, strings and tuples are immutable (a tuple's elements
+             // are shared)
 }
 template <typename T>
 List<T> ShallowCopy(const List<T>& x) {
@@ -57,13 +58,15 @@ Dict<K, V> DeepCopy(const Dict<K, V>& x) {
 template <typename T>
 Set<T> DeepCopy(const Set<T>& x) {
   Set<T> result;
-  const auto items = AsList(x);  // keep the temporary list alive while iterating
+  const auto items =
+      AsList(x);  // keep the temporary list alive while iterating
   for (const auto& item : items.vec()) result.Add(DeepCopy(T(item)));
   return result;
 }
 template <typename... Ts>
 std::tuple<Ts...> DeepCopy(const std::tuple<Ts...>& x) {
-  return std::apply([](const auto&... xs) { return std::tuple<Ts...>(DeepCopy(xs)...); }, x);
+  return std::apply(
+      [](const auto&... xs) { return std::tuple<Ts...>(DeepCopy(xs)...); }, x);
 }
 
 }  // namespace pyrt

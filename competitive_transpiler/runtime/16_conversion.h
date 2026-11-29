@@ -89,7 +89,8 @@ inline Int ToInt(const Str& original) {
     if (value > (UINT64_MAX - d) / 10) overflow = true;
     value = value * 10 + d;
   }
-  if (value > (negative ? 9223372036854775808ULL : 9223372036854775807ULL)) overflow = true;
+  if (value > (negative ? 9223372036854775808ULL : 9223372036854775807ULL))
+    overflow = true;
 #ifndef COMPETITIVE_TRANSPILER_INT_WRAP
   if (overflow) IntOverflow();
 #endif
@@ -97,10 +98,12 @@ inline Int ToInt(const Str& original) {
   return static_cast<int64_t>(negative ? 0 - value : value);
 }
 
-// int(s, base): digits in the given base (2..36, or 0 to follow the prefix), an optional sign, and the prefix that
-// matches the base (0x, 0o, 0b). A single underscore is allowed between digits and right after the prefix.
+// int(s, base): digits in the given base (2..36, or 0 to follow the prefix), an
+// optional sign, and the prefix that matches the base (0x, 0o, 0b). A single
+// underscore is allowed between digits and right after the prefix.
 inline Int ToIntBase(const Str& original, Idx base) {
-  if (base != 0 && (base < 2 || base > 36)) Fatal("ValueError", "int() base must be >= 2 and <= 36, or 0");
+  if (base != 0 && (base < 2 || base > 36))
+    Fatal("ValueError", "int() base must be >= 2 and <= 36, or 0");
   const Str s = Strip(original);
   size_t i = 0;
   bool negative = false;
@@ -111,7 +114,8 @@ inline Int ToIntBase(const Str& original, Idx base) {
   int64_t b = base;
   bool prefixed = false;
   if (i + 1 < s.size() && s[i] == '0') {
-    const char p = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i + 1])));
+    const char p =
+        static_cast<char>(std::tolower(static_cast<unsigned char>(s[i + 1])));
     const int64_t pb = p == 'x' ? 16 : (p == 'o' ? 8 : (p == 'b' ? 2 : 0));
     if (pb != 0 && (b == 0 || b == pb)) {
       b = pb;
@@ -125,12 +129,16 @@ inline Int ToIntBase(const Str& original, Idx base) {
   bool overflow = false;
   bool ok = true;
   bool seen_digit = false;
-  bool underscore_ok = prefixed;  // an underscore may follow a prefix, or a digit
+  bool underscore_ok =
+      prefixed;  // an underscore may follow a prefix, or a digit
   bool last_underscore = false;
   for (; i < s.size() && ok; ++i) {
     const unsigned char c = static_cast<unsigned char>(s[i]);
     if (c == '_') {
-      if (!underscore_ok) { ok = false; break; }
+      if (!underscore_ok) {
+        ok = false;
+        break;
+      }
       underscore_ok = false;
       last_underscore = true;
       continue;
@@ -157,7 +165,8 @@ inline Int ToIntBase(const Str& original, Idx base) {
   }
   if (!seen_digit || last_underscore) ok = false;
   if (!ok) {
-    Fatal("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + Repr(original));
+    Fatal("ValueError", "invalid literal for int() with base " +
+                            std::to_string(base) + ": " + Repr(original));
   }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   {
@@ -168,7 +177,8 @@ inline Int ToIntBase(const Str& original, Idx base) {
     return Int::from_string(negative ? "-" + ds : ds, static_cast<int>(b));
   }
 #endif
-  if (value > (negative ? 9223372036854775808ULL : 9223372036854775807ULL)) overflow = true;
+  if (value > (negative ? 9223372036854775808ULL : 9223372036854775807ULL))
+    overflow = true;
 #ifndef COMPETITIVE_TRANSPILER_INT_WRAP
   if (overflow) IntOverflow();
 #endif
@@ -179,7 +189,9 @@ inline Int ToIntBase(const Str& original, Idx base) {
 inline double ToFloat(double x) { return x; }
 inline double ToFloat(Idx x) { return static_cast<double>(x); }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-inline double ToFloat(const Int& x) { return x.to_double(); }  // 範囲を超える値は、OverflowError
+inline double ToFloat(const Int& x) {
+  return x.to_double();
+}  // 範囲を超える値は、OverflowError
 #endif
 inline double ToFloat(bool x) { return x ? 1.0 : 0.0; }
 inline double ToFloat(const Bool8& x) {
@@ -237,7 +249,6 @@ inline double ToFloat(const Str& original) {
   }
   return negative ? -value : value;
 }
-
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 inline Int ToInt(const Int& x) { return x; }

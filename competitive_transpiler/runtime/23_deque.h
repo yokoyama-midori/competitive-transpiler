@@ -87,7 +87,8 @@ typename Deque<T>::Slot PopLeft(const Deque<T>& d) {
 
 template <typename T, typename U>
 void Extend(const Deque<T>& d, const List<U>& list) {
-  std::vector<typename List<U>::Slot> items = list.vec();  // d.extend(d) is allowed
+  std::vector<typename List<U>::Slot> items =
+      list.vec();  // d.extend(d) is allowed
   for (const auto& x : items) Append(d, x);
 }
 

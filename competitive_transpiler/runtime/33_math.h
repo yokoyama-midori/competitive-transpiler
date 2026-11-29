@@ -46,7 +46,10 @@ inline Int Ceil(double x) { return DoubleToInt(std::ceil(x)); }
 inline Int Trunc(double x) { return DoubleToInt(std::trunc(x)); }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-inline Int GcdOf(const Int& a, const Int& b);  // 定義は、このファイルの末尾（テンプレートの Gcd と Lcm が、Int の版を見つけられるように、先に宣言する）
+inline Int GcdOf(
+    const Int& a,
+    const Int& b);  // 定義は、このファイルの末尾（テンプレートの Gcd と Lcm
+                    // が、Int の版を見つけられるように、先に宣言する）
 inline Int LcmOf(const Int& a, const Int& b);
 #endif
 inline int64_t GcdOf(int64_t a, int64_t b) {
@@ -155,10 +158,10 @@ inline int64_t PowMod(int64_t base, int64_t exp, int64_t mod) {
   return static_cast<int64_t>(result);
 }
 
-
 // Scale by a power of two before summing squares. Use a wider accumulator
 // where the compiler supports one, and round to double after restoring scale.
-inline double VectorNorm(const std::vector<double>& vec, double max, bool found_nan) {
+inline double VectorNorm(const std::vector<double>& vec, double max,
+                         bool found_nan) {
   if (std::isinf(max)) return max;
   if (found_nan) return std::numeric_limits<double>::quiet_NaN();
   if (max == 0.0 || vec.size() <= 1) return max;
@@ -201,12 +204,14 @@ template <typename P, typename Q>
 double MathDist(const P& p, const Q& q) {
   const auto& pv = p.vec();
   const auto& qv = q.vec();
-  if (pv.size() != qv.size()) Fatal("ValueError", "both points must have the same number of dimensions");
+  if (pv.size() != qv.size())
+    Fatal("ValueError", "both points must have the same number of dimensions");
   std::vector<double> vec;
   double max = 0.0;
   bool nan = false;
   for (size_t i = 0; i < pv.size(); ++i) {
-    const double d = std::fabs(static_cast<double>(pv[i]) - static_cast<double>(qv[i]));
+    const double d =
+        std::fabs(static_cast<double>(pv[i]) - static_cast<double>(qv[i]));
     if (std::isnan(d)) nan = true;
     if (d > max) max = d;
     vec.push_back(d);
@@ -214,12 +219,16 @@ double MathDist(const P& p, const Q& q) {
   return VectorNorm(vec, max, nan);
 }
 
-// math.prod(iterable, *, start=1): int の積は、オーバーフローを検査する（IMul）。float が混ざる積は、左から順に掛ける。
+// math.prod(iterable, *, start=1): int
+// の積は、オーバーフローを検査する（IMul）。float
+// が混ざる積は、左から順に掛ける。
 template <typename T, typename S>
 auto MathProd(const List<T>& items, S start) {
   if constexpr (std::is_floating_point_v<T> || std::is_floating_point_v<S>) {
     if (items.vec().empty() && !std::is_floating_point_v<S>) {
-      Fatal("NotImplementedError", "math.prod of an empty float list: the result would be an int in Python");
+      Fatal("NotImplementedError",
+            "math.prod of an empty float list: the result would be an int in "
+            "Python");
     }
     double acc = static_cast<double>(start);
     for (const auto& x : items.vec()) acc *= static_cast<double>(x);
@@ -246,8 +255,9 @@ class FsumUnits {
 
   void Add(double value) {
     uint64_t bits;
-    static_assert(sizeof(bits) == sizeof(value) && std::numeric_limits<double>::is_iec559,
-                  "fsum requires binary64");
+    static_assert(
+        sizeof(bits) == sizeof(value) && std::numeric_limits<double>::is_iec559,
+        "fsum requires binary64");
     std::memcpy(&bits, &value, sizeof(bits));
     const unsigned exponent = (bits >> 52) & 0x7ff;
     const uint64_t fraction = bits & ((uint64_t{1} << 52) - 1);
@@ -273,8 +283,8 @@ class FsumUnits {
     size_t end = magnitude.size();
     while (end != 0 && magnitude[end - 1] == 0) --end;
     if (end == 0) return 0.0;
-    const unsigned length = static_cast<unsigned>((end - 1) * 64) +
-                            64 - __builtin_clzll(magnitude[end - 1]);
+    const unsigned length = static_cast<unsigned>((end - 1) * 64) + 64 -
+                            __builtin_clzll(magnitude[end - 1]);
     const unsigned dropped = length > 53 ? length - 53 : 0;
     const unsigned index = dropped / 64;
     const unsigned offset = dropped % 64;
@@ -285,10 +295,12 @@ class FsumUnits {
       const uint64_t bit = uint64_t{1} << (guard % 64);
       const uint64_t word = magnitude[guard / 64];
       bool sticky = (word & (bit - 1)) != 0;
-      for (unsigned i = 0; !sticky && i < guard / 64; ++i) sticky = magnitude[i] != 0;
+      for (unsigned i = 0; !sticky && i < guard / 64; ++i)
+        sticky = magnitude[i] != 0;
       if ((word & bit) && (sticky || (rounded & 1))) ++rounded;
     }
-    const double value = std::ldexp(static_cast<double>(rounded), static_cast<int>(dropped) - 1074);
+    const double value = std::ldexp(static_cast<double>(rounded),
+                                    static_cast<int>(dropped) - 1074);
     return negative ? -value : value;
   }
 
@@ -315,9 +327,11 @@ inline void CheckFsumTerm(std::vector<double>& components, double carry) {
   size_t kept = 0;
   for (double part : components) {
     const double merged = carry + part;
-    if (std::isinf(merged)) Fatal("OverflowError", "intermediate overflow in fsum");
+    if (std::isinf(merged))
+      Fatal("OverflowError", "intermediate overflow in fsum");
     const double recovered_part = merged - carry;
-    const double error = (carry - (merged - recovered_part)) + (part - recovered_part);
+    const double error =
+        (carry - (merged - recovered_part)) + (part - recovered_part);
     if (error != 0.0) components[kept++] = error;
     carry = merged;
   }
@@ -338,7 +352,8 @@ double MathFsum(const L& items) {
       total.Add(value);
       if (overflow_terms) {
         CheckFsumTerm(*overflow_terms, value);
-      } else if (std::abs(total.Rounded()) >= std::numeric_limits<double>::max()) {
+      } else if (std::abs(total.Rounded()) >=
+                 std::numeric_limits<double>::max()) {
         overflow_terms.emplace();
         for (auto previous = start; previous != it + 1; ++previous) {
           CheckFsumTerm(*overflow_terms, static_cast<double>(*previous));
@@ -348,18 +363,24 @@ double MathFsum(const L& items) {
       total.Reset();
       start = it + 1;
       overflow_terms.reset();
-      if (std::isnan(value)) nan = true;
-      else if (value < 0) negative_inf = true;
-      else positive_inf = true;
+      if (std::isnan(value))
+        nan = true;
+      else if (value < 0)
+        negative_inf = true;
+      else
+        positive_inf = true;
     }
   }
   if (positive_inf && negative_inf) Fatal("ValueError", "-inf + inf in fsum");
   if (nan) return std::numeric_limits<double>::quiet_NaN();
-  if (positive_inf || negative_inf) return std::copysign(std::numeric_limits<double>::infinity(), negative_inf ? -1.0 : 1.0);
+  if (positive_inf || negative_inf)
+    return std::copysign(std::numeric_limits<double>::infinity(),
+                         negative_inf ? -1.0 : 1.0);
   return total.Rounded();
 }
 
-// math.erf、math.erfc: 引数が定数のとき、g++ が、コンパイル時に（正確に丸めた値で）計算しないように、volatile を経由する
+// math.erf、math.erfc: 引数が定数のとき、g++
+// が、コンパイル時に（正確に丸めた値で）計算しないように、volatile を経由する
 // （CPython は、実行時に libm で計算するので、最後の桁が違うことがある）。
 inline double MathErf(double x) {
   volatile double v = x;
@@ -382,7 +403,8 @@ inline Int ISqrt(const Int& n) {
   return Int::isqrt(n);
 }
 inline Int Factorial(const Int& n) {
-  if (n.sign() < 0) Fatal("ValueError", "factorial() not defined for negative values");
+  if (n.sign() < 0)
+    Fatal("ValueError", "factorial() not defined for negative values");
   int64_t m = IdxOf(n);
   Int result = 1;
   for (int64_t i = 2; i <= m; ++i) result = result * Int(i);

@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
-// datetime: date, datetime and timedelta (the proleptic Gregorian calendar; the algorithms and the error messages are
-// those of CPython's datetime module). There is no time zone, and no today() or now(): they depend on the clock.
+// datetime: date, datetime and timedelta (the proleptic Gregorian calendar; the
+// algorithms and the error messages are those of CPython's datetime module).
+// There is no time zone, and no today() or now(): they depend on the clock.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_41_DATETIME_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_41_DATETIME_H_
 #include "00_prelude.h"
@@ -23,7 +24,8 @@ constexpr int64_t kDtMaxOrdinal = 3652059;  // date(9999, 12, 31).toordinal()
 inline std::string DtStr128(DtInt128 v) {
   if (v == 0) return "0";
   const bool negative = v < 0;
-  unsigned __int128 u = negative ? static_cast<unsigned __int128>(0) - static_cast<unsigned __int128>(v)
+  unsigned __int128 u = negative ? static_cast<unsigned __int128>(0) -
+                                       static_cast<unsigned __int128>(v)
                                  : static_cast<unsigned __int128>(v);
   std::string s;
   while (u != 0) {
@@ -35,10 +37,11 @@ inline std::string DtStr128(DtInt128 v) {
   return s;
 }
 
-inline std::string DtFormat(const char* format, int64_t a, int64_t b = 0, int64_t c = 0) {
+inline std::string DtFormat(const char* format, int64_t a, int64_t b = 0,
+                            int64_t c = 0) {
   char buffer[96];
-  std::snprintf(buffer, sizeof buffer, format, static_cast<long long>(a), static_cast<long long>(b),
-                static_cast<long long>(c));
+  std::snprintf(buffer, sizeof buffer, format, static_cast<long long>(a),
+                static_cast<long long>(b), static_cast<long long>(c));
   return buffer;
 }
 
@@ -51,7 +54,9 @@ struct TimeDelta {
 };
 
 inline DtInt128 DeltaMicros(const TimeDelta& t) {
-  return (static_cast<DtInt128>(t.days) * kDtSecondsPerDay + t.seconds) * kDtUsPerSecond + t.microseconds;
+  return (static_cast<DtInt128>(t.days) * kDtSecondsPerDay + t.seconds) *
+             kDtUsPerSecond +
+         t.microseconds;
 }
 
 inline TimeDelta DeltaFromMicros(DtInt128 total) {
@@ -61,11 +66,14 @@ inline TimeDelta DeltaFromMicros(DtInt128 total) {
     rest += kDtUsPerDay;
     days -= 1;
   }
-  if (days > INT32_MAX || days < INT32_MIN) Fatal("OverflowError", "Python int too large to convert to C int");
+  if (days > INT32_MAX || days < INT32_MIN)
+    Fatal("OverflowError", "Python int too large to convert to C int");
   if (days > kDtMaxDeltaDays || days < -kDtMaxDeltaDays) {
-    Fatal("OverflowError", "days=" + DtStr128(days) + "; must have magnitude <= 999999999");
+    Fatal("OverflowError",
+          "days=" + DtStr128(days) + "; must have magnitude <= 999999999");
   }
-  return TimeDelta{static_cast<int64_t>(days), static_cast<int64_t>(rest / kDtUsPerSecond),
+  return TimeDelta{static_cast<int64_t>(days),
+                   static_cast<int64_t>(rest / kDtUsPerSecond),
                    static_cast<int64_t>(rest % kDtUsPerSecond)};
 }
 
@@ -75,11 +83,12 @@ struct DtNum {
   int64_t i = 0;
   double f = 0.0;
   DtNum() = default;
-  DtNum(int64_t v) : i(v) {}  // NOLINT: implicit by design.
-  DtNum(int v) : i(v) {}      // NOLINT
+  DtNum(int64_t v) : i(v) {}       // NOLINT: implicit by design.
+  DtNum(int v) : i(v) {}           // NOLINT
   DtNum(bool v) : i(v ? 1 : 0) {}  // NOLINT
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-  DtNum(const Int& v) : i(IdxOf(v)) {}  // NOLINT: 64 ビットを超える値は、OverflowError
+  DtNum(const Int& v)
+      : i(IdxOf(v)) {}  // NOLINT: 64 ビットを超える値は、OverflowError
 #endif
   DtNum(double v) : is_float(true), f(v) {}  // NOLINT
 };
@@ -93,15 +102,19 @@ struct DtMicrosecondSum {
       whole += static_cast<DtInt128>(value.i) * units;
       return;
     }
-    if (std::isnan(value.f)) Fatal("ValueError", "cannot convert float NaN to integer");
-    if (std::isinf(value.f)) Fatal("OverflowError", "cannot convert float infinity to integer");
+    if (std::isnan(value.f))
+      Fatal("ValueError", "cannot convert float NaN to integer");
+    if (std::isinf(value.f))
+      Fatal("OverflowError", "cannot convert float infinity to integer");
     const double integer_units = std::trunc(value.f);
     // Leave room for the other six terms in the signed accumulator.
     if (std::abs(integer_units) > 1e30 ||
-        std::abs(integer_units) >= std::ldexp(1.0, 124) / static_cast<double>(units)) {
+        std::abs(integer_units) >=
+            std::ldexp(1.0, 124) / static_cast<double>(units)) {
       Fatal("OverflowError", "Python int too large to convert to C int");
     }
-    const double residual = (value.f - integer_units) * static_cast<double>(units);
+    const double residual =
+        (value.f - integer_units) * static_cast<double>(units);
     const auto residual_whole = static_cast<int64_t>(residual);
     whole += static_cast<DtInt128>(integer_units) * units + residual_whole;
     fraction += residual - static_cast<double>(residual_whole);
@@ -120,8 +133,10 @@ struct DtMicrosecondSum {
 };
 
 // timedelta(days, seconds, microseconds, milliseconds, minutes, hours, weeks)
-inline TimeDelta MakeDelta(const DtNum& days, const DtNum& seconds, const DtNum& microseconds,
-                           const DtNum& milliseconds, const DtNum& minutes, const DtNum& hours, const DtNum& weeks) {
+inline TimeDelta MakeDelta(const DtNum& days, const DtNum& seconds,
+                           const DtNum& microseconds, const DtNum& milliseconds,
+                           const DtNum& minutes, const DtNum& hours,
+                           const DtNum& weeks) {
   DtMicrosecondSum sum;
   sum.Add(microseconds, 1);
   sum.Add(milliseconds, 1000);
@@ -138,21 +153,40 @@ inline int DeltaCompare(const TimeDelta& a, const TimeDelta& b) {
   const DtInt128 y = DeltaMicros(b);
   return x < y ? -1 : (x > y ? 1 : 0);
 }
-inline bool operator==(const TimeDelta& a, const TimeDelta& b) { return DeltaCompare(a, b) == 0; }
-inline bool operator!=(const TimeDelta& a, const TimeDelta& b) { return DeltaCompare(a, b) != 0; }
-inline bool operator<(const TimeDelta& a, const TimeDelta& b) { return DeltaCompare(a, b) < 0; }
-inline bool operator<=(const TimeDelta& a, const TimeDelta& b) { return DeltaCompare(a, b) <= 0; }
-inline bool operator>(const TimeDelta& a, const TimeDelta& b) { return DeltaCompare(a, b) > 0; }
-inline bool operator>=(const TimeDelta& a, const TimeDelta& b) { return DeltaCompare(a, b) >= 0; }
+inline bool operator==(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaCompare(a, b) == 0;
+}
+inline bool operator!=(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaCompare(a, b) != 0;
+}
+inline bool operator<(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaCompare(a, b) < 0;
+}
+inline bool operator<=(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaCompare(a, b) <= 0;
+}
+inline bool operator>(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaCompare(a, b) > 0;
+}
+inline bool operator>=(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaCompare(a, b) >= 0;
+}
 
-inline TimeDelta operator+(const TimeDelta& a, const TimeDelta& b) { return DeltaFromMicros(DeltaMicros(a) + DeltaMicros(b)); }
-inline TimeDelta operator-(const TimeDelta& a, const TimeDelta& b) { return DeltaFromMicros(DeltaMicros(a) - DeltaMicros(b)); }
-inline TimeDelta operator-(const TimeDelta& a) { return DeltaFromMicros(-DeltaMicros(a)); }
+inline TimeDelta operator+(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaFromMicros(DeltaMicros(a) + DeltaMicros(b));
+}
+inline TimeDelta operator-(const TimeDelta& a, const TimeDelta& b) {
+  return DeltaFromMicros(DeltaMicros(a) - DeltaMicros(b));
+}
+inline TimeDelta operator-(const TimeDelta& a) {
+  return DeltaFromMicros(-DeltaMicros(a));
+}
 inline TimeDelta operator+(const TimeDelta& a) { return a; }
 
 inline TimeDelta operator*(const TimeDelta& a, int64_t n) {
   DtInt128 product;
-  if (__builtin_mul_overflow(DeltaMicros(a), static_cast<DtInt128>(n), &product)) {
+  if (__builtin_mul_overflow(DeltaMicros(a), static_cast<DtInt128>(n),
+                             &product)) {
     Fatal("OverflowError", "Python int too large to convert to C int");
   }
   return DeltaFromMicros(product);
@@ -186,11 +220,14 @@ inline TimeDelta TdMod(const TimeDelta& a, const TimeDelta& b) {
   return DeltaFromMicros(x - DtFloorDiv128(x, y) * y);
 }
 
-// An exact quotient of two integers, rounded to a double (a and b are exact in a double unless they are huge).
+// An exact quotient of two integers, rounded to a double (a and b are exact in
+// a double unless they are huge).
 inline double DtTrueDiv128(DtInt128 a, DtInt128 b) {
   const DtInt128 limit = static_cast<DtInt128>(1) << 53;
-  if (a > -limit && a < limit && b > -limit && b < limit) return static_cast<double>(a) / static_cast<double>(b);
-  return static_cast<double>(static_cast<long double>(a) / static_cast<long double>(b));
+  if (a > -limit && a < limit && b > -limit && b < limit)
+    return static_cast<double>(a) / static_cast<double>(b);
+  return static_cast<double>(static_cast<long double>(a) /
+                             static_cast<long double>(b));
 }
 
 // timedelta / timedelta
@@ -213,14 +250,20 @@ inline TimeDelta TdDiv(const TimeDelta& a, int64_t n) {
 }
 
 inline TimeDelta Abs(const TimeDelta& a) { return a.days < 0 ? -a : a; }
-inline bool Truth(const TimeDelta& a) { return a.days != 0 || a.seconds != 0 || a.microseconds != 0; }
-inline double TdTotalSeconds(const TimeDelta& a) { return DtTrueDiv128(DeltaMicros(a), kDtUsPerSecond); }
+inline bool Truth(const TimeDelta& a) {
+  return a.days != 0 || a.seconds != 0 || a.microseconds != 0;
+}
+inline double TdTotalSeconds(const TimeDelta& a) {
+  return DtTrueDiv128(DeltaMicros(a), kDtUsPerSecond);
+}
 
 inline std::string ToStr(const TimeDelta& t) {
   const int64_t minutes = t.seconds / 60;
-  std::string s = DtFormat("%lld:%02lld:%02lld", minutes / 60, minutes % 60, t.seconds % 60);
+  std::string s = DtFormat("%lld:%02lld:%02lld", minutes / 60, minutes % 60,
+                           t.seconds % 60);
   if (t.days != 0) {
-    s = std::to_string(t.days) + " day" + ((t.days != 1 && t.days != -1) ? "s" : "") + ", " + s;
+    s = std::to_string(t.days) + " day" +
+        ((t.days != 1 && t.days != -1) ? "s" : "") + ", " + s;
   }
   if (t.microseconds != 0) s += DtFormat(".%06lld", t.microseconds);
   return s;
@@ -229,19 +272,26 @@ inline std::string ToStr(const TimeDelta& t) {
 inline std::string Repr(const TimeDelta& t) {
   std::string parts;
   if (t.days != 0) parts += "days=" + std::to_string(t.days);
-  if (t.seconds != 0) parts += (parts.empty() ? "" : ", ") + std::string("seconds=") + std::to_string(t.seconds);
+  if (t.seconds != 0)
+    parts += (parts.empty() ? "" : ", ") + std::string("seconds=") +
+             std::to_string(t.seconds);
   if (t.microseconds != 0) {
-    parts += (parts.empty() ? "" : ", ") + std::string("microseconds=") + std::to_string(t.microseconds);
+    parts += (parts.empty() ? "" : ", ") + std::string("microseconds=") +
+             std::to_string(t.microseconds);
   }
-  return "datetime.timedelta(" + (parts.empty() ? std::string("0") : parts) + ")";
+  return "datetime.timedelta(" + (parts.empty() ? std::string("0") : parts) +
+         ")";
 }
 
 // ---- the calendar
 
-inline bool DtIsLeap(int64_t year) { return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0); }
+inline bool DtIsLeap(int64_t year) {
+  return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+}
 
 inline int64_t DtDaysInMonth(int64_t year, int64_t month) {
-  static const int64_t days[] = {-1, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  static const int64_t days[] = {-1, 31, 28, 31, 30, 31, 30,
+                                 31, 31, 30, 31, 30, 31};
   return month == 2 && DtIsLeap(year) ? 29 : days[month];
 }
 
@@ -251,7 +301,8 @@ inline int64_t DtDaysBeforeYear(int64_t year) {
 }
 
 inline int64_t DtDaysBeforeMonth(int64_t year, int64_t month) {
-  static const int64_t before[] = {-1, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+  static const int64_t before[] = {-1,  0,   31,  59,  90,  120, 151,
+                                   181, 212, 243, 273, 304, 334};
   return before[month] + (month > 2 && DtIsLeap(year) ? 1 : 0);
 }
 
@@ -261,7 +312,8 @@ inline int64_t DtYmdToOrdinal(int64_t year, int64_t month, int64_t day) {
 
 // Locate the year within a Gregorian cycle, then consume whole months.
 // Callers supply a positive ordinal; the result may exceed year 9999.
-inline void DtOrdinalToYmd(int64_t n, int64_t* year, int64_t* month, int64_t* day) {
+inline void DtOrdinalToYmd(int64_t n, int64_t* year, int64_t* month,
+                           int64_t* day) {
   constexpr int64_t cycle_days = 400 * 365 + 97;
   const int64_t elapsed = n - 1;
   const int64_t cycle = elapsed / cycle_days;
@@ -269,8 +321,10 @@ inline void DtOrdinalToYmd(int64_t n, int64_t* year, int64_t* month, int64_t* da
   int64_t first = 1, after = 401;
   while (after - first > 1) {
     const int64_t middle = first + (after - first) / 2;
-    if (DtDaysBeforeYear(middle) <= day_in_cycle) first = middle;
-    else after = middle;
+    if (DtDaysBeforeYear(middle) <= day_in_cycle)
+      first = middle;
+    else
+      after = middle;
   }
   int64_t remaining = day_in_cycle - DtDaysBeforeYear(first);
   int64_t m = 1;
@@ -284,16 +338,20 @@ inline void DtOrdinalToYmd(int64_t n, int64_t* year, int64_t* month, int64_t* da
 }
 
 inline void DtCheckDate(int64_t year, int64_t month, int64_t day) {
-  if (year < 1 || year > 9999) Fatal("ValueError", "year " + std::to_string(year) + " is out of range");
+  if (year < 1 || year > 9999)
+    Fatal("ValueError", "year " + std::to_string(year) + " is out of range");
   if (month < 1 || month > 12) Fatal("ValueError", "month must be in 1..12");
-  if (day < 1 || day > DtDaysInMonth(year, month)) Fatal("ValueError", "day is out of range for month");
+  if (day < 1 || day > DtDaysInMonth(year, month))
+    Fatal("ValueError", "day is out of range for month");
 }
 
-inline void DtCheckTime(int64_t hour, int64_t minute, int64_t second, int64_t microsecond) {
+inline void DtCheckTime(int64_t hour, int64_t minute, int64_t second,
+                        int64_t microsecond) {
   if (hour < 0 || hour > 23) Fatal("ValueError", "hour must be in 0..23");
   if (minute < 0 || minute > 59) Fatal("ValueError", "minute must be in 0..59");
   if (second < 0 || second > 59) Fatal("ValueError", "second must be in 0..59");
-  if (microsecond < 0 || microsecond > 999999) Fatal("ValueError", "microsecond must be in 0..999999");
+  if (microsecond < 0 || microsecond > 999999)
+    Fatal("ValueError", "microsecond must be in 0..999999");
 }
 
 // ---- date
@@ -309,7 +367,9 @@ inline Date MakeDate(int64_t year, int64_t month, int64_t day) {
   return Date{year, month, day};
 }
 
-inline int64_t DateToOrdinal(const Date& d) { return DtYmdToOrdinal(d.year, d.month, d.day); }
+inline int64_t DateToOrdinal(const Date& d) {
+  return DtYmdToOrdinal(d.year, d.month, d.day);
+}
 
 inline Date DateFromOrdinal(int64_t n) {
   if (n < 1) Fatal("ValueError", "ordinal must be >= 1");
@@ -318,8 +378,10 @@ inline Date DateFromOrdinal(int64_t n) {
   return MakeDate(y, m, d);
 }
 
-inline Date DtDateFromOrdinalChecked(int64_t n) {  // the result of an addition: out of range is an OverflowError
-  if (n < 1 || n > kDtMaxOrdinal) Fatal("OverflowError", "date value out of range");
+inline Date DtDateFromOrdinalChecked(
+    int64_t n) {  // the result of an addition: out of range is an OverflowError
+  if (n < 1 || n > kDtMaxOrdinal)
+    Fatal("OverflowError", "date value out of range");
   int64_t y, m, d;
   DtOrdinalToYmd(n, &y, &m, &d);
   return Date{y, m, d};
@@ -331,33 +393,56 @@ inline int DateCompare(const Date& a, const Date& b) {
   if (a.day != b.day) return a.day < b.day ? -1 : 1;
   return 0;
 }
-inline bool operator==(const Date& a, const Date& b) { return DateCompare(a, b) == 0; }
-inline bool operator!=(const Date& a, const Date& b) { return DateCompare(a, b) != 0; }
-inline bool operator<(const Date& a, const Date& b) { return DateCompare(a, b) < 0; }
-inline bool operator<=(const Date& a, const Date& b) { return DateCompare(a, b) <= 0; }
-inline bool operator>(const Date& a, const Date& b) { return DateCompare(a, b) > 0; }
-inline bool operator>=(const Date& a, const Date& b) { return DateCompare(a, b) >= 0; }
+inline bool operator==(const Date& a, const Date& b) {
+  return DateCompare(a, b) == 0;
+}
+inline bool operator!=(const Date& a, const Date& b) {
+  return DateCompare(a, b) != 0;
+}
+inline bool operator<(const Date& a, const Date& b) {
+  return DateCompare(a, b) < 0;
+}
+inline bool operator<=(const Date& a, const Date& b) {
+  return DateCompare(a, b) <= 0;
+}
+inline bool operator>(const Date& a, const Date& b) {
+  return DateCompare(a, b) > 0;
+}
+inline bool operator>=(const Date& a, const Date& b) {
+  return DateCompare(a, b) >= 0;
+}
 
-inline Date operator+(const Date& d, const TimeDelta& t) { return DtDateFromOrdinalChecked(DateToOrdinal(d) + t.days); }
+inline Date operator+(const Date& d, const TimeDelta& t) {
+  return DtDateFromOrdinalChecked(DateToOrdinal(d) + t.days);
+}
 inline Date operator+(const TimeDelta& t, const Date& d) { return d + t; }
-inline Date operator-(const Date& d, const TimeDelta& t) { return DtDateFromOrdinalChecked(DateToOrdinal(d) - t.days); }
-inline TimeDelta operator-(const Date& a, const Date& b) { return TimeDelta{DateToOrdinal(a) - DateToOrdinal(b), 0, 0}; }
+inline Date operator-(const Date& d, const TimeDelta& t) {
+  return DtDateFromOrdinalChecked(DateToOrdinal(d) - t.days);
+}
+inline TimeDelta operator-(const Date& a, const Date& b) {
+  return TimeDelta{DateToOrdinal(a) - DateToOrdinal(b), 0, 0};
+}
 
 inline int64_t DateWeekday(const Date& d) { return (DateToOrdinal(d) + 6) % 7; }
 inline int64_t DateIsoWeekday(const Date& d) {
   const int64_t w = DateToOrdinal(d) % 7;
   return w == 0 ? 7 : w;
 }
-inline Str DateIsoFormat(const Date& d) { return DtFormat("%04lld-%02lld-%02lld", d.year, d.month, d.day); }
+inline Str DateIsoFormat(const Date& d) {
+  return DtFormat("%04lld-%02lld-%02lld", d.year, d.month, d.day);
+}
 inline std::string ToStr(const Date& d) { return DateIsoFormat(d); }
 inline std::string Repr(const Date& d) {
-  return "datetime.date(" + std::to_string(d.year) + ", " + std::to_string(d.month) + ", " + std::to_string(d.day) + ")";
+  return "datetime.date(" + std::to_string(d.year) + ", " +
+         std::to_string(d.month) + ", " + std::to_string(d.day) + ")";
 }
 inline bool Truth(const Date&) { return true; }
 
-inline Date DateReplace(const Date& d, std::optional<int64_t> year, std::optional<int64_t> month,
+inline Date DateReplace(const Date& d, std::optional<int64_t> year,
+                        std::optional<int64_t> month,
                         std::optional<int64_t> day) {
-  return MakeDate(year.value_or(d.year), month.value_or(d.month), day.value_or(d.day));
+  return MakeDate(year.value_or(d.year), month.value_or(d.month),
+                  day.value_or(d.day));
 }
 
 // ---- datetime
@@ -372,32 +457,50 @@ struct DateTime {
   int64_t microsecond = 0;
 };
 
-inline DateTime MakeDateTime(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute, int64_t second,
+inline DateTime MakeDateTime(int64_t year, int64_t month, int64_t day,
+                             int64_t hour, int64_t minute, int64_t second,
                              int64_t microsecond) {
   DtCheckDate(year, month, day);
   DtCheckTime(hour, minute, second, microsecond);
   return DateTime{year, month, day, hour, minute, second, microsecond};
 }
 
-inline Date DateTimeDate(const DateTime& t) { return Date{t.year, t.month, t.day}; }
-inline int64_t DateTimeToOrdinal(const DateTime& t) { return DtYmdToOrdinal(t.year, t.month, t.day); }
-inline int64_t DateTimeWeekday(const DateTime& t) { return DateWeekday(DateTimeDate(t)); }
-inline int64_t DateTimeIsoWeekday(const DateTime& t) { return DateIsoWeekday(DateTimeDate(t)); }
+inline Date DateTimeDate(const DateTime& t) {
+  return Date{t.year, t.month, t.day};
+}
+inline int64_t DateTimeToOrdinal(const DateTime& t) {
+  return DtYmdToOrdinal(t.year, t.month, t.day);
+}
+inline int64_t DateTimeWeekday(const DateTime& t) {
+  return DateWeekday(DateTimeDate(t));
+}
+inline int64_t DateTimeIsoWeekday(const DateTime& t) {
+  return DateIsoWeekday(DateTimeDate(t));
+}
 
 // the microseconds since the ordinal 0
 inline DtInt128 DateTimeMicros(const DateTime& t) {
-  return ((static_cast<DtInt128>(DateTimeToOrdinal(t)) * kDtSecondsPerDay) + t.hour * 3600 + t.minute * 60 + t.second) *
-             kDtUsPerSecond + t.microsecond;
+  return ((static_cast<DtInt128>(DateTimeToOrdinal(t)) * kDtSecondsPerDay) +
+          t.hour * 3600 + t.minute * 60 + t.second) *
+             kDtUsPerSecond +
+         t.microsecond;
 }
 
 inline DateTime DateTimeFromMicros(DtInt128 total) {
   const DtInt128 days = DtFloorDiv128(total, kDtUsPerDay);
   const DtInt128 rest = total - days * kDtUsPerDay;
-  if (days < 1 || days > kDtMaxOrdinal) Fatal("OverflowError", "date value out of range");
+  if (days < 1 || days > kDtMaxOrdinal)
+    Fatal("OverflowError", "date value out of range");
   int64_t y, m, d;
   DtOrdinalToYmd(static_cast<int64_t>(days), &y, &m, &d);
   const int64_t seconds = static_cast<int64_t>(rest / kDtUsPerSecond);
-  return DateTime{y, m, d, seconds / 3600, seconds / 60 % 60, seconds % 60, static_cast<int64_t>(rest % kDtUsPerSecond)};
+  return DateTime{y,
+                  m,
+                  d,
+                  seconds / 3600,
+                  seconds / 60 % 60,
+                  seconds % 60,
+                  static_cast<int64_t>(rest % kDtUsPerSecond)};
 }
 
 inline int DateTimeCompare(const DateTime& a, const DateTime& b) {
@@ -405,41 +508,74 @@ inline int DateTimeCompare(const DateTime& a, const DateTime& b) {
   const DtInt128 y = DateTimeMicros(b);
   return x < y ? -1 : (x > y ? 1 : 0);
 }
-inline bool operator==(const DateTime& a, const DateTime& b) { return DateTimeCompare(a, b) == 0; }
-inline bool operator!=(const DateTime& a, const DateTime& b) { return DateTimeCompare(a, b) != 0; }
-inline bool operator<(const DateTime& a, const DateTime& b) { return DateTimeCompare(a, b) < 0; }
-inline bool operator<=(const DateTime& a, const DateTime& b) { return DateTimeCompare(a, b) <= 0; }
-inline bool operator>(const DateTime& a, const DateTime& b) { return DateTimeCompare(a, b) > 0; }
-inline bool operator>=(const DateTime& a, const DateTime& b) { return DateTimeCompare(a, b) >= 0; }
+inline bool operator==(const DateTime& a, const DateTime& b) {
+  return DateTimeCompare(a, b) == 0;
+}
+inline bool operator!=(const DateTime& a, const DateTime& b) {
+  return DateTimeCompare(a, b) != 0;
+}
+inline bool operator<(const DateTime& a, const DateTime& b) {
+  return DateTimeCompare(a, b) < 0;
+}
+inline bool operator<=(const DateTime& a, const DateTime& b) {
+  return DateTimeCompare(a, b) <= 0;
+}
+inline bool operator>(const DateTime& a, const DateTime& b) {
+  return DateTimeCompare(a, b) > 0;
+}
+inline bool operator>=(const DateTime& a, const DateTime& b) {
+  return DateTimeCompare(a, b) >= 0;
+}
 
-inline DateTime operator+(const DateTime& t, const TimeDelta& d) { return DateTimeFromMicros(DateTimeMicros(t) + DeltaMicros(d)); }
-inline DateTime operator+(const TimeDelta& d, const DateTime& t) { return t + d; }
-inline DateTime operator-(const DateTime& t, const TimeDelta& d) { return DateTimeFromMicros(DateTimeMicros(t) - DeltaMicros(d)); }
-inline TimeDelta operator-(const DateTime& a, const DateTime& b) { return DeltaFromMicros(DateTimeMicros(a) - DateTimeMicros(b)); }
+inline DateTime operator+(const DateTime& t, const TimeDelta& d) {
+  return DateTimeFromMicros(DateTimeMicros(t) + DeltaMicros(d));
+}
+inline DateTime operator+(const TimeDelta& d, const DateTime& t) {
+  return t + d;
+}
+inline DateTime operator-(const DateTime& t, const TimeDelta& d) {
+  return DateTimeFromMicros(DateTimeMicros(t) - DeltaMicros(d));
+}
+inline TimeDelta operator-(const DateTime& a, const DateTime& b) {
+  return DeltaFromMicros(DateTimeMicros(a) - DateTimeMicros(b));
+}
 
 inline Str DateTimeIsoFormat(const DateTime& t, const Str& sep) {
-  if (sep.size() != 1) Fatal("TypeError", "isoformat() argument 1 must be a unicode character, not str");
-  std::string s = DtFormat("%04lld-%02lld-%02lld", t.year, t.month, t.day) + sep +
+  if (sep.size() != 1)
+    Fatal("TypeError",
+          "isoformat() argument 1 must be a unicode character, not str");
+  std::string s = DtFormat("%04lld-%02lld-%02lld", t.year, t.month, t.day) +
+                  sep +
                   DtFormat("%02lld:%02lld:%02lld", t.hour, t.minute, t.second);
   if (t.microsecond != 0) s += DtFormat(".%06lld", t.microsecond);
   return s;
 }
-inline std::string ToStr(const DateTime& t) { return DateTimeIsoFormat(t, " "); }
+inline std::string ToStr(const DateTime& t) {
+  return DateTimeIsoFormat(t, " ");
+}
 inline std::string Repr(const DateTime& t) {
-  std::vector<int64_t> v = {t.year, t.month, t.day, t.hour, t.minute, t.second, t.microsecond};
+  std::vector<int64_t> v = {t.year,   t.month,  t.day,        t.hour,
+                            t.minute, t.second, t.microsecond};
   if (v.back() == 0) v.pop_back();
   if (v.back() == 0) v.pop_back();
   std::string s = "datetime.datetime(";
-  for (size_t i = 0; i < v.size(); ++i) s += (i ? ", " : "") + std::to_string(v[i]);
+  for (size_t i = 0; i < v.size(); ++i)
+    s += (i ? ", " : "") + std::to_string(v[i]);
   return s + ")";
 }
 inline bool Truth(const DateTime&) { return true; }
 
-inline DateTime DateTimeReplace(const DateTime& t, std::optional<int64_t> year, std::optional<int64_t> month,
-                                std::optional<int64_t> day, std::optional<int64_t> hour, std::optional<int64_t> minute,
-                                std::optional<int64_t> second, std::optional<int64_t> microsecond) {
-  return MakeDateTime(year.value_or(t.year), month.value_or(t.month), day.value_or(t.day), hour.value_or(t.hour),
-                      minute.value_or(t.minute), second.value_or(t.second), microsecond.value_or(t.microsecond));
+inline DateTime DateTimeReplace(const DateTime& t, std::optional<int64_t> year,
+                                std::optional<int64_t> month,
+                                std::optional<int64_t> day,
+                                std::optional<int64_t> hour,
+                                std::optional<int64_t> minute,
+                                std::optional<int64_t> second,
+                                std::optional<int64_t> microsecond) {
+  return MakeDateTime(year.value_or(t.year), month.value_or(t.month),
+                      day.value_or(t.day), hour.value_or(t.hour),
+                      minute.value_or(t.minute), second.value_or(t.second),
+                      microsecond.value_or(t.microsecond));
 }
 
 // ---- hashing (dict keys, set elements)
@@ -447,35 +583,45 @@ inline DateTime DateTimeReplace(const DateTime& t, std::optional<int64_t> year, 
 template <>
 struct Hasher<TimeDelta> {
   size_t operator()(const TimeDelta& t) const {
-    return Hasher<int64_t>()(t.days) * 1000003 ^ Hasher<int64_t>()(t.seconds) * 1009 ^ Hasher<int64_t>()(t.microseconds);
+    return Hasher<int64_t>()(t.days) * 1000003 ^
+           Hasher<int64_t>()(t.seconds) * 1009 ^
+           Hasher<int64_t>()(t.microseconds);
   }
 };
 template <>
 struct Hasher<Date> {
-  size_t operator()(const Date& d) const { return Hasher<int64_t>()(DateToOrdinal(d)); }
+  size_t operator()(const Date& d) const {
+    return Hasher<int64_t>()(DateToOrdinal(d));
+  }
 };
 template <>
 struct Hasher<DateTime> {
   size_t operator()(const DateTime& t) const {
-    return Hasher<int64_t>()(static_cast<int64_t>(DateTimeMicros(t) % 9223372036854775783LL));
+    return Hasher<int64_t>()(
+        static_cast<int64_t>(DateTimeMicros(t) % 9223372036854775783LL));
   }
 };
 
-// ---- strftime: the directives %a %A %w %d %b %B %m %y %Y %H %I %p %M %S %f %j %U %W %%
+// ---- strftime: the directives %a %A %w %d %b %B %m %y %Y %H %I %p %M %S %f %j
+// %U %W %%
 // (%Y is not padded, like the C library of Linux, which CPython calls)
 
 inline const char* const* DtMonthNames() {
-  static const char* const names[] = {"", "January", "February", "March", "April", "May", "June", "July", "August",
-                                      "September", "October", "November", "December"};
+  static const char* const names[] = {
+      "",     "January", "February",  "March",   "April",    "May",     "June",
+      "July", "August",  "September", "October", "November", "December"};
   return names;
 }
 inline const char* const* DtDayNames() {
-  static const char* const names[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+  static const char* const names[] = {"Monday",   "Tuesday", "Wednesday",
+                                      "Thursday", "Friday",  "Saturday",
+                                      "Sunday"};
   return names;
 }
 
-inline Str DtStrftime(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute, int64_t second,
-                      int64_t microsecond, const Str& format) {
+inline Str DtStrftime(int64_t year, int64_t month, int64_t day, int64_t hour,
+                      int64_t minute, int64_t second, int64_t microsecond,
+                      const Str& format) {
   const int64_t weekday = DateWeekday(Date{year, month, day});  // Monday is 0
   const int64_t yday = DtDaysBeforeMonth(year, month) + day;    // 1-based
   Str out;
@@ -486,42 +632,91 @@ inline Str DtStrftime(int64_t year, int64_t month, int64_t day, int64_t hour, in
     }
     const char c = format[++i];
     switch (c) {
-      case 'a': out += Str(DtDayNames()[weekday]).substr(0, 3); break;
-      case 'A': out += DtDayNames()[weekday]; break;
-      case 'w': out += std::to_string((weekday + 1) % 7); break;
-      case 'd': out += DtFormat("%02lld", day); break;
-      case 'b': out += Str(DtMonthNames()[month]).substr(0, 3); break;
-      case 'B': out += DtMonthNames()[month]; break;
-      case 'm': out += DtFormat("%02lld", month); break;
-      case 'y': out += DtFormat("%02lld", year % 100); break;
-      case 'Y': out += std::to_string(year); break;
-      case 'H': out += DtFormat("%02lld", hour); break;
-      case 'I': out += DtFormat("%02lld", hour % 12 == 0 ? 12 : hour % 12); break;
-      case 'p': out += hour < 12 ? "AM" : "PM"; break;
-      case 'M': out += DtFormat("%02lld", minute); break;
-      case 'S': out += DtFormat("%02lld", second); break;
-      case 'f': out += DtFormat("%06lld", microsecond); break;
-      case 'j': out += DtFormat("%03lld", yday); break;
-      case 'U': out += DtFormat("%02lld", (yday - 1 + 7 - (weekday + 1) % 7) / 7); break;
-      case 'W': out += DtFormat("%02lld", (yday - 1 + 7 - weekday) / 7); break;
-      case '%': out += '%'; break;
+      case 'a':
+        out += Str(DtDayNames()[weekday]).substr(0, 3);
+        break;
+      case 'A':
+        out += DtDayNames()[weekday];
+        break;
+      case 'w':
+        out += std::to_string((weekday + 1) % 7);
+        break;
+      case 'd':
+        out += DtFormat("%02lld", day);
+        break;
+      case 'b':
+        out += Str(DtMonthNames()[month]).substr(0, 3);
+        break;
+      case 'B':
+        out += DtMonthNames()[month];
+        break;
+      case 'm':
+        out += DtFormat("%02lld", month);
+        break;
+      case 'y':
+        out += DtFormat("%02lld", year % 100);
+        break;
+      case 'Y':
+        out += std::to_string(year);
+        break;
+      case 'H':
+        out += DtFormat("%02lld", hour);
+        break;
+      case 'I':
+        out += DtFormat("%02lld", hour % 12 == 0 ? 12 : hour % 12);
+        break;
+      case 'p':
+        out += hour < 12 ? "AM" : "PM";
+        break;
+      case 'M':
+        out += DtFormat("%02lld", minute);
+        break;
+      case 'S':
+        out += DtFormat("%02lld", second);
+        break;
+      case 'f':
+        out += DtFormat("%06lld", microsecond);
+        break;
+      case 'j':
+        out += DtFormat("%03lld", yday);
+        break;
+      case 'U':
+        out += DtFormat("%02lld", (yday - 1 + 7 - (weekday + 1) % 7) / 7);
+        break;
+      case 'W':
+        out += DtFormat("%02lld", (yday - 1 + 7 - weekday) / 7);
+        break;
+      case '%':
+        out += '%';
+        break;
       default:
-        Fatal("NotImplementedError", std::string("strftime directive %") + c + " is not supported");
+        Fatal("NotImplementedError",
+              std::string("strftime directive %") + c + " is not supported");
     }
   }
   return out;
 }
 
-inline Str DateStrftime(const Date& d, const Str& format) { return DtStrftime(d.year, d.month, d.day, 0, 0, 0, 0, format); }
+inline Str DateStrftime(const Date& d, const Str& format) {
+  return DtStrftime(d.year, d.month, d.day, 0, 0, 0, 0, format);
+}
 inline Str DateTimeStrftime(const DateTime& t, const Str& format) {
-  return DtStrftime(t.year, t.month, t.day, t.hour, t.minute, t.second, t.microsecond, format);
+  return DtStrftime(t.year, t.month, t.day, t.hour, t.minute, t.second,
+                    t.microsecond, format);
 }
 
-// format(x, spec): a non-empty spec of a date or a datetime is a strftime format
-inline Str Format(const Date& d, const Str& spec) { return spec.empty() ? ToStr(d) : DateStrftime(d, spec); }
-inline Str Format(const DateTime& t, const Str& spec) { return spec.empty() ? ToStr(t) : DateTimeStrftime(t, spec); }
+// format(x, spec): a non-empty spec of a date or a datetime is a strftime
+// format
+inline Str Format(const Date& d, const Str& spec) {
+  return spec.empty() ? ToStr(d) : DateStrftime(d, spec);
+}
+inline Str Format(const DateTime& t, const Str& spec) {
+  return spec.empty() ? ToStr(t) : DateTimeStrftime(t, spec);
+}
 inline Str Format(const TimeDelta& t, const Str& spec) {
-  if (!spec.empty()) Fatal("TypeError", "unsupported format string passed to datetime.timedelta.__format__");
+  if (!spec.empty())
+    Fatal("TypeError",
+          "unsupported format string passed to datetime.timedelta.__format__");
   return ToStr(t);
 }
 
@@ -532,62 +727,82 @@ struct StrpToken {
   char ch;
 };
 
-inline bool DtIsSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+inline bool DtIsSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
+         c == '\v';
+}
 inline bool DtIsDigit(char c) { return c >= '0' && c <= '9'; }
-inline char DtLower(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
+inline char DtLower(char c) {
+  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
 
 // A field can accept several widths when the format has no separators.
-inline std::vector<size_t> StrpCandidates(char directive, const Str& s, size_t pos) {
+inline std::vector<size_t> StrpCandidates(char directive, const Str& s,
+                                          size_t pos) {
   struct NumberField {
     char directive;
     size_t min_width, max_width;
     int min_value, max_value;
   };
   constexpr NumberField fields[] = {
-      {'d', 1, 2, 1, 31}, {'f', 1, 6, 0, 999999}, {'H', 1, 2, 0, 23},
-      {'I', 1, 2, 1, 12}, {'m', 1, 2, 1, 12}, {'M', 1, 2, 0, 59},
-      {'S', 1, 2, 0, 61}, {'Y', 4, 4, 0, 9999}, {'y', 2, 2, 0, 99},
+      {'d', 1, 2, 1, 31},  {'f', 1, 6, 0, 999999}, {'H', 1, 2, 0, 23},
+      {'I', 1, 2, 1, 12},  {'m', 1, 2, 1, 12},     {'M', 1, 2, 0, 59},
+      {'S', 1, 2, 0, 61},  {'Y', 4, 4, 0, 9999},   {'y', 2, 2, 0, 99},
       {'j', 1, 3, 1, 366},
   };
   for (const auto& field : fields) {
     if (directive != field.directive) continue;
     std::vector<size_t> widths;
     int value = 0;
-    for (size_t width = 1; width <= field.max_width && width <= s.size() - pos; ++width) {
+    for (size_t width = 1; width <= field.max_width && width <= s.size() - pos;
+         ++width) {
       const char ch = s[pos + width - 1];
       if (!DtIsDigit(ch)) break;
       value = value * 10 + ch - '0';
-      if (width >= field.min_width && value >= field.min_value && value <= field.max_value) {
+      if (width >= field.min_width && value >= field.min_value &&
+          value <= field.max_value) {
         widths.push_back(width);
       }
     }
-    if (directive == 'd' && s.size() - pos >= 2 && s[pos] == ' ' && s[pos + 1] >= '1' && s[pos + 1] <= '9') {
+    if (directive == 'd' && s.size() - pos >= 2 && s[pos] == ' ' &&
+        s[pos + 1] >= '1' && s[pos + 1] <= '9') {
       widths.push_back(2);
     }
     std::reverse(widths.begin(), widths.end());
     return widths;
   }
 
-  const auto name_width = [&](std::initializer_list<std::string_view> names) -> std::vector<size_t> {
+  const auto name_width = [&](std::initializer_list<std::string_view> names)
+      -> std::vector<size_t> {
     for (const auto name : names) {
       if (name.size() > s.size() - pos) continue;
       const auto begin = s.begin() + pos;
       if (std::equal(name.begin(), name.end(), begin,
-                     [](char expected, char actual) { return expected == DtLower(actual); })) {
+                     [](char expected, char actual) {
+                       return expected == DtLower(actual);
+                     })) {
         return {name.size()};
       }
     }
     return {};
   };
   switch (directive) {
-    case 'p': return name_width({"am", "pm"});
-    case 'b': return name_width({"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"});
+    case 'p':
+      return name_width({"am", "pm"});
+    case 'b':
+      return name_width({"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug",
+                         "sep", "oct", "nov", "dec"});
     case 'B':
-      return name_width({"january", "february", "march", "april", "may", "june", "july", "august",
-                         "september", "october", "november", "december"});
-    case 'a': return name_width({"mon", "tue", "wed", "thu", "fri", "sat", "sun"});
-    case 'A': return name_width({"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"});
-    default: return {};
+      return name_width({"january", "february", "march", "april", "may", "june",
+                         "july", "august", "september", "october", "november",
+                         "december"});
+    case 'a':
+      return name_width({"mon", "tue", "wed", "thu", "fri", "sat", "sun"});
+    case 'A':
+      return name_width({"monday", "tuesday", "wednesday", "thursday", "friday",
+                         "saturday", "sunday"});
+    default:
+      return {};
   }
 }
 
@@ -600,7 +815,8 @@ inline bool StrpMatch(const std::vector<StrpToken>& tokens, const Str& s,
   };
   auto match = [&](size_t field, size_t pos) -> FieldMatch {
     const StrpToken& token = tokens[field];
-    if (token.kind == StrpToken::kDirective) return {pos, StrpCandidates(token.ch, s, pos)};
+    if (token.kind == StrpToken::kDirective)
+      return {pos, StrpCandidates(token.ch, s, pos)};
     if (token.kind == StrpToken::kLiteral) {
       const bool found = pos < s.size() && DtLower(s[pos]) == DtLower(token.ch);
       return {pos, found ? std::vector<size_t>{1} : std::vector<size_t>{}};
@@ -632,7 +848,8 @@ inline bool StrpMatch(const std::vector<StrpToken>& tokens, const Str& s,
     for (size_t i = 0; i < path.size(); ++i) {
       if (tokens[i].kind != StrpToken::kDirective) continue;
       const auto& entry = path[i];
-      caps->emplace_back(tokens[i].ch, s.substr(entry.pos, entry.widths[entry.next - 1]));
+      caps->emplace_back(tokens[i].ch,
+                         s.substr(entry.pos, entry.widths[entry.next - 1]));
     }
     return true;
   }
@@ -647,10 +864,12 @@ inline int64_t StrpInt(const Str& text) {
   return v;
 }
 
-inline int64_t StrpIndex(const Str& text, const std::vector<std::string>& list) {
+inline int64_t StrpIndex(const Str& text,
+                         const std::vector<std::string>& list) {
   for (size_t i = 0; i < list.size(); ++i) {
     bool same = list[i].size() == text.size();
-    for (size_t k = 0; same && k < text.size(); ++k) same = DtLower(text[k]) == list[i][k];
+    for (size_t k = 0; same && k < text.size(); ++k)
+      same = DtLower(text[k]) == list[i][k];
     if (same) return static_cast<int64_t>(i) + 1;
   }
   return 0;
@@ -665,20 +884,26 @@ inline DateTime DateTimeStrptime(const Str& data, const Str& format) {
       while (i + 1 < format.size() && DtIsSpace(format[i + 1])) ++i;
       tokens.push_back({StrpToken::kSpace, ' '});
     } else if (c == '%') {
-      if (i + 1 == format.size()) Fatal("ValueError", "stray % in format " + Repr(format));
+      if (i + 1 == format.size())
+        Fatal("ValueError", "stray % in format " + Repr(format));
       const char d = format[++i];
       if (d == '%') {
         tokens.push_back({StrpToken::kLiteral, '%'});
       } else if (std::string("dfHImMSYyjpbBaA").find(d) != std::string::npos) {
         if (seen.find(d) != std::string::npos) {
-          Fatal("NotImplementedError", std::string("strptime: the directive %") + d + " is used twice");
+          Fatal(
+              "NotImplementedError",
+              std::string("strptime: the directive %") + d + " is used twice");
         }
         seen += d;
         tokens.push_back({StrpToken::kDirective, d});
       } else if (std::string("cGUwWxXzZuV").find(d) != std::string::npos) {
-        Fatal("NotImplementedError", std::string("strptime directive %") + d + " is not supported");
+        Fatal("NotImplementedError",
+              std::string("strptime directive %") + d + " is not supported");
       } else {
-        Fatal("ValueError", "'" + std::string(1, d) + "' is a bad directive in format " + Repr(format));
+        Fatal("ValueError", "'" + std::string(1, d) +
+                                "' is a bad directive in format " +
+                                Repr(format));
       }
     } else {
       tokens.push_back({StrpToken::kLiteral, c});
@@ -687,13 +912,19 @@ inline DateTime DateTimeStrptime(const Str& data, const Str& format) {
   std::vector<std::pair<char, Str>> caps;
   size_t end = 0;
   if (!StrpMatch(tokens, data, &caps, &end)) {
-    Fatal("ValueError", "time data " + Repr(data) + " does not match format " + Repr(format));
+    Fatal("ValueError",
+          "time data " + Repr(data) + " does not match format " + Repr(format));
   }
-  if (end != data.size()) Fatal("ValueError", "unconverted data remains: " + data.substr(end));
-  const std::vector<std::string> months = {"january", "february", "march", "april", "may", "june", "july", "august",
-                                           "september", "october", "november", "december"};
-  const std::vector<std::string> abbrs = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
-  int64_t year = -1, month = 1, day = 1, hour = 0, minute = 0, second = 0, fraction = 0, julian = -1;
+  if (end != data.size())
+    Fatal("ValueError", "unconverted data remains: " + data.substr(end));
+  const std::vector<std::string> months = {
+      "january", "february", "march",     "april",   "may",      "june",
+      "july",    "august",   "september", "october", "november", "december"};
+  const std::vector<std::string> abbrs = {"jan", "feb", "mar", "apr",
+                                          "may", "jun", "jul", "aug",
+                                          "sep", "oct", "nov", "dec"};
+  int64_t year = -1, month = 1, day = 1, hour = 0, minute = 0, second = 0,
+          fraction = 0, julian = -1;
   Str ampm;
   for (const auto& cap : caps) {
     if (cap.first == 'p') ampm = cap.second;
@@ -706,12 +937,24 @@ inline DateTime DateTimeStrptime(const Str& data, const Str& format) {
         year = y + (y <= 68 ? 2000 : 1900);
         break;
       }
-      case 'Y': year = StrpInt(text); break;
-      case 'm': month = StrpInt(text); break;
-      case 'B': month = StrpIndex(text, months); break;
-      case 'b': month = StrpIndex(text, abbrs); break;
-      case 'd': day = StrpInt(text); break;
-      case 'H': hour = StrpInt(text); break;
+      case 'Y':
+        year = StrpInt(text);
+        break;
+      case 'm':
+        month = StrpInt(text);
+        break;
+      case 'B':
+        month = StrpIndex(text, months);
+        break;
+      case 'b':
+        month = StrpIndex(text, abbrs);
+        break;
+      case 'd':
+        day = StrpInt(text);
+        break;
+      case 'H':
+        hour = StrpInt(text);
+        break;
       case 'I': {
         hour = StrpInt(text);
         std::string a;
@@ -723,16 +966,27 @@ inline DateTime DateTimeStrptime(const Str& data, const Str& format) {
         }
         break;
       }
-      case 'M': minute = StrpInt(text); break;
-      case 'S': second = StrpInt(text); break;
-      case 'f': fraction = StrpInt(text + Str(6 - text.size(), '0')); break;
-      case 'j': julian = StrpInt(text); break;
-      default: break;  // %p (used with %I), %a, %A (the weekday is not used)
+      case 'M':
+        minute = StrpInt(text);
+        break;
+      case 'S':
+        second = StrpInt(text);
+        break;
+      case 'f':
+        fraction = StrpInt(text + Str(6 - text.size(), '0'));
+        break;
+      case 'j':
+        julian = StrpInt(text);
+        break;
+      default:
+        break;  // %p (used with %I), %a, %A (the weekday is not used)
     }
   }
   if (year < 0) year = 1900;
   if (julian < 0) {
-    DtCheckDate(year, month, day);  // CPython builds a date here, and the errors are the same
+    DtCheckDate(
+        year, month,
+        day);  // CPython builds a date here, and the errors are the same
   } else {
     const Date d = DateFromOrdinal(julian - 1 + DtYmdToOrdinal(year, 1, 1));
     year = d.year;
@@ -744,10 +998,18 @@ inline DateTime DateTimeStrptime(const Str& data, const Str& format) {
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 // timedelta と Int の演算（64 ビットを超える値は、OverflowError）
-inline TimeDelta operator*(const TimeDelta& a, const Int& n) { return a * IdxOf(n); }
-inline TimeDelta operator*(const Int& n, const TimeDelta& a) { return a * IdxOf(n); }
-inline TimeDelta TdFloorDiv(const TimeDelta& a, const Int& n) { return TdFloorDiv(a, IdxOf(n)); }
-inline TimeDelta TdDiv(const TimeDelta& a, const Int& n) { return TdDiv(a, IdxOf(n)); }
+inline TimeDelta operator*(const TimeDelta& a, const Int& n) {
+  return a * IdxOf(n);
+}
+inline TimeDelta operator*(const Int& n, const TimeDelta& a) {
+  return a * IdxOf(n);
+}
+inline TimeDelta TdFloorDiv(const TimeDelta& a, const Int& n) {
+  return TdFloorDiv(a, IdxOf(n));
+}
+inline TimeDelta TdDiv(const TimeDelta& a, const Int& n) {
+  return TdDiv(a, IdxOf(n));
+}
 #endif
 
 }  // namespace pyrt

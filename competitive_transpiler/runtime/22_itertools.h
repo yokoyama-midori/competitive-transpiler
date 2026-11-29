@@ -93,7 +93,8 @@ List<VTuple<T>> CombinationsWithReplacement(const List<T>& list, Idx r) {
 // product(a, b, ...): a list of std::tuple, the last list varying fastest.
 template <typename... Ts, size_t... I>
 std::tuple<Ts...> ProductAt(const std::array<size_t, sizeof...(Ts)>& idx,
-                            std::index_sequence<I...>, const List<Ts>&... lists) {
+                            std::index_sequence<I...>,
+                            const List<Ts>&... lists) {
   return std::tuple<Ts...>(static_cast<Ts>(lists.vec()[idx[I]])...);
 }
 
@@ -107,7 +108,8 @@ List<std::tuple<Ts...>> Product(const List<Ts>&... lists) {
   }
   std::array<size_t, kN> idx{};
   while (true) {
-    result.vec().push_back(ProductAt<Ts...>(idx, std::make_index_sequence<kN>(), lists...));
+    result.vec().push_back(
+        ProductAt<Ts...>(idx, std::make_index_sequence<kN>(), lists...));
     size_t pos = kN;
     bool advanced = false;
     while (pos > 0) {
@@ -123,7 +125,8 @@ List<std::tuple<Ts...>> Product(const List<Ts>&... lists) {
   return result;
 }
 
-// product(*lists): the number of lists is known at run time. Each result is a VTuple.
+// product(*lists): the number of lists is known at run time. Each result is a
+// VTuple.
 template <typename T>
 List<VTuple<T>> ProductOfLists(const List<List<T>>& lists) {
   const auto& ls = lists.vec();
@@ -140,7 +143,9 @@ List<VTuple<T>> ProductOfLists(const List<List<T>>& lists) {
     result.vec().push_back(VTuple<T>(std::move(items)));
     int64_t pos = static_cast<int64_t>(n) - 1;
     while (pos >= 0) {
-      if (++idx[static_cast<size_t>(pos)] < ls[static_cast<size_t>(pos)].vec().size()) break;
+      if (++idx[static_cast<size_t>(pos)] <
+          ls[static_cast<size_t>(pos)].vec().size())
+        break;
       idx[static_cast<size_t>(pos)] = 0;
       --pos;
     }
@@ -204,12 +209,14 @@ auto OpAdd(const A& a, const B& b) -> decltype(a + b);
 
 template <typename Acc, typename T>
 List<Acc> AccumulateAdd(const List<T>& list) {
-  return Accumulate<Acc>(list, [](const auto& a, const auto& b) { return OpAdd(a, b); });
+  return Accumulate<Acc>(
+      list, [](const auto& a, const auto& b) { return OpAdd(a, b); });
 }
 
 template <typename Acc, typename T, typename I>
 List<Acc> AccumulateAdd(const List<T>& list, const I& init) {
-  return Accumulate<Acc>(list, [](const auto& a, const auto& b) { return OpAdd(a, b); }, init);
+  return Accumulate<Acc>(
+      list, [](const auto& a, const auto& b) { return OpAdd(a, b); }, init);
 }
 
 // groupby(list[, key]): consecutive elements with equal keys.
@@ -240,11 +247,14 @@ List<std::tuple<T, List<T>>> GroupBy(const List<T>& list) {
 template <typename T, typename... Us>
 List<T> Chain(const List<Us>&... lists) {
   List<T> result;
-  (result.vec().insert(result.vec().end(), lists.vec().begin(), lists.vec().end()), ...);
+  (result.vec().insert(result.vec().end(), lists.vec().begin(),
+                       lists.vec().end()),
+   ...);
   return result;
 }
 
-// zip(*rows): the columns, as tuples whose length is decided at run time (the shortest row decides the count).
+// zip(*rows): the columns, as tuples whose length is decided at run time (the
+// shortest row decides the count).
 template <typename T, typename Outer>
 List<VTuple<T>> ZipStar(const Outer& outer) {
   const auto rows = AsList(outer);
@@ -265,16 +275,20 @@ List<VTuple<T>> ZipStar(const Outer& outer) {
   return result;
 }
 
-// heapq.merge(*iterables): repeatedly takes the smallest head (the earlier iterable wins a tie), as CPython does.
+// heapq.merge(*iterables): repeatedly takes the smallest head (the earlier
+// iterable wins a tie), as CPython does.
 template <typename T, typename... Us>
 List<T> Merge(const List<Us>&... lists) {
-  std::vector<std::vector<T>> parts = {std::vector<T>(lists.vec().begin(), lists.vec().end())...};
+  std::vector<std::vector<T>> parts = {
+      std::vector<T>(lists.vec().begin(), lists.vec().end())...};
   std::vector<size_t> pos(parts.size(), 0);
   List<T> result;
   while (true) {
     int best = -1;
     for (size_t i = 0; i < parts.size(); ++i) {
-      if (pos[i] < parts[i].size() && (best < 0 || parts[i][pos[i]] < parts[best][pos[best]])) best = static_cast<int>(i);
+      if (pos[i] < parts[i].size() &&
+          (best < 0 || parts[i][pos[i]] < parts[best][pos[best]]))
+        best = static_cast<int>(i);
     }
     if (best < 0) break;
     result.vec().push_back(parts[best][pos[best]++]);
@@ -307,7 +321,8 @@ int64_t HashOf(const T& x) {
   }
 }
 
-// operator.add (the definitions are in 36_numeric_misc, because sum(x, start) also uses it)
+// operator.add (the definitions are in 36_numeric_misc, because sum(x, start)
+// also uses it)
 
 // operator.sub and friends (also used when passed as functions).
 template <typename A, typename B>
@@ -351,32 +366,49 @@ auto OpFloorDiv(const A& a, const B& b) {
     return FloorDiv(static_cast<double>(a), static_cast<double>(b));
   }
 }
-// operator.and_、or_、xor、lshift、rshift（関数として渡すとき）。bool どうしは bool、整数は int64_t、set どうしは set の演算
+// operator.and_、or_、xor、lshift、rshift（関数として渡すとき）。bool どうしは
+// bool、整数は int64_t、set どうしは set の演算
 template <typename A, typename B>
 auto OpAnd(const A& a, const B& b) {
-  if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a && b);
-  else return static_cast<Int>(a) & static_cast<Int>(b);
+  if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>)
+    return static_cast<bool>(a && b);
+  else
+    return static_cast<Int>(a) & static_cast<Int>(b);
 }
 template <typename T>
-Set<T> OpAnd(const Set<T>& a, const Set<T>& b) { return Intersection(a, b); }
+Set<T> OpAnd(const Set<T>& a, const Set<T>& b) {
+  return Intersection(a, b);
+}
 template <typename A, typename B>
 auto OpOr(const A& a, const B& b) {
-  if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a || b);
-  else return static_cast<Int>(a) | static_cast<Int>(b);
+  if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>)
+    return static_cast<bool>(a || b);
+  else
+    return static_cast<Int>(a) | static_cast<Int>(b);
 }
 template <typename T>
-Set<T> OpOr(const Set<T>& a, const Set<T>& b) { return Union(a, b); }
+Set<T> OpOr(const Set<T>& a, const Set<T>& b) {
+  return Union(a, b);
+}
 template <typename A, typename B>
 auto OpXor(const A& a, const B& b) {
-  if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a != b);
-  else return static_cast<Int>(a) ^ static_cast<Int>(b);
+  if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>)
+    return static_cast<bool>(a != b);
+  else
+    return static_cast<Int>(a) ^ static_cast<Int>(b);
 }
 template <typename T>
-Set<T> OpXor(const Set<T>& a, const Set<T>& b) { return SymmetricDifference(a, b); }
+Set<T> OpXor(const Set<T>& a, const Set<T>& b) {
+  return SymmetricDifference(a, b);
+}
 template <typename A, typename B>
-Int OpLShift(const A& a, const B& b) { return IShl(static_cast<Int>(a), static_cast<Int>(b)); }
+Int OpLShift(const A& a, const B& b) {
+  return IShl(static_cast<Int>(a), static_cast<Int>(b));
+}
 template <typename A, typename B>
-Int OpRShift(const A& a, const B& b) { return IShr(static_cast<Int>(a), static_cast<Int>(b)); }
+Int OpRShift(const A& a, const B& b) {
+  return IShr(static_cast<Int>(a), static_cast<Int>(b));
+}
 
 template <typename A, typename B>
 auto OpMod(const A& a, const B& b) {
@@ -409,7 +441,8 @@ List<T> ChainFrom(const Outer& outer) {
   const auto lists = IterList(outer);
   for (const auto& inner : lists.vec()) {
     const auto items = IterList(inner);
-    result.vec().insert(result.vec().end(), items.vec().begin(), items.vec().end());
+    result.vec().insert(result.vec().end(), items.vec().begin(),
+                        items.vec().end());
   }
   return result;
 }
@@ -418,7 +451,8 @@ template <typename T>
 List<std::tuple<T, T>> Pairwise(const List<T>& list) {
   List<std::tuple<T, T>> result;
   const auto& v = list.vec();
-  for (size_t i = 0; i + 1 < v.size(); ++i) result.vec().emplace_back(v[i], v[i + 1]);
+  for (size_t i = 0; i + 1 < v.size(); ++i)
+    result.vec().emplace_back(v[i], v[i + 1]);
   return result;
 }
 

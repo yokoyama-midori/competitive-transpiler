@@ -115,26 +115,36 @@ std::string Repr(const List<T>& value) {
 
 // The name of the default factory, for repr(defaultdict).
 template <typename T>
-const char* FactoryName(const T*) { return "object"; }  // other types are never factories
+const char* FactoryName(const T*) {
+  return "object";
+}  // other types are never factories
 inline const char* FactoryName(const Int*) { return "int"; }
 inline const char* FactoryName(const double*) { return "float"; }
 inline const char* FactoryName(const bool*) { return "bool"; }
 inline const char* FactoryName(const Str*) { return "str"; }
 template <typename T>
-const char* FactoryName(const List<T>*) { return "list"; }
+const char* FactoryName(const List<T>*) {
+  return "list";
+}
 template <typename T>
-const char* FactoryName(const Set<T>*) { return "set"; }
+const char* FactoryName(const Set<T>*) {
+  return "set";
+}
 template <typename K, typename V>
-const char* FactoryName(const Dict<K, V>*) { return "dict"; }
+const char* FactoryName(const Dict<K, V>*) {
+  return "dict";
+}
 
 template <typename K, typename V>
 std::string Repr(const Dict<K, V>& value) {
   std::vector<const typename Dict<K, V>::Entry*> entries;
-  value.ForEach([&](const typename Dict<K, V>::Entry& e) { entries.push_back(&e); });
+  value.ForEach(
+      [&](const typename Dict<K, V>::Entry& e) { entries.push_back(&e); });
   if constexpr (std::is_same_v<V, Int>) {
     if (value.Mode() == 2) {  // Counter: most common first
-      std::stable_sort(entries.begin(), entries.end(),
-                       [](const auto* a, const auto* b) { return a->second > b->second; });
+      std::stable_sort(
+          entries.begin(), entries.end(),
+          [](const auto* a, const auto* b) { return a->second > b->second; });
       if (entries.empty()) return "Counter()";
     }
   }
@@ -147,8 +157,8 @@ std::string Repr(const Dict<K, V>& value) {
   }
   out += "}";
   if (value.Mode() == 1) {
-    return std::string("defaultdict(<class '") + FactoryName(static_cast<const V*>(nullptr)) +
-           "'>, " + out + ")";
+    return std::string("defaultdict(<class '") +
+           FactoryName(static_cast<const V*>(nullptr)) + "'>, " + out + ")";
   }
   if (value.Mode() == 2) return "Counter(" + out + ")";
   return out;

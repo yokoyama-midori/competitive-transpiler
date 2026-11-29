@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // Built-in functions
 
-// range のループの次の値。i + step がオーバーフローするときは、ループを終える値（stop）にする
+// range のループの次の値。i + step
+// がオーバーフローするときは、ループを終える値（stop）にする
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_15_BUILTINS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_15_BUILTINS_H_
 #include "00_prelude.h"
@@ -22,14 +23,17 @@ inline List<Int> RangeList(int64_t start, int64_t stop, int64_t step) {
   if (step == 0) Fatal("ValueError", "range() arg 3 must not be zero");
   List<Int> result;
   if (step > 0) {
-    for (int64_t i = start; i < stop; i = RangeNext(i, stop, step)) result.vec().push_back(i);
+    for (int64_t i = start; i < stop; i = RangeNext(i, stop, step))
+      result.vec().push_back(i);
   } else {
-    for (int64_t i = start; i > stop; i = RangeNext(i, stop, step)) result.vec().push_back(i);
+    for (int64_t i = start; i > stop; i = RangeNext(i, stop, step))
+      result.vec().push_back(i);
   }
   return result;
 }
 
-// len(range(start, stop, step)): 要素を並べずに、個数を計算する（オーバーフローしないように 128 ビットで）
+// len(range(start, stop, step)):
+// 要素を並べずに、個数を計算する（オーバーフローしないように 128 ビットで）
 inline int64_t RangeLen(int64_t start, int64_t stop, int64_t step) {
   if (step == 0) Fatal("ValueError", "range() arg 3 must not be zero");
   const __int128 s = start, e = stop, d = step;
@@ -78,29 +82,50 @@ R Sum(const List<T>& list) {
   }
 }
 
-// 2 つの数の型の共通の型（Int と double は、double。それ以外は、std::common_type）
+// 2 つの数の型の共通の型（Int と double
+// は、double。それ以外は、std::common_type）
 template <typename A, typename B, typename = void>
-struct CommonNumImpl { using type = std::common_type_t<A, B>; };
+struct CommonNumImpl {
+  using type = std::common_type_t<A, B>;
+};
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 template <typename A, typename B>
-struct CommonNumImpl<A, B, std::enable_if_t<std::is_same_v<A, Int> && std::is_floating_point_v<B>>> { using type = B; };
+struct CommonNumImpl<
+    A, B,
+    std::enable_if_t<std::is_same_v<A, Int> && std::is_floating_point_v<B>>> {
+  using type = B;
+};
 template <typename A, typename B>
-struct CommonNumImpl<A, B, std::enable_if_t<std::is_floating_point_v<A> && std::is_same_v<B, Int>>> { using type = A; };
+struct CommonNumImpl<
+    A, B,
+    std::enable_if_t<std::is_floating_point_v<A> && std::is_same_v<B, Int>>> {
+  using type = A;
+};
 template <typename A, typename B>
-struct CommonNumImpl<A, B, std::enable_if_t<std::is_same_v<A, Int> && std::is_same_v<B, Int>>> { using type = Int; };
+struct CommonNumImpl<
+    A, B, std::enable_if_t<std::is_same_v<A, Int> && std::is_same_v<B, Int>>> {
+  using type = Int;
+};
 template <typename A, typename B>
-struct CommonNumImpl<A, B, std::enable_if_t<(std::is_same_v<A, Int> && std::is_integral_v<B>) || (std::is_integral_v<A> && std::is_same_v<B, Int>)>> { using type = Int; };
+struct CommonNumImpl<
+    A, B,
+    std::enable_if_t<(std::is_same_v<A, Int> && std::is_integral_v<B>) ||
+                     (std::is_integral_v<A> && std::is_same_v<B, Int>)>> {
+  using type = Int;
+};
 #endif
 template <typename A, typename B>
 using CommonNum = typename CommonNumImpl<A, B>::type;
 
 template <typename A, typename B>
 CommonNum<A, B> Min(A a, B b) {
-  return b < a ? static_cast<CommonNum<A, B>>(b) : static_cast<CommonNum<A, B>>(a);
+  return b < a ? static_cast<CommonNum<A, B>>(b)
+               : static_cast<CommonNum<A, B>>(a);
 }
 template <typename A, typename B>
 CommonNum<A, B> Max(A a, B b) {
-  return b > a ? static_cast<CommonNum<A, B>>(b) : static_cast<CommonNum<A, B>>(a);
+  return b > a ? static_cast<CommonNum<A, B>>(b)
+               : static_cast<CommonNum<A, B>>(a);
 }
 template <typename A, typename B, typename... Rest>
 auto Min(A a, B b, Rest... rest) {
@@ -165,7 +190,8 @@ List<T> ListOf(const List<T>& list) {
   return Copy(list);
 }
 
-// list(x) when the type of x is not known where the call is written (list passed as a function to map, ...).
+// list(x) when the type of x is not known where the call is written (list
+// passed as a function to map, ...).
 template <typename T>
 List<T> ListCall(const List<T>& list) {
   return Copy(list);
@@ -199,11 +225,11 @@ List<std::tuple<Int, T>> EnumerateList(const List<T>& list, Idx start) {
   return result;
 }
 
-
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 inline Int RangeLen(const Int& start, const Int& stop, const Int& step) {
   if (step.is_zero()) Fatal("ValueError", "range() arg 3 must not be zero");
-  if (step.sign() > 0) return stop > start ? (stop - start + step - Int(1)) / step : Int();
+  if (step.sign() > 0)
+    return stop > start ? (stop - start + step - Int(1)) / step : Int();
   return start > stop ? (start - stop + (-step) - Int(1)) / (-step) : Int();
 }
 inline List<Int> RangeList(const Int& start, const Int& stop, const Int& step) {

@@ -2,9 +2,6 @@
 //
 // The semantics follow Python. Errors (IndexError, KeyError, ...) terminate
 // the program with the same exception name and message that CPython prints.
-// The code follows the Google C++ Style Guide, except that mutable container
-// handles (List, Dict, Set) are passed by const reference: they are reference
-// types, like Python objects, so a const handle still shares its contents.
 
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_00_PRELUDE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_00_PRELUDE_H_
@@ -47,7 +44,8 @@
 #include <variant>
 #include <vector>
 
-#if defined(COMPETITIVE_TRANSPILER_INT_PROMOTE) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if defined(COMPETITIVE_TRANSPILER_INT_PROMOTE) && defined(__x86_64__) && \
+    defined(__GNUC__) && !defined(__clang__)
 #include <immintrin.h>  // 多倍長整数の NTT が、AVX2 を使う（00b_bigint）
 #endif
 #include <sys/mman.h>
@@ -68,17 +66,20 @@ struct NoneType {
     return nullptr;
   }
 };
-// The value kinds of the arguments of an exception. The exceptions keep their args as these (so that they do not need the Union).
+// The value kinds of the arguments of an exception. The exceptions keep their
+// args as these (so that they do not need the Union).
 using PolyValue = std::variant<NoneType, bool, int64_t, double, Str>;
 
 inline bool operator==(const NoneType&, const NoneType&) { return true; }
 inline bool operator!=(const NoneType&, const NoneType&) { return false; }
 
-// Raises a Python exception of the given type (a PyException, defined below). An exception that nothing
-// catches ends the program: main prints "<type>: <message>" to stderr and exits with status 1.
+// Raises a Python exception of the given type (a PyException, defined below).
+// An exception that nothing catches ends the program: main prints "<type>:
+// <message>" to stderr and exits with status 1.
 [[noreturn]] inline void Fatal(const char* type, const std::string& message);
 
-// KeyError for a missing key: the exception's args are (key,), and str(e) is repr(key).
+// KeyError for a missing key: the exception's args are (key,), and str(e) is
+// repr(key).
 template <typename K>
 [[noreturn]] void RaiseKeyError(const K& key);
 

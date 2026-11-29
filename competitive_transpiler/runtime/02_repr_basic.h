@@ -22,7 +22,8 @@ template <typename T>
 std::string ToStr(const std::optional<T>& value);
 template <typename T>
 std::string Repr(const std::optional<T>& value);
-// Objects of user-defined classes: the class defines ObjToStr / ObjRepr (found by ADL).
+// Objects of user-defined classes: the class defines ObjToStr / ObjRepr (found
+// by ADL).
 template <typename T>
 std::string ToStr(const std::shared_ptr<T>& value);
 template <typename T>

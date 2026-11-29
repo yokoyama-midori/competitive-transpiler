@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// Generators: a generator function runs as a coroutine on its own stack (ucontext),
-// so it is resumed lazily, one yield at a time, like in CPython.
+// Generators: a generator function runs as a coroutine on its own stack
+// (ucontext), so it is resumed lazily, one yield at a time, like in CPython.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_18_GENERATOR_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_18_GENERATOR_H_
 #include "00_prelude.h"
@@ -32,11 +32,13 @@ class Coroutine {
       context_.uc_link = &caller_;
       uintptr_t p = reinterpret_cast<uintptr_t>(this);
       makecontext(&context_, reinterpret_cast<void (*)()>(&Coroutine::Entry), 2,
-                  static_cast<unsigned>(p >> 32), static_cast<unsigned>(p & 0xffffffffU));
+                  static_cast<unsigned>(p >> 32),
+                  static_cast<unsigned>(p & 0xffffffffU));
     }
     swapcontext(&caller_, &context_);
     if (finished_) ReleaseStack();
-    if (raised_) {  // the body raised: the generator is finished, and the exception goes to whoever resumed it
+    if (raised_) {  // the body raised: the generator is finished, and the
+                    // exception goes to whoever resumed it
       std::exception_ptr e = raised_;
       raised_ = nullptr;
       std::rethrow_exception(e);
@@ -62,7 +64,8 @@ class Coroutine {
     }
     void* stack = mmap(nullptr, kStackBytes, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (stack == MAP_FAILED) Fatal("MemoryError", "cannot allocate a generator stack");
+    if (stack == MAP_FAILED)
+      Fatal("MemoryError", "cannot allocate a generator stack");
     return stack;
   }
 
@@ -77,8 +80,8 @@ class Coroutine {
   }
 
   static void Entry(unsigned high, unsigned low) {
-    Coroutine* self =
-        reinterpret_cast<Coroutine*>((static_cast<uintptr_t>(high) << 32) | static_cast<uintptr_t>(low));
+    Coroutine* self = reinterpret_cast<Coroutine*>(
+        (static_cast<uintptr_t>(high) << 32) | static_cast<uintptr_t>(low));
     try {
       self->body_();
     } catch (...) {

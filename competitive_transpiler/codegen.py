@@ -118,14 +118,13 @@ RUNTIME_PLACEHOLDER = "//@@runtime@@"
 
 
 class CodeGen(ClassCodegen, StrGen, OptGen):
-    def __init__(self, inf: Infer, diag: Diagnostics, filename: str, embed_runtime: bool = True,
+    def __init__(self, inf: Infer, diag: Diagnostics, embed_runtime: bool = True,
                  int_overflow: str = "check", bounds_check: str = "check"):
         self.embed_runtime = embed_runtime
         self.int_overflow = int_overflow
         self.bounds_check = bounds_check
         self.inf = inf
         self.diag = diag
-        self.filename = filename
         self.em = Emitter()
         self.scope: Scope = inf.module_scope
         self.cur_func: FuncInfo | None = None
@@ -310,7 +309,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def generate(self) -> str:
         inf = self.inf
         out = [
-            f"// competitive_transpiler により {self.filename} から生成",
             # 整数演算の桁あふれの扱い（ランタイムが、このマクロで切り替える）
             *(["#define COMPETITIVE_TRANSPILER_INT_WRAP 1"] if self.int_overflow == "wrap" else []),
             *(["#define COMPETITIVE_TRANSPILER_INT_PROMOTE 1"] if self.int_overflow == "promote" else []),  # Int が、多倍長整数のクラスになる（00b_bigint）

@@ -1,8 +1,11 @@
 // ---------------------------------------------------------------------------
-// queue.Queue, LifoQueue, PriorityQueue and SimpleQueue, for programs without threads. A reference type (copying it
-// copies the handle). Kind 0 is first in first out (a deque), 1 last in first out (a deque used as a stack), 2 smallest
-// first (a heapq list). An operation that would wait for another thread (get on an empty queue, put on a full queue,
-// join with unfinished tasks) has nothing to wait for here, so it raises an error instead of hanging.
+// queue.Queue, LifoQueue, PriorityQueue and SimpleQueue, for programs without
+// threads. A reference type (copying it copies the handle). Kind 0 is first in
+// first out (a deque), 1 last in first out (a deque used as a stack), 2
+// smallest first (a heapq list). An operation that would wait for another
+// thread (get on an empty queue, put on a full queue, join with unfinished
+// tasks) has nothing to wait for here, so it raises an error instead of
+// hanging.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_45_QUEUE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_45_QUEUE_H_
 #include "00_prelude.h"
@@ -22,7 +25,9 @@ class BasicQueue {
   using Items = std::conditional_t<Kind == 2, List<T>, Deque<T>>;
 
   BasicQueue() : impl_(std::make_shared<Impl>()) {}
-  explicit BasicQueue(Idx maxsize) : impl_(std::make_shared<Impl>()) { impl_->maxsize = maxsize; }
+  explicit BasicQueue(Idx maxsize) : impl_(std::make_shared<Impl>()) {
+    impl_->maxsize = maxsize;
+  }
 
   int64_t Qsize() const { return Len(impl_->items); }
   bool Empty() const { return Qsize() == 0; }
@@ -31,7 +36,10 @@ class BasicQueue {
 
   template <typename U>
   void Put(const U& x) {
-    if (Full()) Fatal("RuntimeError", "queue.Queue.put would wait forever: the queue is full and nothing can take an item");
+    if (Full())
+      Fatal("RuntimeError",
+            "queue.Queue.put would wait forever: the queue is full and nothing "
+            "can take an item");
     if constexpr (Kind == 2) {
       HeapPush(impl_->items, x);
     } else {
@@ -41,7 +49,10 @@ class BasicQueue {
   }
 
   auto Get() {
-    if (Empty()) Fatal("RuntimeError", "queue.Queue.get would wait forever: the queue is empty and nothing can add an item");
+    if (Empty())
+      Fatal("RuntimeError",
+            "queue.Queue.get would wait forever: the queue is empty and "
+            "nothing can add an item");
     if constexpr (Kind == 0) {
       return PopLeft(impl_->items);
     } else if constexpr (Kind == 1) {
@@ -52,11 +63,14 @@ class BasicQueue {
   }
 
   void TaskDone() {
-    if (impl_->unfinished <= 0) Fatal("ValueError", "task_done() called too many times");
+    if (impl_->unfinished <= 0)
+      Fatal("ValueError", "task_done() called too many times");
     --impl_->unfinished;
   }
   void Join() const {
-    if (impl_->unfinished > 0) Fatal("RuntimeError", "queue.Queue.join would wait forever: there are unfinished tasks");
+    if (impl_->unfinished > 0)
+      Fatal("RuntimeError",
+            "queue.Queue.join would wait forever: there are unfinished tasks");
   }
 
  private:

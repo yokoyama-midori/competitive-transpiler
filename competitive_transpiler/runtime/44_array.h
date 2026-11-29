@@ -1,7 +1,9 @@
 // ---------------------------------------------------------------------------
-// array.array: C++ keeps it as a list (rt::List<Int> or rt::List<double>); the converter checks the type code and
-// keeps the array type apart from the list type. The elements are range-checked against the type code when the array is
-// built (like CPython's OverflowError); a later assignment of an out-of-range value is not checked.
+// array.array: C++ keeps it as a list (rt::List<Int> or rt::List<double>); the
+// converter checks the type code and keeps the array type apart from the list
+// type. The elements are range-checked against the type code when the array is
+// built (like CPython's OverflowError); a later assignment of an out-of-range
+// value is not checked.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_44_ARRAY_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_44_ARRAY_H_
 #include "00_prelude.h"
@@ -38,7 +40,8 @@ inline void ArrayCheck(char tc, Idx v) {
       if (v < INT32_MIN) over("signed integer is less than minimum");
       break;
     case 'I':
-      if (v > static_cast<int64_t>(UINT32_MAX)) over("unsigned int is greater than maximum");
+      if (v > static_cast<int64_t>(UINT32_MAX))
+        over("unsigned int is greater than maximum");
       if (v < 0) over("can't convert negative value to unsigned int");
       break;
     case 'L':
@@ -74,8 +77,9 @@ R ArrayNew(const L& init, const std::string& typecode) {
 }
 
 // ---------------------------------------------------------------------------
-// bytearray: an array of type code 'B' that also has decode and hex. It is a rt::List<Int>; the values are
-// checked when the bytearray is built (ValueError), but not by a later assignment.
+// bytearray: an array of type code 'B' that also has decode and hex. It is a
+// rt::List<Int>; the values are checked when the bytearray is built
+// (ValueError), but not by a later assignment.
 
 inline void ByteArrayCheck(Idx v) {
   if (v < 0 || v > 255) Fatal("ValueError", "byte must be in range(0, 256)");
@@ -109,12 +113,15 @@ List<Int> ByteArrayOf(const List<T>& items) {
 
 inline List<Int> ByteArrayOf(const Str& s, const Str& encoding) {
   const bool ascii = encoding == "ascii" || encoding == "us-ascii";
-  if (!ascii && encoding != "utf-8" && encoding != "utf8" && encoding != "latin-1" && encoding != "latin1") {
+  if (!ascii && encoding != "utf-8" && encoding != "utf8" &&
+      encoding != "latin-1" && encoding != "latin1") {
     Fatal("LookupError", "unknown encoding: " + encoding);
   }
   List<Int> out;
   for (unsigned char c : s) {
-    if (ascii && c >= 0x80) Fatal("UnicodeEncodeError", "'ascii' codec can't encode a non-ASCII character");
+    if (ascii && c >= 0x80)
+      Fatal("UnicodeEncodeError",
+            "'ascii' codec can't encode a non-ASCII character");
     out.vec().push_back(c);
   }
   return out;
@@ -125,7 +132,9 @@ inline Str ByteArrayDecode(const List<Int>& a, const Str& encoding = "utf-8") {
   const bool ascii = encoding == "ascii" || encoding == "us-ascii";
   for (const Int& v_ : a.vec()) {
     const int64_t v = IdxOf(v_);  // バイトの値（0..255）
-    if (ascii && v >= 0x80) Fatal("UnicodeDecodeError", "'ascii' codec can't decode a byte: ordinal not in range(128)");
+    if (ascii && v >= 0x80)
+      Fatal("UnicodeDecodeError",
+            "'ascii' codec can't decode a byte: ordinal not in range(128)");
     out.push_back(static_cast<char>(v));
   }
   return out;
