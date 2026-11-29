@@ -62,6 +62,9 @@ def main(names: list[str]) -> int:
             "command": ["timeout", "-s", "KILL", str(tle + 1), str(build / "a.out")],
             "tle": tle,
         }
+        if os.environ.get("LC_PYPY") == "1":
+            del verification["compile"]
+            verification["command"] = ["timeout", "-s", "KILL", str(tle + 1), "pypy3", str(src)]
         files[rel] = {"verification": [verification]}
     WORK.mkdir(parents=True, exist_ok=True)
     out = WORK / "verify_files.json"
