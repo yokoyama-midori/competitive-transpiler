@@ -1246,10 +1246,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             path = self.inf.native_path(e, self.scope)
             if path in CONSTS:
                 return CONSTS[path][1]
+            value = self.native_func_value(path)
+            if value is not None:
+                return value
             return self.func_value_code(e, expected)  # 関数を値として使う
         return self.cname(self.lookup(e))
 
     BUILTIN_TYPE_NAMES = {INT: "int", FLOAT: "float", STR: "str", BOOL: "bool", BYTES: "bytes", NONE: "NoneType"}
+
+    @staticmethod
+    def native_func_value(path: str | None) -> str | None:
+        spec = LIBS.funcs.get(path or "")
+        if spec is None or spec.callable_type is None:
+            return None
+        ft = spec.callable_type
+        names = {param.name: f"arg{i}" for i, param in enumerate(spec.params)}
+        args = ", ".join(f"{ctype(ty)} {name}" for ty, name in zip(ft.params or (), names.values()))
+        result = spec.cpp.format_map(names)
+        return f"{ctype(ft)}([]({args}) {{ return {result}; }})"
 
     def cg_Attribute(self, e: ast.Attribute, expected) -> str:
         if self.inf.is_type_name(e):  # type(x).__name__
@@ -1269,8 +1283,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         path = self.inf.native_path(e, self.scope)
         if path in CONSTS:
             return CONSTS[path][1]
-        if path == "sys.stdin.readline":
-            return f"{ctype(self.type_of(e))}(rt::ReadLine)"
+        value = self.native_func_value(path)
+        if value is not None:
+            return value
         code = self.cg_class_attr(e)
         if code is not None:
             return code

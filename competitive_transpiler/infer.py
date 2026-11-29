@@ -1379,6 +1379,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         path = self.native_path(e, scope)
         if path in CONSTS:
             return CONSTS[path][0]
+        spec = LIBS.funcs.get(path or "")
+        if spec is not None and spec.callable_type is not None:
+            return spec.callable_type
         if e.id in self.classes:
             raise CompileError(f"クラス {e.id} を値として使うことは未対応です（呼び出す形、またはクラス.変数の形のみ対応）", e.lineno)
         fi = self.func_of(e.id, scope)
@@ -1939,8 +1942,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         path = self.native_path(e, scope)
         if path in CONSTS:
             return CONSTS[path][0]
-        if path == "sys.stdin.readline":
-            return TFunc(frozenset(), (), STR)
+        spec = LIBS.funcs.get(path or "")
+        if spec is not None and spec.callable_type is not None:
+            return spec.callable_type
         if path is not None:
             raise CompileError(f"{path} は未対応です（定数以外は呼び出しのみ対応）", e.lineno)
         ci = self.class_ref(e.value, scope)

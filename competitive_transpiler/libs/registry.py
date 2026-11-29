@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..errors import CompileError
-from ..types import BOOL, BOTTOM, BYTES, NONE, STR, TOpaque, TOpt, Type, is_intlike, is_numeric, unopt
+from ..types import BOOL, BOTTOM, BYTES, NONE, STR, TFunc, TOpaque, TOpt, Type, is_intlike, is_numeric, unopt
 
 if TYPE_CHECKING:
     from ..codegen import CodeGen
@@ -92,6 +92,8 @@ class FuncSpec:
     rest: "P | None" = None  # 可変長の位置引数（`*args`）。cpp では、すべてをコンマで連結した {*} で使う
     build: Callable[[dict[str, str]], str] | None = None  # cpp の書式で書けないとき、引数の C++ の式（名前ごと）から式を組み立てる関数
 
+    callable_type: TFunc | None = None
+
 
 @dataclass(frozen=True)
 class AttrSpec:
@@ -159,8 +161,12 @@ class Registry:
 
     def func(self, path: str, params: list[P], returns: Type | Callable[[dict[str, Type]], Type], cpp: str,
              check: Callable | None = None, build: Callable[[dict[str, str]], str] | None = None,
-             rest: P | None = None) -> None:
-        self.funcs[path] = FuncSpec(path, tuple(params), returns, cpp, check, None, self.current, rest, build)
+             rest: P | None = None, callable_params: tuple[Type, ...] | None = None) -> None:
+        callable_type = None
+        if callable_params is not None:
+            assert isinstance(returns, Type)
+            callable_type = TFunc(frozenset(), callable_params, returns)
+        self.funcs[path] = FuncSpec(path, tuple(params), returns, cpp, check, None, self.current, rest, build, callable_type)
 
     def method(self, recv: Type, name: str, params: list[P], returns: Type | Callable[[dict[str, Type]], Type],
                cpp: str, check: Callable | None = None, build: Callable[[dict[str, str]], str] | None = None,

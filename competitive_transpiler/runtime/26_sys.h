@@ -50,6 +50,7 @@ inline int64_t Write(const Str& s) {
 }
 
 inline void Flush() { std::fflush(stdout); }
+inline void FlushErr() { std::fflush(stderr); }
 
 inline void FlushIf(bool condition) {
   if (condition) std::fflush(stdout);
