@@ -40,9 +40,13 @@ try:
     input()
 except RuntimeError:
     sys.stderr.write("input unavailable\n")
+else:
+    raise AssertionError("input() should fail when stdin is None")
 try:
     sys.stdout.write("discarded")
 except AttributeError:
     sys.stderr.write("stdout unavailable\n")
+else:
+    raise AssertionError("write lookup should fail when stdout is None")
 sys.stdin, sys.stdout = sys.__stdin__, sys.__stdout__
 print(input())

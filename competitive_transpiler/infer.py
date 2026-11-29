@@ -3023,8 +3023,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             self.text_of(a, scope, e.lineno)
         for k in e.keywords:
             if k.arg == "file":
-                if self.native_path(k.value, scope) in ("sys.stdout", "sys.stderr"):
+                path = self.native_path(k.value, scope)
+                if path in ("sys.stdout", "sys.stderr"):
                     continue
+                if path == "sys.__stdin__" or (path == "sys.stdin" and not self.rebinds_stdio):
+                    raise CompileError("print() cannot write to the original standard input stream", e.lineno)
                 if unopt(self.ty(k.value, scope)) not in (FILE, STRINGIO, TEXT_STREAM, NONE, BOTTOM):
                     raise CompileError("print() file must be a text stream or None", e.lineno)
                 continue
