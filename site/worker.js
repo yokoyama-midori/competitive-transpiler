@@ -23,9 +23,9 @@ def convert(src, int_overflow, bounds_check):
     except CompileError as e:
         error = e.format("main.py")
     except RecursionError:
-        error = "main.py: error: 構文が深すぎて、変換できませんでした（RecursionError）"
+        error = "main.py: error: Syntax is nested too deeply (RecursionError)"
     except Exception as e:
-        error = "内部エラー: " + type(e).__name__ + ": " + str(e)
+        error = "Internal error: " + type(e).__name__ + ": " + str(e)
     warnings = [{"line": ln, "message": m} for ln, m in diag.warnings]
     return json.dumps({"cpp": cpp, "error": error, "warnings": warnings})
 `;
@@ -40,13 +40,13 @@ async function hasLocalPyodide() {
 }
 
 async function init() {
-  postMessage({ type: "status", text: "Pyodide を読み込んでいます…" });
+  postMessage({ type: "status", text: "Loading Pyodide…" });
   const base = (await hasLocalPyodide()) ? new URL("pyodide/", self.location.href).href : CDN;
   importScripts(base + "pyodide.js");
   const py = await self.loadPyodide({ indexURL: base });
-  postMessage({ type: "status", text: "変換器を読み込んでいます…" });
+  postMessage({ type: "status", text: "Loading the transpiler…" });
   const res = await fetch("competitive_transpiler.zip");
-  if (!res.ok) throw new Error("competitive_transpiler.zip を取得できません（HTTP " + res.status + "）");
+  if (!res.ok) throw new Error("Could not load competitive_transpiler.zip (HTTP " + res.status + ")");
   const site = py.runPython("import site; site.getsitepackages()[0]");
   py.unpackArchive(new Uint8Array(await res.arrayBuffer()), "zip", { extractDir: site });
   py.runPython(CONVERT_PY);
@@ -56,7 +56,7 @@ async function init() {
 }
 
 let ready = init().catch((e) => {
-  postMessage({ type: "status", text: "読み込みに失敗しました: " + e.message, failed: true });
+  postMessage({ type: "status", text: "Loading failed: " + e.message, failed: true });
   throw e;
 });
 
@@ -69,6 +69,6 @@ self.onmessage = async (ev) => {
     const out = JSON.parse(convert(m.src, m.intOverflow, m.boundsCheck));
     postMessage({ type: "result", id: m.id, ms: performance.now() - t0, ...out });
   } catch (e) {
-    postMessage({ type: "result", id: m.id, ms: 0, cpp: null, warnings: [], error: "実行エラー: " + e.message });
+    postMessage({ type: "result", id: m.id, ms: 0, cpp: null, warnings: [], error: "Runtime error: " + e.message });
   }
 };

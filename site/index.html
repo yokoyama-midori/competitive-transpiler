@@ -1,90 +1,302 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Competitive Transpiler</title>
+<script>
+  let savedTheme;
+  try { savedTheme = localStorage.getItem("competitive_transpiler.theme"); } catch {}
+  document.documentElement.dataset.theme =
+    savedTheme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
 <style>
   :root {
     --bg: #fafafa; --fg: #1d1d1f; --muted: #6b6b70; --panel: #ffffff; --border: #d4d4d8;
-    --accent: #2563eb; --accent-fg: #ffffff; --warn: #92400e; --warn-bg: #fef3c7; --err: #b91c1c; --err-bg: #fee2e2;
+    --accent: #2563eb; --accent-fg: #ffffff; --warn: #ad7600; --err: #b91c1c;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #111113; --fg: #ececf1; --muted: #9a9aa3; --panel: #1a1a1d; --border: #34343a;
-      --accent: #5b8def; --accent-fg: #0b0b0d; --warn: #fcd34d; --warn-bg: #3b2f0a; --err: #fca5a5; --err-bg: #3b1212;
-    }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #27292f; --fg: #ececf1; --muted: #b4b7c2; --panel: #393c45; --border: #4a4d57;
+    --pane-header: #33353e; --editor-bg: #2f3138; --gutter-bg: #2a2c33;
+    --accent: #5b8def; --accent-fg: #0b0b0d; --warn: #fcd34d; --err: #fca5a5;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
-  main { max-width: 1400px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  p.lead { margin: 0 0 12px; color: var(--muted); }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+  main { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+  .toolbar {
+    position: relative; z-index: 2;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; min-height: 52px; padding: 6px 12px; border-bottom: 1px solid var(--border);
+  }
+  h1 { font-size: 18px; margin: 0; }
+  #settings {
+    inset: 52px 12px auto auto; margin: 0; width: min(360px, calc(100% - 24px));
+    padding: 14px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel); color: var(--fg); box-shadow: 0 4px 16px #0003;
+  }
+  .settings-section { display: grid; gap: 12px; }
+  .settings-section + .settings-section { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 14px; }
+  .settings-section h2 { margin: 0; font-size: 16px; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .select-setting { display: grid; }
+  .select-setting select { width: 100%; }
+  .theme-segments {
+    display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border);
+    border-radius: 7px; background: var(--bg);
+  }
+  .theme-segments label { position: relative; cursor: pointer; }
+  .theme-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .theme-segments label > span { padding: 3px 8px; border: 1px solid transparent; border-radius: 4px; white-space: nowrap; }
+  .theme-segments input:checked + span { background: var(--panel); border-color: var(--border); }
+  .theme-segments input:focus-visible + span { outline: 2px solid var(--accent); }
+  .theme-segments label:hover > span { border-color: var(--accent); }
   label { display: inline-flex; align-items: center; gap: 6px; }
+  .switch {
+    appearance: none; width: 32px; height: 18px; margin: 0; padding: 2px;
+    border: 1px solid var(--muted); border-radius: 999px; background: var(--panel); cursor: pointer;
+  }
+  .switch::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
+  .switch:checked { background: var(--accent); border-color: var(--accent); }
+  .switch:checked::before { transform: translateX(14px); background: var(--accent-fg); }
   select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
   button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:enabled { cursor: pointer; }
+  button:enabled:hover { filter: brightness(.93); }
+  :root[data-theme="dark"] button:enabled:hover { filter: brightness(1.25); }
+  button:enabled:active { filter: brightness(.83); transform: translateY(1px); }
   button:disabled { opacity: .5; }
-  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } }
+  .panes {
+    --split: 50%;
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, calc(var(--split) - 6px)) 12px minmax(0, 1fr);
+  }
+  .divider { cursor: col-resize; touch-action: none; display: grid; place-items: center; }
+  .divider::after { content: ""; width: 2px; height: 36px; background: var(--border); }
+  .divider:hover::after, .divider:focus-visible::after { background: var(--accent); }
+  @media (max-width: 800px) {
+    .panes { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .divider { display: none; }
+  }
   .pane { display: flex; flex-direction: column; min-width: 0; }
-  .pane h2 { font-size: 14px; margin: 0 0 4px; color: var(--muted); font-weight: 600; }
-  textarea { width: 100%; height: 60vh; min-height: 280px; resize: vertical; padding: 10px; border: 1px solid var(--border); border-radius: 6px;
-    background: var(--panel); color: var(--fg); font: 13px/1.5 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; tab-size: 4; white-space: pre; }
-  #status { margin-top: 8px; color: var(--muted); font-size: 13px; min-height: 1.5em; }
-  #messages { margin-top: 8px; display: grid; gap: 6px; }
-  .msg { padding: 8px 10px; border-radius: 6px; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
-  .msg.warn { background: var(--warn-bg); color: var(--warn); }
-  .msg.err { background: var(--err-bg); color: var(--err); }
-  footer { margin-top: 16px; color: var(--muted); font-size: 13px; }
+  .pane-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+  .pane-actions { display: flex; gap: 6px; }
+  .pane-actions button { font-size: 13px; padding: 4px 8px; }
+  button.icon-button {
+    position: relative; display: inline-grid; place-items: center;
+    width: 32px; height: 32px; padding: 0;
+  }
+  .icon-button svg { width: 17px; height: 17px; }
+  .icon-button::after {
+    content: attr(data-tooltip); position: absolute; top: calc(100% + 5px); left: 50%;
+    width: max-content; transform: translateX(-50%);
+    z-index: 2; padding: 4px 7px; border: 1px solid var(--border); border-radius: 4px;
+    background: var(--panel); color: var(--fg); font-size: 12px; white-space: nowrap;
+    visibility: hidden; pointer-events: none;
+  }
+  /* The rightmost buttons have 12px of padding and a 16px half-width. */
+  #copy::after, [popovertarget="settings"]::after {
+    transform: translateX(min(-50%, calc(24px - 100%)));
+  }
+  .icon-button:hover::after, .icon-button:focus-visible::after, #copy[data-copied]::after { visibility: visible; }
+  [popovertarget="settings"]:has(+ #settings:popover-open)::after { visibility: hidden; }
+  #copy .icon-check, #copy[data-copied] .icon-copy { display: none; }
+  #copy[data-copied] .icon-check { display: block; }
+  #copy[data-copied] { border-color: var(--accent); color: var(--accent); }
+  .pane h2 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 600; }
+  .editor { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 280px; }
+  @media (min-width: 801px) {
+    main { height: 100vh; height: 100dvh; }
+    .panes { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    .editor { min-height: 0; }
+  }
+  @media (max-width: 800px) {
+    .editor { flex: none; height: 45vh; height: 45dvh; }
+  }
+  .editor .cm-editor { min-height: 0; height: 100%; }
+  .editor .cm-scroller { overflow: auto; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  .editor .cm-content { padding: 10px 0; }
+  .editor .cm-line { padding: 0 12px; }
+  :root[data-theme="dark"] .pane-header { background: var(--pane-header); }
+  :root[data-theme="dark"] .editor .cm-editor { background: var(--editor-bg); }
+  :root[data-theme="dark"] .editor .cm-gutters { background: var(--gutter-bg); border-right: 1px solid var(--border); }
+  #status { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #diagnosticsToggle:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+  .diagnostic-count:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
+  .diagnostic-count svg { width: 16px; height: 16px; }
+  #errorCount svg, .msg.err svg { color: var(--err); }
+  #warningCount svg, .msg.warn svg { color: var(--warn); }
+  #messages {
+    position: absolute; top: 100%; right: 12px; z-index: 1;
+    width: min(560px, calc(100% - 24px)); max-height: 40vh; overflow: auto;
+    padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel);
+    box-shadow: 0 4px 16px #0003;
+  }
+  #messages:not([hidden]) { display: grid; gap: 6px; }
+  .msg {
+    display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px;
+    font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .msg svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+  .msg span { min-width: 0; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Competitive Transpiler</h1>
-  <p class="lead">Python のプログラムを、単一ファイルの C++17 に変換します。変換は、このページの中（ブラウザ）で行い、コードは、外へ送りません。</p>
-
-  <div class="controls">
-    <label>整数の桁あふれ
-      <select id="intOverflow">
-        <option value="check">check（64 ビットを超えたらエラー）</option>
-        <option value="wrap">wrap（折り返す）</option>
-        <option value="promote">promote（任意の大きさ）</option>
-      </select>
-    </label>
-    <label>添字の範囲の検査
-      <select id="boundsCheck">
-        <option value="check">check</option>
-        <option value="off">off（検査しない）</option>
-      </select>
-    </label>
-    <label><input type="checkbox" id="auto" checked> 入力が止まったら、自動で変換</label>
-    <button id="convert" class="primary" disabled>変換（Ctrl+Enter）</button>
-    <button id="copy" disabled>コピー</button>
-    <button id="download" disabled>ダウンロード</button>
-  </div>
+  <header class="toolbar">
+    <h1>Competitive Transpiler</h1>
+    <button type="button" popovertarget="settings" class="icon-button" aria-label="Settings" data-tooltip="Settings">
+      <svg aria-hidden="true" class="icon-settings" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    </button>
+    <div id="settings" popover aria-label="Settings">
+      <section class="settings-section" aria-labelledby="appearanceTitle">
+        <h2 id="appearanceTitle">Appearance</h2>
+        <div class="setting-row">
+          <span id="themeLabel">Theme</span>
+          <div class="theme-segments" id="themeOptions" role="radiogroup" aria-labelledby="themeLabel">
+            <label><input type="radio" name="theme" id="lightMode" value="light"><span><span aria-hidden="true">☀</span> Light</span></label>
+            <label><input type="radio" name="theme" id="darkMode" value="dark"><span><span aria-hidden="true">☾</span> Dark</span></label>
+          </div>
+        </div>
+      </section>
+      <section class="settings-section" aria-labelledby="conversionTitle">
+        <h2 id="conversionTitle">Conversion</h2>
+        <label class="setting-row">Auto-convert <input type="checkbox" role="switch" class="switch" id="auto" checked></label>
+        <label class="setting-row">Bounds checking <input type="checkbox" role="switch" class="switch" id="boundsCheck" checked></label>
+        <label class="select-setting">Integer overflow
+          <select id="intOverflow">
+            <option value="check">Raise an error (signed 64-bit)</option>
+            <option value="wrap">Wrap around (signed 64-bit)</option>
+            <option value="promote">Use arbitrary precision</option>
+          </select>
+        </label>
+      </section>
+    </div>
+  </header>
 
   <div class="panes">
     <div class="pane">
-      <h2 id="srcTitle">Python</h2>
-      <textarea id="src" spellcheck="false" autocomplete="off" aria-labelledby="srcTitle"></textarea>
+      <div class="pane-header">
+        <h2 id="srcTitle">Python</h2>
+        <div class="pane-actions">
+          <button id="convert" class="primary" title="Ctrl+Enter" disabled>Convert</button>
+        </div>
+      </div>
+      <div class="editor" id="src"></div>
     </div>
+    <div id="divider" class="divider" role="separator" tabindex="0" aria-label="Resize the Python and C++ panes"
+         aria-orientation="vertical" aria-controls="src" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
     <div class="pane">
-      <h2 id="outTitle">C++</h2>
-      <textarea id="out" readonly spellcheck="false" aria-labelledby="outTitle"></textarea>
+      <div class="pane-header">
+        <h2 id="outTitle">C++</h2>
+        <div id="status" role="status">Starting…</div>
+        <div class="pane-actions">
+          <button id="diagnosticsToggle" type="button" aria-controls="messages" aria-expanded="false" hidden>
+            <span id="errorCount" class="diagnostic-count" aria-hidden="true" hidden>
+              <svg aria-hidden="true"
+                xmlns="http://www.w3.org/2000/svg"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="m15 9-6 6" />
+                <path d="m9 9 6 6" />
+              </svg>
+              <span></span>
+            </span>
+            <span id="warningCount" class="diagnostic-count" aria-hidden="true" hidden>
+              <svg aria-hidden="true"
+                xmlns="http://www.w3.org/2000/svg"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+                <path d="M12 9v4" />
+                <path d="M12 17h.01" />
+              </svg>
+              <span></span>
+            </span>
+          </button>
+          <button id="download" disabled class="icon-button" aria-label="Download" data-tooltip="Download">
+            <svg aria-hidden="true" class="icon-download" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
+          </button>
+          <button id="copy" disabled class="icon-button" aria-label="Copy" data-tooltip="Copy">
+            <svg aria-hidden="true" class="icon-copy" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+            </svg>
+            <svg aria-hidden="true" class="icon-check" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          </button>
+        </div>
+        <div id="messages" hidden></div>
+      </div>
+      <div class="editor" id="out"></div>
     </div>
   </div>
-  <div id="status" role="status">準備しています…</div>
-  <div id="messages"></div>
-  <footer>変換器の対応範囲と、制限は、リポジトリの README を参照してください。</footer>
 </main>
-<script>
-"use strict";
-const $ = (id) => document.getElementById(id);
-const SAMPLE = `import sys
-from collections import deque
+<script type="module">
+import { Compartment, EditorState } from "https://esm.sh/@codemirror/state@6.7.6?target=es2022";
+import { EditorView, keymap, lineNumbers } from "https://esm.sh/@codemirror/view@6.44.2?target=es2022";
+import {
+  cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, indentWithTab,
+  selectDocEnd, selectDocStart,
+} from "https://esm.sh/@codemirror/commands@6.11.2?target=es2022";
+import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from "https://esm.sh/@codemirror/language@6.13.1?target=es2022";
+import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1?target=es2022";
+import { cpp } from "https://esm.sh/@codemirror/lang-cpp@6.0.3?target=es2022";
+import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3?target=es2022";
 
-input = sys.stdin.readline
+const $ = (id) => document.getElementById(id);
+const divider = $("divider");
+const panes = divider.parentElement;
+let split = 50;
+
+function resizePanes(value) {
+  split = Math.min(75, Math.max(25, Math.round(value)));
+  panes.style.setProperty("--split", split + "%");
+  divider.setAttribute("aria-valuenow", split);
+}
+
+divider.addEventListener("pointerdown", (e) => {
+  if (e.button === 0) divider.setPointerCapture(e.pointerId);
+});
+divider.addEventListener("pointermove", (e) => {
+  if (!divider.hasPointerCapture(e.pointerId)) return;
+  const bounds = panes.getBoundingClientRect();
+  resizePanes((e.clientX - bounds.left) / bounds.width * 100);
+});
+divider.addEventListener("keydown", (e) => {
+  const positions = { ArrowLeft: split - 5, ArrowRight: split + 5, Home: 25, End: 75 };
+  if (!Object.hasOwn(positions, e.key)) return;
+  e.preventDefault();
+  resizePanes(positions[e.key]);
+});
+
+const SAMPLE = `from collections import deque
+
 n, m = map(int, input().split())
 g = [[] for _ in range(n)]
 for _ in range(m):
@@ -106,31 +318,130 @@ print(*dist)
 function load(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; } }
 function save(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* 保存できなくても、動く */ } }
 
-$("src").value = load("competitive_transpiler.src", SAMPLE);
+const colorScheme = matchMedia("(prefers-color-scheme: dark)");
+const editorTheme = new Compartment();
+const lightTheme = syntaxHighlighting(defaultHighlightStyle);
+const darkMode = $("darkMode");
+const lightMode = $("lightMode");
+(document.documentElement.dataset.theme === "dark" ? darkMode : lightMode).checked = true;
+function currentTheme() { return darkMode.checked ? oneDark : lightTheme; }
+
+const documentNavigation = keymap.of([
+  {key: "Ctrl-Home", run: cursorDocStart, shift: selectDocStart},
+  {key: "Ctrl-End", run: cursorDocEnd, shift: selectDocEnd},
+]);
+
+function editorOptions(id, language) {
+  return [
+    language,
+    editorTheme.of(currentTheme()),
+    documentNavigation,
+    lineNumbers(),
+    EditorState.tabSize.of(4),
+    EditorView.contentAttributes.of({
+      "aria-labelledby": id + "Title",
+      spellcheck: "false",
+      autocapitalize: "off",
+      translate: "no",
+    }),
+  ];
+}
+
+const sourceEditor = new EditorView({
+  parent: $("src"),
+  doc: load("competitive_transpiler.src", SAMPLE),
+  extensions: [
+    ...editorOptions("src", python()),
+    indentUnit.of("    "),
+    history(),
+    keymap.of([{key: "Mod-Enter", run: () => { request(); return true; }}, indentWithTab, ...defaultKeymap, ...historyKeymap]),
+    EditorView.updateListener.of((update) => {
+      if (!update.docChanged) return;
+      save("competitive_transpiler.src", update.state.doc.toString());
+      if ($("auto").checked) {
+        clearTimeout(timer);
+        timer = setTimeout(request, 700);
+      }
+    }),
+  ],
+});
+const outputEditor = new EditorView({
+  parent: $("out"),
+  extensions: [...editorOptions("out", cpp()), EditorState.readOnly.of(true)],
+});
+function applyTheme(dark) {
+  (dark ? darkMode : lightMode).checked = true;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  for (const editor of [sourceEditor, outputEditor]) {
+    editor.dispatch({effects: editorTheme.reconfigure(currentTheme())});
+  }
+}
+$("themeOptions").addEventListener("change", () => {
+  savedTheme = darkMode.checked ? "dark" : "light";
+  save("competitive_transpiler.theme", savedTheme);
+  applyTheme(darkMode.checked);
+});
+colorScheme.addEventListener("change", () => {
+  if (!savedTheme) applyTheme(colorScheme.matches);
+});
 $("intOverflow").value = load("competitive_transpiler.intOverflow", "check");
-$("boundsCheck").value = load("competitive_transpiler.boundsCheck", "check");
+$("boundsCheck").checked = load("competitive_transpiler.boundsCheck", "check") === "check";
 $("auto").checked = load("competitive_transpiler.auto", "1") === "1";
 
 const worker = new Worker("worker.js");
 let ready = false, seq = 0, latest = 0, timer = null;
 
-function setStatus(text) { $("status").textContent = text; }
+function setStatus(text) {
+  $("status").textContent = text;
+}
+const diagnosticsToggle = $("diagnosticsToggle");
+function setDiagnosticsOpen(open) {
+  $("messages").hidden = !open;
+  diagnosticsToggle.setAttribute("aria-expanded", String(open));
+}
+diagnosticsToggle.onclick = () => setDiagnosticsOpen($("messages").hidden);
+document.addEventListener("click", (event) => {
+  const messages = $("messages");
+  if (!messages.hidden && !messages.contains(event.target) && !diagnosticsToggle.contains(event.target)) {
+    setDiagnosticsOpen(false);
+  }
+}, {capture: true});
+
 function showMessages(items) {
   const box = $("messages");
   box.replaceChildren(...items.map(({ kind, text }) => {
     const div = document.createElement("div");
     div.className = "msg " + kind;
-    div.textContent = text;
+    const isError = kind === "err";
+    const icon = $(isError ? "errorCount" : "warningCount").querySelector("svg").cloneNode(true);
+    icon.removeAttribute("aria-hidden");
+    icon.setAttribute("role", "img");
+    icon.setAttribute("aria-label", isError ? "Error" : "Warning");
+    const message = document.createElement("span");
+    message.textContent = text;
+    div.append(icon, message);
     return div;
   }));
+  const errors = items.filter(({ kind }) => kind === "err").length;
+  const warnings = items.length - errors;
+  const label = [errors && errors + (errors === 1 ? " error" : " errors"), warnings && warnings + (warnings === 1 ? " warning" : " warnings")].filter(Boolean).join(", ");
+  diagnosticsToggle.hidden = items.length === 0;
+  diagnosticsToggle.setAttribute("aria-label", label);
+  diagnosticsToggle.title = label;
+  for (const [id, count] of [["errorCount", errors], ["warningCount", warnings]]) {
+    const group = $(id);
+    group.hidden = count === 0;
+    group.lastElementChild.textContent = String(count);
+  }
+  setDiagnosticsOpen(items.length > 0 && !$("messages").hidden);
 }
 
 function request() {
   if (!ready) return;
   const id = ++seq;
   latest = id;
-  setStatus("変換しています…");
-  worker.postMessage({ type: "convert", id, src: $("src").value, intOverflow: $("intOverflow").value, boundsCheck: $("boundsCheck").value });
+  setStatus("Converting…");
+  worker.postMessage({ type: "convert", id, src: sourceEditor.state.doc.toString(), intOverflow: $("intOverflow").value, boundsCheck: $("boundsCheck").checked ? "check" : "off" });
 }
 
 worker.onmessage = (ev) => {
@@ -139,47 +450,58 @@ worker.onmessage = (ev) => {
   if (m.type === "ready") {
     ready = true;
     $("convert").disabled = false;
-    setStatus("準備ができました。");
+    setStatus("Ready.");
     request();
     return;
   }
   if (m.type !== "result" || m.id !== latest) return; // 古い結果は、捨てる
-  const items = m.warnings.map((w) => ({ kind: "warn", text: (w.line ? "行 " + w.line + ": " : "") + w.message }));
+  const items = m.warnings.map((w) => ({ kind: "warn", text: (w.line ? "Line " + w.line + ": " : "") + w.message }));
   if (m.error) {
     items.push({ kind: "err", text: m.error });
-    setStatus("変換できませんでした（" + Math.round(m.ms) + " ms）");
+    setStatus("Conversion failed (" + Math.round(m.ms) + " ms)");
   } else {
-    $("out").value = m.cpp;
+    outputEditor.dispatch({changes: {from: 0, to: outputEditor.state.doc.length, insert: m.cpp}});
     const lines = m.cpp.split("\n").length - 1;
-    setStatus(lines + " 行、" + Math.round(new Blob([m.cpp]).size / 1024) + " KB（変換 " + Math.round(m.ms) + " ms）");
+    setStatus(lines + " lines, " + Math.round(new Blob([m.cpp]).size / 1024) + " KB (" + Math.round(m.ms) + " ms)");
   }
   showMessages(items);
-  $("copy").disabled = $("download").disabled = !$("out").value;
+  $("copy").disabled = $("download").disabled = outputEditor.state.doc.length === 0;
 };
 
 $("convert").onclick = request;
-$("src").addEventListener("input", () => {
-  save("competitive_transpiler.src", $("src").value);
-  if ($("auto").checked) { clearTimeout(timer); timer = setTimeout(request, 700); }
+$("intOverflow").addEventListener("change", () => {
+  save("competitive_transpiler.intOverflow", $("intOverflow").value);
+  request();
 });
-$("src").addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); request(); }
-  if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) { // 欄の中で、空白 4 つを入れる
-    e.preventDefault();
-    const t = e.target, s = t.selectionStart;
-    t.setRangeText("    ", s, t.selectionEnd, "end");
-    t.dispatchEvent(new Event("input"));
-  }
+$("boundsCheck").addEventListener("change", () => {
+  save("competitive_transpiler.boundsCheck", $("boundsCheck").checked ? "check" : "off");
+  request();
 });
-for (const id of ["intOverflow", "boundsCheck"]) $(id).addEventListener("change", () => { save("competitive_transpiler." + id, $(id).value); request(); });
 $("auto").addEventListener("change", () => save("competitive_transpiler.auto", $("auto").checked ? "1" : "0"));
-$("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText($("out").value); setStatus("コピーしました。"); }
-  catch (e) { $("out").select(); setStatus("選択しました。Ctrl+C でコピーしてください。"); }
+const copyButton = $("copy");
+let copyFeedbackTimer;
+copyButton.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(outputEditor.state.doc.toString());
+  } catch (e) {
+    outputEditor.focus();
+    outputEditor.dispatch({selection: {anchor: 0, head: outputEditor.state.doc.length}});
+    setStatus("Output selected. Press Ctrl+C to copy.");
+    return;
+  }
+
+  setStatus("Copied.");
+  clearTimeout(copyFeedbackTimer);
+  copyButton.dataset.tooltip = "Copied!";
+  copyButton.setAttribute("data-copied", "");
+  copyFeedbackTimer = setTimeout(() => {
+    copyButton.dataset.tooltip = "Copy";
+    copyButton.removeAttribute("data-copied");
+  }, 2000);
 };
 $("download").onclick = () => {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([$("out").value], { type: "text/plain" }));
+  a.href = URL.createObjectURL(new Blob([outputEditor.state.doc.toString()], { type: "text/plain" }));
   a.download = "main.cpp";
   a.click();
   URL.revokeObjectURL(a.href);
