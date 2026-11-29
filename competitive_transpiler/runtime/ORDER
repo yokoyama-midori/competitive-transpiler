@@ -49,3 +49,4 @@
 45_queue optional
 46_slice optional
 47_file optional
+48_atexit optional triggers=RegisterExitHandler

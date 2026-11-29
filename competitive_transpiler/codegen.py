@@ -135,6 +135,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.in_handler = 0  # except の本体の入れ子の深さ（引数のない raise の検査）
         self.break_flags: list[str | None] = []  # 外側のループごとの、break を記録する変数（else がなければ None）
         self.tmp = 0
+        self.exit_receivers: dict[int, str] = {}
 
     # ------------------------------------------------------------ 補助
     def new_tmp(self, prefix: str = "t") -> str:
@@ -381,8 +382,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("        rt::ReportUncaught(e);  // 捕まえられなかった例外")
         out.append("    }")
         # 出力を書き出して、デストラクタを走らせずに終了する（終了時に長い連鎖を解放して、スタックがあふれるのを避ける）
-        out.append("    std::fflush(stdout);")
-        out.append("    std::_Exit(0);")
+        out.append("    rt::ExitProcess(0);")
         out.append("}")
         code = "\n".join(out) + "\n"
         files = list(LIBS.runtime_for(self.inf.used_libs))  # libs のライブラリが宣言したランタイムのファイル
@@ -1158,6 +1158,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "型注釈を付けるか、空のコンテナを使う前に要素を入れてください）", getattr(node, "lineno", None))
 
     def cg(self, e: ast.expr, expected: Type | None = None) -> str:
+        if id(e) in self.exit_receivers:
+            return self.exit_receivers[id(e)]
         m = getattr(self, "cg_" + type(e).__name__, None)
         if m is None:
             raise CompileError(f"未対応の式: {type(e).__name__}", getattr(e, "lineno", None))
@@ -2117,7 +2119,37 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::Pairwise({src(a[0])})"
         raise CompileError(f"{path} は未対応です", e.lineno)
 
+    def cg_exit_callback(self, e: ast.Call) -> str:
+        callback = e.args[0]
+        call = self.inf.exit_callback_calls.get(id(e))
+        if isinstance(callback, ast.Lambda):
+            value = self.callable_code(callback, 0, capture="")
+        elif (call is None or (isinstance(callback, ast.Name) and self.inf.var_of(callback, self.scope) is not None)):
+            value = self.cg(callback)
+        else:
+            capture = ""
+            receiver = None
+            if isinstance(callback, ast.Attribute) and self.inf.native_path(callback, self.scope) is None:
+                if self.inf.class_ref(callback.value, self.scope) is None:
+                    receiver = callback.value
+                    name = self.new_tmp("receiver")
+                    capture = f"{name} = {self.obj_code(receiver, callback.attr)}" if self.class_of(receiver) \
+                        else f"{name} = {self.cg(receiver)}"
+                    self.exit_receivers[id(receiver)] = name
+            try:
+                body = self.cg_call(call, as_stmt=True)
+            finally:
+                if receiver is not None:
+                    del self.exit_receivers[id(receiver)]
+            if self.inf.expr_types[id(call)] == NONE:
+                value = f"[{capture}]() {{ {body}; }}"
+            else:
+                value = f"[{capture}]() {{ return {body}; }}"
+        return f"rt::RegisterExitHandler({ctype(self.type_of(e))}({value}))"
+
     def cg_native(self, path: str, e: ast.Call, expected: Type | None = None) -> str:
+        if path == "atexit.register":
+            return self.cg_exit_callback(e)
         if path in SORTED_SLICE_FUNCS:  # heapq.nsmallest、nlargest: sorted(...)[:n] として出力する
             return self.cg(self.inf.dunder_calls[id(e)])
         if path == "sys.exit":
