@@ -7,7 +7,7 @@ import ast
 from .calls import BUILTIN, CLASS, EXCEPTION, NATIVE, OPEN_STDIN, SUPER, USER, VALUE
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
-from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS
+from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .libs import LIBS
 from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
@@ -1297,6 +1297,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         path = self.inf.native_path(e, self.scope)
         if path in CONSTS:
             return CONSTS[path][1]
+        if qualified_builtin(path) in self.inf.FUNC_BUILTINS:
+            return self.func_value_code(e, expected)
         value = self.native_func_value(path)
         if value is not None:
             return value

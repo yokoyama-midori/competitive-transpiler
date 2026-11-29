@@ -28,7 +28,7 @@ from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
 from .stdlib import (
     OS_GETENV, CONSTS, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
-    DECORATOR_ONLY, SUPPORTED_MODULES, is_known,
+    BUILTINS, DECORATOR_ONLY, SUPPORTED_MODULES, is_known, qualified_builtin,
 )
 from .scopes import stmt_lists
 from .webs import WebAnalysis
@@ -553,10 +553,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def is_open_stdin(self, e: ast.Call, scope: Scope | None) -> bool:
         """`open(0)`（標準入力を開く）かどうか。"""
         f = e.func
-        if not (isinstance(f, ast.Name) and f.id == "open" and f.id not in self.funcs):
-            return False
-        if scope is not None and self.var_of(f, scope) is not None:
-            return False
+        path = self.native_path(f, scope)
+        if path != "builtins.open":
+            if path is not None or not (isinstance(f, ast.Name) and f.id == "open" and f.id not in self.funcs):
+                return False
+            if scope is not None and self.var_of(f, scope) is not None:
+                return False
         a = e.args[0] if len(e.args) == 1 and not e.keywords else None
         if isinstance(a, ast.NamedExpr) and isinstance(a.target, ast.Name):  # open(x := 0): x に 0 を代入して、標準入力を開く
             a = a.value
@@ -1390,6 +1392,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         path = self.native_path(e, scope)
         if path in CONSTS:
             return CONSTS[path][0]
+        if qualified_builtin(path) in self.FUNC_BUILTINS:
+            return TFunc(frozenset({FuncRef(e, scope)}))
         spec = LIBS.funcs.get(path or "")
         if spec is not None and spec.callable_type is not None:
             return spec.callable_type
@@ -1953,6 +1957,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         path = self.native_path(e, scope)
         if path in CONSTS:
             return CONSTS[path][0]
+        if qualified_builtin(path) in self.FUNC_BUILTINS:
+            return TFunc(frozenset({FuncRef(e, scope)}))
         spec = LIBS.funcs.get(path or "")
         if spec is not None and spec.callable_type is not None:
             return spec.callable_type
@@ -2114,8 +2120,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 return CallTarget(CLASS, ci)
         path = self.native_path(f, scope)
         if path is not None:
+            builtin = qualified_builtin(path)
+            if builtin == "open" and self.is_open_stdin(e, scope):
+                self.use_path("builtins.open(0)", e)
+                return CallTarget(OPEN_STDIN)
             self.use_path(path, e)
-            return CallTarget(NATIVE, path)
+            return CallTarget(BUILTIN, builtin) if builtin is not None else CallTarget(NATIVE, path)
         if isinstance(f, ast.Name):
             if f.id == "open" and f.id not in self.funcs and self.var_of(f, scope) is None:
                 if self.is_open_stdin(e, scope):
@@ -2452,6 +2462,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.lambda_ty(f, arg_types, scope)
         if isinstance(f, ast.Name) and self.var_of(f, scope) is not None:
             return self.callable_value_ret(f, self.ty(f, scope), arg_types, scope, node)
+        if qualified_builtin(self.native_path(f, scope)) is not None:
+            lam = self.eta_expand(f, len(arg_types), scope)
+            if lam is not None:
+                self.eta_nodes[id(f)] = lam
+                return self.lambda_ty(lam, arg_types, scope)
         if self.is_cmp_key(f, scope):
             if len(arg_types) != 1:
                 raise CompileError("cmp_to_key は、要素 1 個のキーとして使います", node.lineno)  # type: ignore[attr-defined]
@@ -4108,10 +4123,3 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError(f"{name} の引数を反復できません: {t}", e.lineno)
             return BOOL
         raise CompileError(f"set のメソッド {name} は未対応です", e.lineno)
-
-
-BUILTINS = {
-    "print", "input", "pow", "repr", "ord", "chr", "format", "filter", "tuple", "hash", "iter", "next", "divmod", "__nn", "bin", "oct", "hex", "int", "float", "str", "bool", "len", "abs", "round", "min", "max", "sum",
-    "sorted", "reversed", "list", "range", "any", "all", "map", "enumerate", "zip",
-    "set", "dict", "isinstance", "bytearray", "bytes", "ascii", "slice", "callable", "__type_is",
-}
