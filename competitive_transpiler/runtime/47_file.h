@@ -182,12 +182,16 @@ inline void FileFlush(const File& f) {
   if (f->closed) FileClosedError();
 }
 
+inline const void* TextStreamIdentity(const File& file) { return file.get(); }
+
 inline TextStream TextStreamOf(const File& file) {
   return std::make_shared<TextStreamOps>(TextStreamOps{
       [file](StreamSize size) { return FileRead(file, size); },
       [file](StreamSize size) { return FileReadline(file, size); },
       [file](const Str& text) { return FileWrite(file, text); },
-      [file] { FileFlush(file); }});
+      [file] { FileFlush(file); },
+      {},
+      TextStreamIdentity(file)});
 }
 
 }  // namespace pyrt

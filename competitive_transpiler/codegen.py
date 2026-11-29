@@ -14,7 +14,7 @@ from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
-from .infer import FuncInfo, Infer, Scope, Var, is_main_guard
+from .infer import FuncInfo, Infer, Scope, Var, is_main_guard, supports_text_stream_identity
 from .types import (
     TArray, TQueue, BOOL, BOTTOM, BYTES, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
@@ -1501,6 +1501,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         operands = [e.left] + list(e.comparators)
 
         def one(op, a: str, at: Type, b: str, bt: Type) -> str:
+            if isinstance(op, (ast.Is, ast.IsNot)) and supports_text_stream_identity(at, bt):
+                symbol = "==" if isinstance(op, ast.Is) else "!="
+                return f"(rt::TextStreamIdentity({a}) {symbol} rt::TextStreamIdentity({b}))"
             if (isinstance(unopt(at), TUnion) or isinstance(unopt(bt), TUnion)) and isinstance(op, (ast.Eq, ast.NotEq)) \
                     and at != NONE and bt != NONE:
                 eq = f"rt::UnionEq({a}, {b})" if isinstance(unopt(at), TUnion) else f"rt::UnionEq({b}, {a})"

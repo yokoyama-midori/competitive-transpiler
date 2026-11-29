@@ -19,6 +19,7 @@ struct TextStreamOps {
   std::function<int64_t(const Str&)> write;
   std::function<void()> flush;
   std::function<Str()> getvalue = {};
+  const void* identity = nullptr;
 };
 
 using TextStream = std::shared_ptr<const TextStreamOps>;
@@ -88,6 +89,17 @@ inline TextStream& Stdin() {
 inline TextStream& Stdout() {
   static auto stream = OriginalStdout();
   return stream;
+}
+
+inline const void* TextStreamIdentity(const TextStream& stream) {
+  return stream && stream->identity ? stream->identity : stream.get();
+}
+
+inline const void* TextStreamIdentity(NoneType) { return nullptr; }
+
+template <typename T>
+const void* TextStreamIdentity(const std::optional<T>& stream) {
+  return stream ? TextStreamIdentity(*stream) : nullptr;
 }
 
 inline TextStream TextStreamOf(const TextStream& stream) { return stream; }

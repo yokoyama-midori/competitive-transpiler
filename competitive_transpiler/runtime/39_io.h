@@ -81,6 +81,8 @@ class MemoryStream {
 
   S GetValue() const { return S(Open().buf); }
 
+  const void* Identity() const { return st_.get(); }
+
   int64_t Seek(Idx offset, Idx whence) const {
     State& s = Open();
     if (whence < 0 || whence > 2) {
@@ -159,12 +161,17 @@ class MemoryStream {
 using BytesIO = MemoryStream<Bytes, false>;
 using StringIO = MemoryStream<Str, true>;
 
+inline const void* TextStreamIdentity(const StringIO& stream) {
+  return stream.Identity();
+}
+
 inline TextStream TextStreamOf(const StringIO& stream) {
   return std::make_shared<TextStreamOps>(TextStreamOps{
       [stream](StreamSize size) { return stream.Read(size); },
       [stream](StreamSize size) { return stream.ReadLine(size); },
       [stream](const Str& text) { return stream.Write(text); },
-      [stream] { stream.Flush(); }, [stream] { return stream.GetValue(); }});
+      [stream] { stream.Flush(); }, [stream] { return stream.GetValue(); },
+      TextStreamIdentity(stream)});
 }
 
 }  // namespace pyrt

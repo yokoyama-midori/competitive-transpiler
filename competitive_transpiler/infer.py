@@ -121,6 +121,16 @@ class FuncInfo:
         self.ret_raw = t
 
 
+TEXT_STREAM_TYPES = {FILE, STRINGIO, TEXT_STREAM}
+
+
+def supports_text_stream_identity(left: Type, right: Type) -> bool:
+    left, right = unopt(left), unopt(right)
+    if left in TEXT_STREAM_TYPES:
+        return right in TEXT_STREAM_TYPES or right in (NONE, BOTTOM)
+    return right in TEXT_STREAM_TYPES and left in (NONE, BOTTOM)
+
+
 def is_const_expr(e: ast.expr) -> bool:
     """定数だけからなる式（引数の既定値に使える）。"""
     if isinstance(e, ast.Constant):
@@ -1690,7 +1700,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if isinstance(op, (ast.Is, ast.IsNot)):
                 containers = isinstance(prev, (TList, TDict, TSet)) and type(prev) is type(ct)
                 containers = containers or (isinstance(prev, TClass) and isinstance(ct, TClass))
-                if not containers and not (isinstance(c, ast.Constant) and c.value is None):
+                stream_identity = supports_text_stream_identity(prev, ct)
+                if not containers and not stream_identity and not (isinstance(c, ast.Constant) and c.value is None):
                     raise CompileError("is は None との比較、または list / dict / set 同士の比較のみ対応しています", e.lineno)
             if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and (
                     (isinstance(prev, TVTuple) and isinstance(ct, TTuple))
