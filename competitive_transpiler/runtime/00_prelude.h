@@ -56,6 +56,19 @@ namespace pyrt {
 
 using Str = std::string;
 
+struct ClassRef {
+  Str name;
+  bool user_defined = false;
+};
+
+inline bool operator==(const ClassRef& lhs, const ClassRef& rhs) {
+  return lhs.user_defined == rhs.user_defined && lhs.name == rhs.name;
+}
+
+inline bool operator!=(const ClassRef& lhs, const ClassRef& rhs) {
+  return !(lhs == rhs);
+}
+
 inline void (*run_exit_handlers)() = nullptr;
 inline bool running_exit_handlers = false;
 

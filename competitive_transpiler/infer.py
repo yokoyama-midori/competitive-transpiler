@@ -34,7 +34,7 @@ from .scopes import stmt_lists
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, fill_holes, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, fill_holes, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join,
 )
 
@@ -321,6 +321,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.func_by_node: dict[int, FuncInfo] = {}  # 関数定義のノード（id）-> 関数情報
         self.ref_sigs: dict[FuncRef, tuple[tuple, Type]] = {}  # 値として使う関数 -> 呼び出された引数の型と戻り値の型
         self.fn_arg_types: dict[int, Type] = {}  # operator.itemgetter(...) の呼び出し（id）-> 渡される値の型
+        self.builtin_class_refs: dict[int, str] = {}
         self.bound: dict[int, list[ast.expr]] = {}  # 呼び出し（id）-> 仮引数の並びに直した実引数（既定値を含む）
         self.os_calls: list[tuple[str, ast.Call]] = []  # os.read、os.write、os.close の呼び出し
         self.rebinds_stdio = rebinds_standard_stream(tree)
@@ -1398,7 +1399,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if spec is not None and spec.callable_type is not None:
             return spec.callable_type
         if e.id in self.classes:
-            raise CompileError(f"クラス {e.id} を値として使うことは未対応です（呼び出す形、またはクラス.変数の形のみ対応）", e.lineno)
+            return CLASS_REF
         fi = self.func_of(e.id, scope)
         if fi is not None:  # def で定義した関数を、値として使う
             if fi.parent is not None:
@@ -1676,9 +1677,24 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return t
 
     def ty_Compare(self, e: ast.Compare, scope: Scope) -> Type:
-        prev = self.ty(e.left, scope)
+        identity = all(isinstance(op, (ast.Is, ast.IsNot)) for op in e.ops)
+
+        def operand(node: ast.expr) -> Type:
+            if identity:
+                name = qualified_builtin(self.native_path(node, scope))
+                if name is None and isinstance(node, ast.Name) and self.var_of(node, scope) is None \
+                        and node.id not in self.classes and self.func_of(node.id, scope) is None:
+                    name = node.id
+                if name in self.ISINSTANCE_BUILTINS:
+                    if self.final:
+                        self.builtin_class_refs[id(node)] = name
+                        self.expr_types[id(node)] = CLASS_REF
+                    return CLASS_REF
+            return self.ty(node, scope)
+
+        prev = operand(e.left)
         for op, c in zip(e.ops, e.comparators):
-            ct = self.ty(c, scope)
+            ct = operand(c)
             left_t = prev
             if (isinstance(unopt(left_t), TUnion) or isinstance(unopt(ct), TUnion)) and not isinstance(
                     op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
@@ -1690,7 +1706,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if isinstance(op, (ast.Is, ast.IsNot)):
                 containers = isinstance(prev, (TList, TDict, TSet)) and type(prev) is type(ct)
                 containers = containers or (isinstance(prev, TClass) and isinstance(ct, TClass))
-                if not containers and not (isinstance(c, ast.Constant) and c.value is None):
+                class_identity = (CLASS_REF in (unopt(prev), unopt(ct))
+                                  and all(unopt(t) in (CLASS_REF, NONE, BOTTOM) for t in (prev, ct)))
+                unresolved = not self.final and BOTTOM in (prev, ct)
+                if not (containers or class_identity or unresolved or
+                        (isinstance(c, ast.Constant) and c.value is None)):
                     raise CompileError("is は None との比較、または list / dict / set 同士の比較のみ対応しています", e.lineno)
             if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and (
                     (isinstance(prev, TVTuple) and isinstance(ct, TTuple))
@@ -1944,16 +1964,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return -sl.operand.value
         return None
 
-    def is_type_name(self, e: ast.Attribute) -> bool:
-        """`type(x).__name__` の形か。"""
-        v = e.value
-        return (e.attr == "__name__" and isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "type"
-                and len(v.args) == 1 and not v.keywords)
-
     def ty_Attribute(self, e: ast.Attribute, scope: Scope) -> Type:
-        if self.is_type_name(e):
-            self.ty(e.value.args[0], scope)  # type: ignore[attr-defined]
-            return STR
         path = self.native_path(e, scope)
         if path in CONSTS:
             return CONSTS[path][0]
@@ -1966,8 +1977,19 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError(f"{path} は未対応です（定数以外は呼び出しのみ対応）", e.lineno)
         ci = self.class_ref(e.value, scope)
         if ci is not None:  # クラス.変数
+            if e.attr == "__name__" and e.attr not in ci.class_vars:
+                return STR
             return self.attr_type(ci, e.attr, e, via_class=True)
-        bt = self.tyv(e.value, scope)
+        raw = self.ty(e.value, scope)
+        bt = value_type(raw)
+        if bt == CLASS_REF and e.attr == "__name__":
+            return STR
+        if e.attr == "__class__":
+            if isinstance(bt, TClass):
+                cls = self.classes[bt.name]
+                if any(e.attr in members for members in (cls.fields, cls.props, cls.class_vars, cls.methods)):
+                    return self.attr_type(cls, e.attr, e)
+            return self.class_reference_type(raw, e)
         if isinstance(bt, TIter) and e.attr == "__next__":
             return TFunc(frozenset(), (), bt.elem)
         if isinstance(bt, TClass):
@@ -3183,7 +3205,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         t = self.ty(a, scope)
         if t == BOTTOM:
             return BOOL
-        if isinstance(t, (TFunc, TClassObj)):
+        if t == CLASS_REF or isinstance(t, (TFunc, TClassObj)):
             r = True
         elif isinstance(t, TClass):
             r = self.dunder(t, "__call__") is not None
@@ -3542,6 +3564,22 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if elems is None:
             return BOTTOM
         return TList(self.fn_ret(e.args[0], elems, scope, e))
+
+    def class_reference_type(self, t: Type, node: ast.AST) -> Type:
+        t = unopt(t)
+        if t == BOTTOM:
+            return BOTTOM
+        if isinstance(t, TUnion):
+            for arm in t.arms:
+                self.class_reference_type(arm, node)
+        elif t not in (INT, FLOAT, BOOL, STR, BYTES, NONE, CLASS_REF, EXC) and not isinstance(
+                t, (TClass, TList, TDict, TSet, TTuple, TVTuple, TDeque)):
+            raise CompileError(f"Class references for {t} are not supported", getattr(node, "lineno", None))
+        return CLASS_REF
+
+    def bi_type(self, e: ast.Call, scope: Scope) -> Type:
+        self.args_exact(e, 1, "type")
+        return self.class_reference_type(self.ty(e.args[0], scope), e)
 
     def bi_iter(self, e: ast.Call, scope: Scope) -> Type:
         self.args_exact(e, 1, "iter")
