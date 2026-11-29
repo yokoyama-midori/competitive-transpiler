@@ -320,6 +320,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.fn_arg_types: dict[int, Type] = {}  # operator.itemgetter(...) の呼び出し（id）-> 渡される値の型
         self.bound: dict[int, list[ast.expr]] = {}  # 呼び出し（id）-> 仮引数の並びに直した実引数（既定値を含む）
         self.os_calls: list[tuple[str, ast.Call]] = []  # os.read、os.write、os.close の呼び出し
+        self.exit_callback_calls: dict[int, ast.Call] = {}
         self.used_libs: set[str] = set()  # 使った libs のライブラリ（出力するランタイムのファイルを決める）
         self.used_paths: dict[str, int] = {}  # 呼び出される標準ライブラリ、組み込み関数の名前 -> 最初の行番号
         self.native: dict[str, str] = {"exit": "sys.exit", "quit": "sys.exit", "__zip_star": "builtins.zip_star", "__set_stdin": "sys.set_stdin", "__set_stdin_file": "sys.set_stdin_file",
@@ -2736,7 +2737,39 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     COMPARING_NATIVES = {"heapq.heappush", "heapq.heappop", "heapq.heapify", "heapq.heappushpop", "heapq.heapreplace",
                          "bisect.bisect_left", "bisect.bisect_right", "bisect.bisect", "bisect.insort", "bisect.insort_left", "bisect.insort_right"}
 
+    def type_exit_callback(self, e: ast.Call, scope: Scope) -> Type:
+        if len(e.args) != 1 or e.keywords or isinstance(e.args[0], ast.Starred):
+            raise CompileError("atexit.register expects one callback and no callback arguments", e.lineno)
+        callback = e.args[0]
+        if isinstance(callback, ast.Lambda):
+            for node in ast.walk(callback.body):
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                    var = self.var_of(node, scope)
+                    if var is not None and var.kind != "global":
+                        raise CompileError("An exit callback cannot capture a local variable", node.lineno)
+                    if (fi := self.func_of(node.id, scope)) is not None and fi.parent is not None:
+                        raise CompileError("An exit callback cannot capture a nested function", node.lineno)
+            ret = self.lambda_ty(callback, [], scope)
+        elif isinstance(callback, (ast.Name, ast.Attribute)):
+            if isinstance(callback, ast.Name):
+                fi = self.func_of(callback.id, scope)
+                if fi is not None and fi.parent is not None:
+                    raise CompileError("An exit callback cannot be a nested function", callback.lineno)
+            call = self.exit_callback_calls.setdefault(id(e), ast.copy_location(
+                ast.Call(func=callback, args=[], keywords=[]), callback))
+            ret = self.ty(call, scope, as_stmt=True)
+        else:
+            ft = self.ty(callback, scope)
+            if ft == BOTTOM:
+                return BOTTOM
+            if not isinstance(ft, TFunc) or ft.params != ():
+                raise CompileError("An exit callback must be callable without arguments", callback.lineno)
+            ret = ft.ret
+        return TFunc(frozenset(), (), ret)
+
     def call_native(self, path: str, e: ast.Call, scope: Scope) -> Type:
+        if path == "atexit.register":
+            return self.type_exit_callback(e, scope)
         if self.union_seen and path != "builtins.input" and path not in self.UNION_OK_NATIVES and any(  # ユニオン型の値は、標準ライブラリの関数には、渡せない（型を決められない）
                 self.has_union(self.ty(a, scope)) for a in list(e.args) + [k.value for k in e.keywords]):
             raise CompileError(f"ユニオン型の値を、{path} に渡すことは未対応です", e.lineno)

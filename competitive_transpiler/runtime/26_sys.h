@@ -74,16 +74,18 @@ inline void Nop(Idx) {}
 // sys.exit(code)
 [[noreturn]] inline void Exit(Idx code_ = 0) {
   const int64_t code = code_;
+  if (running_exit_handlers)
+    Fatal("SystemExit", code == 0 ? "" : std::to_string(code));
   std::fflush(stdout);
-  std::_Exit(static_cast<int>(code & 255));  // skip destructors (see Fatal)
+  ExitProcess(static_cast<int>(code & 255));
 }
 
 // sys.exit("message"): prints the message to stderr and exits with status 1.
 [[noreturn]] inline void ExitMessage(const Str& message) {
+  if (running_exit_handlers) Fatal("SystemExit", message);
   std::fflush(stdout);
   std::fprintf(stderr, "%s\n", message.c_str());
-  std::_Exit(1);  // skip destructors: freeing a long chain of objects would
-                  // recurse deeply
+  ExitProcess(1);
 }
 
 // time.time() / time.perf_counter() / time.monotonic()

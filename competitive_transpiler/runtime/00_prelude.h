@@ -56,6 +56,18 @@ namespace pyrt {
 
 using Str = std::string;
 
+inline void (*run_exit_handlers)() = nullptr;
+inline bool running_exit_handlers = false;
+
+[[noreturn]] inline void ExitProcess(int status) {
+  if (run_exit_handlers != nullptr && !running_exit_handlers) {
+    running_exit_handlers = true;
+    run_exit_handlers();
+  }
+  std::fflush(stdout);
+  std::_Exit(status);
+}
+
 struct NoneType {
   template <typename T>
   operator std::optional<T>() const {  // NOLINT: implicit by design.

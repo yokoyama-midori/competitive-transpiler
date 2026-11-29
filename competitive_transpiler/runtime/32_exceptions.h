@@ -185,8 +185,7 @@ inline bool ExcMatches(const PyException& e, const char* name) {
   } else {
     std::fprintf(stderr, "%s: %s\n", e.type.c_str(), message.c_str());
   }
-  std::_Exit(1);  // skip destructors: freeing a long chain of objects would
-                  // recurse deeply
+  ExitProcess(1);
 }
 
 [[noreturn]] inline void Fatal(const char* type, const std::string& message) {

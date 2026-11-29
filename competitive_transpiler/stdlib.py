@@ -11,13 +11,13 @@ from __future__ import annotations
 from .libs import LIBS
 from .types import BOOL, BYTES, FLOAT, INT, NONE, STR, TDict, TList, TTuple, Type
 
-SUPPORTED_MODULES = ("sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
+SUPPORTED_MODULES = ("atexit", "sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
                      "time", "copy", "random", "fractions", "os", "string", "io", "pprint") + tuple(LIBS.modules)
 # import だけを読み飛ばす（型注釈にしか使われない）モジュール
 IGNORED_MODULES = ("typing", "__future__", "abc")
 
 # モジュールとして扱う名前（`from sys import stdin` や `sys.stdin.readline` の途中の名前）
-MODULE_PATHS = {"sys", "sys.stdin", "sys.stdout", "sys.stderr", "sys.stdin.buffer", "sys.stdout.buffer", "math", "heapq", "bisect", "collections", "functools", "itertools", "itertools.chain", "operator", "time", "copy", "random", "fractions", "os", "os.path", "string", "io", "pprint"} | LIBS.module_paths
+MODULE_PATHS = {"atexit", "sys", "sys.stdin", "sys.stdout", "sys.stderr", "sys.stdin.buffer", "sys.stdout.buffer", "math", "heapq", "bisect", "collections", "functools", "itertools", "itertools.chain", "operator", "time", "copy", "random", "fractions", "os", "os.path", "string", "io", "pprint"} | LIBS.module_paths
 
 # itertools の関数（結果は、すべて list として先に作る。無限に続く count、cycle、repeat は未対応）
 ITERTOOLS = {
@@ -48,6 +48,7 @@ COPYFUNCS = {"copy.copy", "copy.deepcopy"}
 
 # os.getenv は、戻り値の型が既定値で変わるので、型と生成は個別に書く
 OS_GETENV = "os.getenv"
+SPECIAL_NATIVE_FUNCS = {OS_GETENV, "atexit.register"}
 
 # デコレータとしてだけ使える名前（memo.py が、使う箇所を書き換える）
 DECORATOR_ONLY = {"functools.lru_cache", "functools.cache", "functools.cmp_to_key"}
@@ -79,7 +80,7 @@ CONSTS.update(LIBS.consts)
 def star_names(module: str) -> list[str]:
     """`from module import *` が持ち込む、対応済みの名前（`module.名前` のうち、名前が 1 つだけのもの）。"""
     tables = (DECORATOR_ONLY, FUNCS, CONSTS, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,
-              COPYFUNCS, SORTED_SLICE_FUNCS, LIBS.funcs.keys(), {OS_GETENV})
+              COPYFUNCS, SORTED_SLICE_FUNCS, LIBS.funcs.keys(), SPECIAL_NATIVE_FUNCS)
     prefix = module + "."
     names = {p[len(prefix):] for t in tables for p in t if p.startswith(prefix) and "." not in p[len(prefix):]}
     return sorted(names)
@@ -88,4 +89,4 @@ def star_names(module: str) -> list[str]:
 def is_known(path: str) -> bool:
     return (path in DECORATOR_ONLY or path in FUNCS or path in CONSTS or path in MODULE_PATHS or path in GENERIC or path in CTORS
             or path in ITERTOOLS or path in OPERATOR_BINARY or path in OPERATOR_COMPARE or path in OPERATOR_OTHER
-            or path in COPYFUNCS or path in SORTED_SLICE_FUNCS or path in LIBS.funcs or path == OS_GETENV)
+            or path in COPYFUNCS or path in SORTED_SLICE_FUNCS or path in LIBS.funcs or path in SPECIAL_NATIVE_FUNCS)
