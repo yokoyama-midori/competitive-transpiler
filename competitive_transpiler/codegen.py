@@ -610,18 +610,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         else:
             self.em.emit(f"rt::AtStore({base}, {index}) = {value};")
 
-    # ------------------------------------------------------------ リストのハンドルの束縛（コピーを避ける判定）
+    # ------------------------------------------------------------ Binding container handles without copying
     def call_runs_user_code(self, c: ast.Call) -> bool:
-        """呼び出しが、ユーザーのコード（関数、メソッド、クラスの生成、変数に入った関数、引数に渡した関数）を実行し得るか。"""
+        """Whether the call can run user code: a user function or method, a constructor, a function held in a variable,
+        or a function passed as an argument."""
         f = c.func
         if any(isinstance(a, ast.Lambda) for a in c.args) or any(isinstance(k.value, ast.Lambda) for k in c.keywords):
             return True
         if any(k.arg == "key" for k in c.keywords):
-            return True  # key= に渡した関数を呼ぶ
+            return True  # calls the function passed as key=
         if any(isinstance(a, ast.Name) and (a.id in self.inf.funcs or self.inf.class_ref(a, self.scope) is not None
                                             or isinstance(self.type_of(a), TFunc))
                for a in [*c.args, *(k.value for k in c.keywords)]):
-            return True  # map(f, ...) など、関数を値として渡す
+            return True  # a function passed as a value, as in map(f, ...)
         if isinstance(f, ast.Name):
             if self.inf.class_ref(f, self.scope) is not None or self.inf.func_of(f.id, self.scope) is not None:
                 return True
@@ -634,14 +635,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return True
 
     def name_rebindable_by_calls(self, name: str) -> bool:
-        """どこかの関数が、`global` か `nonlocal` で、name を宣言している（呼び出しの先で、再束縛され得る）か。"""
+        """Whether some function declares name `global` or `nonlocal`, so a call can rebind it."""
         return any(name in fi.scope.global_names or name in fi.scope.nonlocal_names for fi in self.inf.func_order)
 
     def keeps_binding(self, base: ast.expr, region: list[ast.AST]) -> bool:
-        """base が変数名で、region を評価する間、その名前が別の値に再束縛されないなら、真。
+        """Whether base is a variable name that nothing rebinds while region is evaluated.
 
-        真のとき、リストのハンドルをコピーせず、変数への参照で持ってよい（Python は、最初に評価したリストを使い続けるので、
-        再束縛され得るときは、ハンドルをコピーして、元のリストを持つ）。"""
+        If so, a container handle can be held by reference to the variable instead of a copy of the handle (a copy costs
+        reference counting). Python keeps using the object it evaluated first, so when the name may be rebound the
+        handle must be copied, which keeps the original object."""
         if not isinstance(base, ast.Name):
             return False
         name = base.id
@@ -674,7 +676,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             b, i = self.new_tmp("b"), self.new_tmp("i")
             self.em.emit("{")
             self.em.level += 1
-            # 変数名の対象は、右辺を評価する間に再束縛されないなら、ハンドルをコピーしない（参照カウントの増減を避ける）
+            # Do not copy the handle when the target is a variable that the right-hand side cannot rebind
             bind = "const auto&" if self.keeps_binding(t.value, [t.slice, s.value]) else "auto"
             self.em.emit(f"{bind} {b} = {self.sub_base(t.value)};")
             self.em.emit(f"auto {i} = {self.index_code(t.slice, bt)};")
@@ -975,7 +977,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.assign_value(target, value, vt, node, raw=True)
 
     def gen_for(self, target: ast.expr, it: ast.expr, iter_scope: Scope, body_cb, region: list[ast.AST] | None = None) -> None:
-        """region は、ループの本体（と、ループ変数）。反復する対象が変数名で、本体で再束縛されないなら、ハンドルをコピーしない。"""
+        """region is the loop target and body. If the iterable is a variable that the region cannot rebind, the handle is
+        not copied."""
         em = self.em
         body_scope = self.scope
 
