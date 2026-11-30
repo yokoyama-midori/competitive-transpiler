@@ -1038,10 +1038,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             names = []
             em.emit("{")
             em.level += 1
-            for a in it.args:
+            for index, a in enumerate(it.args):
                 n = self.new_tmp("z")
                 names.append(n)
-                bind = "const auto&" if region is not None and self.keeps_binding(a, region) else "auto"
+                later = [*it.args[index + 1:], *region] if region is not None else None
+                bind = "const auto&" if later is not None and self.keeps_binding(a, later) else "auto"
                 em.emit(f"{bind} {n} = {self.iter_source(a, iter_scope)};")
             k = self.new_tmp("k")
             lens = ", ".join(f"rt::Len({n})" for n in names)
@@ -1079,17 +1080,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if is_enum:
             src = it.args[0]
             if len(it.args) == 2:
-                enum_start = with_scope(iter_scope, lambda: self.as_int(self.cg(it.args[1]), self.type_of(it.args[1])))
+                enum_start = it.args[1]
         em.emit("{")
         em.level += 1
         n = self.new_tmp("it")
-        bind = "const auto&" if region is not None and self.keeps_binding(src, region) else "auto"
+        later = [enum_start, *region] if enum_start is not None and region is not None else region
+        bind = "const auto&" if later is not None and self.keeps_binding(src, later) else "auto"
         em.emit(f"{bind} {n} = {self.iter_source(src, iter_scope)};")
+        start_name = None
+        if enum_start is not None:
+            start_name = self.new_tmp("start")
+            start = with_scope(iter_scope, lambda: self.as_int(self.cg(enum_start), self.type_of(enum_start)))
+            em.emit(f"rt::Int {start_name} = {start};")
         k = self.new_tmp("k")
         em.emit(f"for (int64_t {k} = 0; {k} < rt::Len({n}); ++{k}) {{")
         em.level += 1
         if is_enum:
-            first = f"({k} + {enum_start})" if enum_start else k
+            first = f"rt::IAdd(rt::Int({k}), {start_name})" if start_name else k
             vt = TTuple((INT, self.elem_of_source(src)))
             self.assign_loop_var(target, f"std::make_tuple((rt::Int)({first}), rt::At({n}, {k}))", vt, it)
         else:
@@ -1888,7 +1895,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             else:
                 self.gen_generators(e, i + 1, cs, outer, leaf)
 
-        self.with_scope(cs, lambda: self.gen_for(g.target, g.iter, iter_scope, inner))
+        result_exprs = [e.key, e.value] if isinstance(e, ast.DictComp) else [e.elt]
+        region = [g.target, *g.ifs, *e.generators[i + 1:], *result_exprs]
+        self.with_scope(cs, lambda: self.gen_for(g.target, g.iter, iter_scope, inner, region=region))
 
     def cg_GeneratorExp(self, e: ast.GeneratorExp, expected) -> str:
         return self.cg_ListComp(e._lc, expected)  # type: ignore[attr-defined]
