@@ -4,6 +4,10 @@ name: Library Checker
 on:
   workflow_dispatch:
     inputs:
+      compare_pypy:
+        description: Compare generated C++ with PyPy on the same runner
+        type: boolean
+        default: false
       problems:
         description: "検証する問題名（空白区切り。空なら全件）"
         required: false
@@ -62,6 +66,25 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           uv run python tests/librarychecker/run_verify.py $PROBLEMS
+      - uses: actions/setup-python@v5
+        if: inputs.compare_pypy
+        with:
+          python-version: pypy3.11
+      - name: Compare with PyPy
+        if: inputs.compare_pypy
+        env:
+          PROBLEMS: ${{ matrix.problems }}
+        run: |
+          mkdir -p tmp/lc/comparison
+          mv tmp/lc/result.json tmp/lc/comparison/cpp.json
+          pypy3 --version
+          LC_PYPY=1 LC_SUMMARY="$PWD/tmp/lc/pypy-summary.json" uv run --python 3.12 python tests/librarychecker/run_verify.py $PROBLEMS
+          mv tmp/lc/result.json tmp/lc/comparison/pypy.json
+      - uses: actions/upload-artifact@v4
+        if: inputs.compare_pypy
+        with:
+          name: comparison-${{ matrix.id }}
+          path: tmp/lc/comparison/
       - name: 結果を保存する
         if: always()
         uses: actions/upload-artifact@v4
@@ -95,3 +118,11 @@ jobs:
         with:
           name: summary-all
           path: summaries/all.json
+      - uses: actions/download-artifact@v4
+        if: inputs.compare_pypy && needs.verify.result == 'success'
+        with:
+          pattern: comparison-*
+          path: comparisons
+      - name: Summarize PyPy comparison
+        if: inputs.compare_pypy && needs.verify.result == 'success'
+        run: python3 tests/librarychecker/compare.py comparisons >> "$GITHUB_STEP_SUMMARY"
