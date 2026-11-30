@@ -1,5 +1,6 @@
-"""Measure the official max_00 case with three configurations on one runner."""
+"""Measure the official max_00 case with five configurations on one runner."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import resource
 import statistics
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 
@@ -52,12 +54,28 @@ def main():
     ), "    stamp = perf_counter()\n",
        lambda name: f"    print('{name}', perf_counter() - stamp, file=sys.stderr)\n"))
     commands = {"PyPy": [pypy, py]}
-    for name, int_mode, bounds_mode in (
-        ("Generated C++ wrap/off", "wrap", "off"),
+    for name, ref in (
+        ("Generated C++ main", "63eb8bf982c17c0518dddc0a92d5439c58c3a85b"),
+        ("Generated C++ before parameter borrowing", "727222187db841f40cc03a0fc2e6ad7ffbc1b3c1"),
+        ("Generated C++ after parameter borrowing", None),
     ):
-        cpp = work / f"{int_mode}.cpp"
-        exe = work / int_mode
-        code = compile_file(source, int_overflow=int_mode, bounds_check=bounds_mode)
+        tag = ref[:7] if ref else "current"
+        cpp = work / f"{tag}.cpp"
+        exe = work / tag
+        if ref:
+            if subprocess.run(["git", "cat-file", "-e", ref], capture_output=True).returncode:
+                subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", ref], check=True)
+            checkout = work / f"src-{tag}"
+            checkout.mkdir()
+            tree = subprocess.check_output(["git", "archive", ref, "competitive_transpiler"])
+            with tarfile.open(fileobj=io.BytesIO(tree)) as staged:
+                staged.extractall(checkout, filter="data")
+            code = subprocess.check_output([
+                sys.executable, "-m", "competitive_transpiler", str(source.resolve()),
+                "--int-overflow=wrap", "--bounds-check=off",
+            ], cwd=checkout, text=True)
+        else:
+            code = compile_file(source, int_overflow="wrap", bounds_check="off")
         cpp.write_text("#include <chrono>\n" + instrument(code, (
             ("            c_lo = rt::Mul", None), ("            g_lo = rt::Mul", "sieve"),
             ("            ans = rt::MakeList", "tables"), ("            rt::Append(out", "dfs"),
@@ -73,8 +91,8 @@ def main():
     commands["Handwritten C++"] = [exe]
 
     results = {name: [] for name in commands}
-    orders = [tuple(commands), tuple(list(commands)[1:] + list(commands)[:1]),
-              tuple(list(commands)[2:] + list(commands)[:2])]
+    order = tuple(commands)
+    orders = [order, order[::-1], order[2:] + order[:2]]
     for order in orders:
         for name in order:
             cpu = resource.getrusage(resource.RUSAGE_CHILDREN)
