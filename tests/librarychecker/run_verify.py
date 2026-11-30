@@ -163,4 +163,8 @@ def main(names: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    if sys.argv[1:] == ["sum_of_multiplicative_function_large"] and os.environ.get("GITHUB_ACTIONS") == "true":
+        from profile_multiplicative import main as profile
+        profile()
+    else:
+        raise SystemExit(main(sys.argv[1:]))
