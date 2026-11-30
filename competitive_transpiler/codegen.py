@@ -9,6 +9,7 @@ from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
 from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
+from .scopes import bound_names
 from .libs import LIBS
 from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
@@ -609,6 +610,53 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         else:
             self.em.emit(f"rt::AtStore({base}, {index}) = {value};")
 
+    # ------------------------------------------------------------ リストのハンドルの束縛（コピーを避ける判定）
+    def call_runs_user_code(self, c: ast.Call) -> bool:
+        """呼び出しが、ユーザーのコード（関数、メソッド、クラスの生成、変数に入った関数、引数に渡した関数）を実行し得るか。"""
+        f = c.func
+        if any(isinstance(a, ast.Lambda) for a in c.args) or any(isinstance(k.value, ast.Lambda) for k in c.keywords):
+            return True
+        if any(k.arg == "key" for k in c.keywords):
+            return True  # key= に渡した関数を呼ぶ
+        if any(isinstance(a, ast.Name) and (a.id in self.inf.funcs or self.inf.class_ref(a, self.scope) is not None
+                                            or isinstance(self.type_of(a), TFunc))
+               for a in [*c.args, *(k.value for k in c.keywords)]):
+            return True  # map(f, ...) など、関数を値として渡す
+        if isinstance(f, ast.Name):
+            if self.inf.class_ref(f, self.scope) is not None or self.inf.func_of(f.id, self.scope) is not None:
+                return True
+            return self.inf.var_of(f, self.scope) is not None
+        if isinstance(f, ast.Attribute):
+            if self.inf.native_path(f, self.scope) is not None:
+                return False
+            t = unopt(self.type_of(f.value))
+            return isinstance(t, TClass) or isinstance(f.value, ast.Call)
+        return True
+
+    def name_rebindable_by_calls(self, name: str) -> bool:
+        """どこかの関数が、`global` か `nonlocal` で、name を宣言している（呼び出しの先で、再束縛され得る）か。"""
+        return any(name in fi.scope.global_names or name in fi.scope.nonlocal_names for fi in self.inf.func_order)
+
+    def keeps_binding(self, base: ast.expr, region: list[ast.AST]) -> bool:
+        """base が変数名で、region を評価する間、その名前が別の値に再束縛されないなら、真。
+
+        真のとき、リストのハンドルをコピーせず、変数への参照で持ってよい（Python は、最初に評価したリストを使い続けるので、
+        再束縛され得るときは、ハンドルをコピーして、元のリストを持つ）。"""
+        if not isinstance(base, ast.Name):
+            return False
+        name = base.id
+        calls_user_code = False
+        for root in region:
+            if name in bound_names(root, imports=True):
+                return False
+            for n in ast.walk(root):
+                if isinstance(n, ast.Call):
+                    try:
+                        calls_user_code = calls_user_code or self.call_runs_user_code(n)
+                    except Exception:
+                        return False
+        return not (calls_user_code and self.name_rebindable_by_calls(name))
+
     def st_AugAssign(self, s: ast.AugAssign) -> None:
         if id(s) in self.inf.aug_extend:  # list += 反復できる値
             self.stmt(self.inf.aug_extend[id(s)])
@@ -626,7 +674,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             b, i = self.new_tmp("b"), self.new_tmp("i")
             self.em.emit("{")
             self.em.level += 1
-            self.em.emit(f"auto {b} = {self.sub_base(t.value)};")
+            # 変数名の対象は、右辺を評価する間に再束縛されないなら、ハンドルをコピーしない（参照カウントの増減を避ける）
+            bind = "const auto&" if self.keeps_binding(t.value, [t.slice, s.value]) else "auto"
+            self.em.emit(f"{bind} {b} = {self.sub_base(t.value)};")
             self.em.emit(f"auto {i} = {self.index_code(t.slice, bt)};")
             load = f"rt::At({b}, {i})"
             right = self.cg(s.value, exp)
@@ -872,7 +922,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.loop_with_else(s, gen)
 
     def st_For(self, s: ast.For) -> None:
-        self.loop_with_else(s, lambda: self.gen_for(s.target, s.iter, self.scope, lambda: self.stmts(s.body)))
+        self.loop_with_else(s, lambda: self.gen_for(s.target, s.iter, self.scope, lambda: self.stmts(s.body),
+                                                    region=[s.target, *s.body]))
 
     def st_Return(self, s: ast.Return) -> None:
         fi = self.cur_func
@@ -923,7 +974,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.check_target(target, vt, node)
         self.assign_value(target, value, vt, node, raw=True)
 
-    def gen_for(self, target: ast.expr, it: ast.expr, iter_scope: Scope, body_cb) -> None:
+    def gen_for(self, target: ast.expr, it: ast.expr, iter_scope: Scope, body_cb, region: list[ast.AST] | None = None) -> None:
+        """region は、ループの本体（と、ループ変数）。反復する対象が変数名で、本体で再束縛されないなら、ハンドルをコピーしない。"""
         em = self.em
         body_scope = self.scope
 
@@ -986,7 +1038,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             for a in it.args:
                 n = self.new_tmp("z")
                 names.append(n)
-                em.emit(f"auto {n} = {self.iter_source(a, iter_scope)};")
+                bind = "const auto&" if region is not None and self.keeps_binding(a, region) else "auto"
+                em.emit(f"{bind} {n} = {self.iter_source(a, iter_scope)};")
             k = self.new_tmp("k")
             lens = ", ".join(f"rt::Len({n})" for n in names)
             em.emit(f"int64_t {k}_n = rt::Min({lens});")
@@ -1027,7 +1080,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         em.emit("{")
         em.level += 1
         n = self.new_tmp("it")
-        em.emit(f"auto {n} = {self.iter_source(src, iter_scope)};")
+        bind = "const auto&" if region is not None and self.keeps_binding(src, region) else "auto"
+        em.emit(f"{bind} {n} = {self.iter_source(src, iter_scope)};")
         k = self.new_tmp("k")
         em.emit(f"for (int64_t {k} = 0; {k} < rt::Len({n}); ++{k}) {{")
         em.level += 1
