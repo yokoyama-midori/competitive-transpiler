@@ -283,12 +283,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return build(codes)
         decls: list[str] = []
         names: list[str] = []
-        for e, c in zip(exprs, codes):
+        for index, (e, c) in enumerate(zip(exprs, codes)):
             if isinstance(e, ast.Constant):
                 names.append(c)
             else:
                 t = self.new_tmp("o")
-                decls.append(f"auto {t} = {c};")
+                borrow = (isinstance(self.type_of(e), (TList, TDict, TSet))
+                          and self.keeps_binding(e, exprs[index + 1:]))
+                bind = "const auto&" if borrow else "auto"
+                decls.append(f"{bind} {t} = {c};")
                 names.append(t)
         if lvalue:
             return "([&]() -> decltype(auto) { " + " ".join(decls) + f" return ({build(names)}); }})()"
@@ -408,10 +411,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def ret_ctype(self, fi: FuncInfo) -> str:
         return "void" if fi.ret == NONE else self.ct(fi.ret, fi.node, f": 関数 {fi.name} の戻り値")
 
+    def param_ctype(self, fi: FuncInfo, p: Var) -> str:
+        ct = self.ct(p.ty, fi.node, f": parameter {p.name} of {fi.name}")
+        if self.borrows_parameter(fi, p):
+            return f"const {ct}&"
+        return ct
+
     def params_decl(self, fi: FuncInfo) -> str:
         params = fi.params[1:] if fi.kind == "classmethod" else fi.params  # cls は、C++ の引数にしない
-        return ", ".join(
-            f"{self.ct(p.ty, fi.node, f': 関数 {fi.name} の引数 {p.name}')} {self.cname(p)}" for p in params)
+        return ", ".join(f"{self.param_ctype(fi, p)} {self.cname(p)}" for p in params)
 
     def func_signature(self, fi: FuncInfo) -> str:
         return f"{self.ret_ctype(fi)} {self.fcname(fi)}({self.params_decl(fi)})"
@@ -441,7 +449,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 self.em.emit('rt::Fatal("TypeError", "function ended without returning a value");')
 
     def param_types(self, fi: FuncInfo) -> str:
-        return ", ".join(self.ct(p.ty, fi.node, f": 関数 {fi.name} の引数 {p.name}") for p in fi.params)
+        return ", ".join(self.param_ctype(fi, p) for p in fi.params)
 
     def st_FunctionDef(self, s: ast.FunctionDef) -> None:
         """入れ子の関数の定義。外側の関数の変数を参照で捕捉する C++ のラムダを、宣言済みの std::function に代入する。"""
@@ -611,53 +619,21 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"rt::AtStore({base}, {index}) = {value};")
 
     # ------------------------------------------------------------ Binding container handles without copying
-    def call_runs_user_code(self, c: ast.Call) -> bool:
-        """Whether the call can run user code: a user function or method, a constructor, a function held in a variable,
-        or a function passed as an argument."""
-        f = c.func
-        if any(isinstance(a, ast.Lambda) for a in c.args) or any(isinstance(k.value, ast.Lambda) for k in c.keywords):
-            return True
-        if any(k.arg == "key" for k in c.keywords):
-            return True  # calls the function passed as key=
-        if any(isinstance(a, ast.Name) and (a.id in self.inf.funcs or self.inf.class_ref(a, self.scope) is not None
-                                            or isinstance(self.type_of(a), TFunc))
-               for a in [*c.args, *(k.value for k in c.keywords)]):
-            return True  # a function passed as a value, as in map(f, ...)
-        if isinstance(f, ast.Name):
-            if self.inf.class_ref(f, self.scope) is not None or self.inf.func_of(f.id, self.scope) is not None:
-                return True
-            return self.inf.var_of(f, self.scope) is not None
-        if isinstance(f, ast.Attribute):
-            if self.inf.native_path(f, self.scope) is not None:
-                return False
-            t = unopt(self.type_of(f.value))
-            return isinstance(t, TClass) or isinstance(f.value, ast.Call)
-        return True
-
     def name_rebindable_by_calls(self, name: str) -> bool:
-        """Whether some function declares name `global` or `nonlocal`, so a call can rebind it."""
-        return any(name in fi.scope.global_names or name in fi.scope.nonlocal_names for fi in self.inf.func_order)
+        return any(name in fi.scope.global_names or name in fi.scope.nonlocal_names
+                   for fi in self.inf.func_order)
 
     def keeps_binding(self, base: ast.expr, region: list[ast.AST]) -> bool:
-        """Whether base is a variable name that nothing rebinds while region is evaluated.
+        """Whether evaluating the region can replace a named handle."""
+        return (isinstance(base, ast.Name) and not self.name_rebindable_by_calls(base.id)
+                and all(base.id not in bound_names(root, imports=True) for root in region))
 
-        If so, a container handle can be held by reference to the variable instead of a copy of the handle (a copy costs
-        reference counting). Python keeps using the object it evaluated first, so when the name may be rebound the
-        handle must be copied, which keeps the original object."""
-        if not isinstance(base, ast.Name):
-            return False
-        name = base.id
-        calls_user_code = False
-        for root in region:
-            if name in bound_names(root, imports=True):
-                return False
-            for n in ast.walk(root):
-                if isinstance(n, ast.Call):
-                    try:
-                        calls_user_code = calls_user_code or self.call_runs_user_code(n)
-                    except Exception:
-                        return False
-        return not (calls_user_code and self.name_rebindable_by_calls(name))
+    def borrows_parameter(self, fi: FuncInfo, parameter: Var) -> bool:
+        # Generators retain their arguments after the call. Method signatures
+        # may also be used indirectly by class dispatch.
+        return (fi.kind == "func" and fi.cls is None and not fi.is_gen
+                and isinstance(parameter.ty, (TList, TDict, TSet))
+                and all(parameter.name not in bound_names(stmt, imports=True) for stmt in fi.node.body))
 
     def st_AugAssign(self, s: ast.AugAssign) -> None:
         if id(s) in self.inf.aug_extend:  # list += 反復できる値
@@ -2251,9 +2227,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if order != sorted(order) and need_order([k.value for k in e.keywords], self.inf.expr_types):
                 raise CompileError(
                     "キーワード引数を仮引数と違う順で渡す呼び出しは、評価順序が変わるため未対応です", e.lineno)
-        call = self.ordered(
-            list(bound), [self.cg(a, p.ty) for a, p in zip(bound, fi.params)],
-            lambda c: f"{self.fcname(fi)}({', '.join(c)})")
+        codes = []
+        for index, (arg, param) in enumerate(zip(bound, fi.params)):
+            code = self.cg(arg, param.ty)
+            if self.borrows_parameter(fi, param) and not self.keeps_binding(arg, list(bound[index + 1:])):
+                # Pin a handle before invoking a function that could replace
+                # the variable or invalidate a reference to a container slot.
+                code = f"{self.ct(param.ty, arg)}({code})"
+            codes.append(code)
+        call = self.ordered(list(bound), codes,
+                            lambda c: f"{self.fcname(fi)}({', '.join(c)})")
         # None を返す関数（C++ では void）の値は、呼び出したあとの None
         return f"({call}, rt::NoneType())" if fi.ret == NONE and not as_stmt else call
 
@@ -2464,7 +2447,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {n}" for n in names)
-            return f"[&]({decl}) {{ return {self.fcname(fi)}({', '.join(names)}); }}"
+            args = [f"std::decay_t<decltype({name})>({name})" if self.borrows_parameter(fi, param) else name
+                    for name, param in zip(names, fi.params)]
+            args.extend(names[len(args):])
+            return f"[&]({decl}) {{ return {self.fcname(fi)}({', '.join(args)}); }}"
         return f"[](const auto& v_) {{ return {self.BUILTIN_FN_CODE[f.id]}; }}"
 
     OP_FUNCS = {
