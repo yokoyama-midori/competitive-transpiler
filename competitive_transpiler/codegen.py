@@ -661,6 +661,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(lt, TList) and isinstance(s.op, ast.Add):
                 self.em.emit(f"rt::Extend({load}, {right});")
             else:
+                if lt0 == INT and rt0 in (INT, BOOL):
+                    old, rhs = self.new_tmp("old"), self.new_tmp("rhs")
+                    self.em.emit(f"rt::Int {old} = {load};")
+                    self.em.emit(f"rt::Int {rhs} = {right};")
+                    load, right = old, rhs
                 self.store(bt, b, i, self.opt_binop(
                     aug, load, lt0, right, rt0, lambda l, r: self.binop(s.op, l, lt, r, rt)))
             self.em.level -= 1
@@ -683,6 +688,43 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return
         if isinstance(lt, TList) and isinstance(s.op, ast.Mult):
             self.em.emit(f"rt::RepeatInPlace({left}, {self.as_int(right, rt)});")
+            return
+        if (self.int_overflow == "promote" and isinstance(t, ast.Name)
+                and lt0 == INT and rt0 in (INT, BOOL)
+                and isinstance(s.op, (ast.Add, ast.Sub, ast.Mult,
+                                      ast.BitAnd, ast.BitOr, ast.BitXor,
+                                      ast.LShift, ast.RShift, ast.FloorDiv, ast.Mod))):
+            old, rhs = self.new_tmp("old"), self.new_tmp("rhs")
+            self.em.emit("{")
+            self.em.level += 1
+            self.em.emit(f"rt::Int {old} = {left};")
+            self.em.emit(f"rt::Int {rhs} = {right};")
+            if isinstance(s.op, (ast.LShift, ast.RShift)):
+                fn = "IShl" if isinstance(s.op, ast.LShift) else "IShr"
+                too_large = f" || {rhs}.to_i64() > (int64_t(1) << 40)" if isinstance(s.op, ast.LShift) else ""
+                self.em.emit(f"if ({rhs}.sign() < 0 || !{rhs}.is_small(){too_large}) {{")
+                self.em.level += 1
+                self.assign_value(t, f"rt::{fn}({old}, {rhs})", INT, s)
+                self.em.level -= 1
+                self.em.emit("} else {")
+                self.em.level += 1
+            if isinstance(s.op, (ast.FloorDiv, ast.Mod)):
+                fn = "FloorDiv" if isinstance(s.op, ast.FloorDiv) else "Mod"
+                self.em.emit(f"if ({rhs}.is_zero()) (void)rt::{fn}({old}, {rhs});")
+            self.em.emit(f"{left} = rt::Int();")
+            if isinstance(s.op, (ast.LShift, ast.RShift)):
+                self.em.emit(f"{old}.AssignShift({rhs}, {'true' if isinstance(s.op, ast.LShift) else 'false'});")
+            elif isinstance(s.op, (ast.FloorDiv, ast.Mod)):
+                self.em.emit(f"{old}.AssignDivMod({rhs}, {'true' if isinstance(s.op, ast.Mod) else 'false'});")
+            else:
+                method = "AssignBitOp" if isinstance(s.op, (ast.BitAnd, ast.BitOr, ast.BitXor)) else "AssignArithmetic"
+                self.em.emit(f"{old}.{method}({rhs}, '{SYMBOLS[type(s.op)]}');")
+            self.assign_value(t, f"std::move({old})", INT, s)
+            if isinstance(s.op, (ast.LShift, ast.RShift)):
+                self.em.level -= 1
+                self.em.emit("}")
+            self.em.level -= 1
+            self.em.emit("}")
             return
         set_ops = {ast.BitAnd: "Intersection", ast.Sub: "Difference", ast.BitXor: "SymmetricDifference"}
         if isinstance(lt, TSet) and type(s.op) in set_ops:

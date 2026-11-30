@@ -1715,6 +1715,173 @@ class Int {
     BigInt t1, t2;
     return Int(a.big(t1) ^ b.big(t2));
   }
+  void AssignBitOp(const Int& other, char op) {
+    if (small() || rep()->refc != 1 || (!other.small() && rep() == other.rep()) ||
+        rep()->v.neg || other.sign() < 0) {
+      if (op == '&') {
+        *this = *this & other;
+      } else if (op == '|') {
+        *this = *this | other;
+      } else {
+        *this = *this ^ other;
+      }
+      return;
+    }
+    BigInt temporary;
+    const BigInt& rhs = other.big(temporary);
+    Mag& left = rep()->v.mag;
+    const Mag& right = rhs.mag;
+    const size_t common = std::min(left.size(), right.size());
+    if (op == '&') {
+      for (size_t i = 0; i < common; ++i) left[i] &= right[i];
+      left.resize(common);
+    } else {
+      left.resize(std::max(left.size(), right.size()), 0);
+      if (op == '|') {
+        for (size_t i = 0; i < right.size(); ++i) left[i] |= right[i];
+      } else {
+        for (size_t i = 0; i < right.size(); ++i) left[i] ^= right[i];
+      }
+    }
+    trim(left);
+    if (rep()->v.fits_i64()) {
+      i64 value = rep()->v.to_i64();
+      if (fits_small(value)) *this = Int(value);
+    }
+  }
+  void AssignArithmetic(const Int& other, char op) {
+    if (small() || rep()->refc != 1 || (!other.small() && rep() == other.rep())) {
+      if (op == '+') {
+        *this = *this + other;
+      } else if (op == '-') {
+        *this = *this - other;
+      } else {
+        *this = *this * other;
+      }
+      return;
+    }
+    BigInt temporary;
+    const BigInt& rhs = other.big(temporary);
+    BigInt& value = rep()->v;
+    Mag& left = value.mag;
+    const Mag& right = rhs.mag;
+    if (op == '*') {
+      if (right.size() > 1) {
+        *this = *this * other;
+        return;
+      }
+      if (right.empty()) {
+        *this = Int(0);
+        return;
+      }
+      u64 carry = 0;
+      for (u32& limb : left) {
+        carry += static_cast<u64>(limb) * right[0];
+        limb = static_cast<u32>(carry);
+        carry >>= 32;
+      }
+      if (carry) left.push_back(static_cast<u32>(carry));
+      value.neg = value.neg != rhs.neg;
+    } else {
+      const bool rhs_negative = rhs.neg != (op == '-');
+      if (value.neg == rhs_negative || right.empty()) {
+        const size_t n = std::max(left.size(), right.size());
+        left.resize(n, 0);
+        u64 carry = 0;
+        for (size_t i = 0; i < n; ++i) {
+          carry += static_cast<u64>(left[i]) + (i < right.size() ? right[i] : 0);
+          left[i] = static_cast<u32>(carry);
+          carry >>= 32;
+        }
+        if (carry) left.push_back(static_cast<u32>(carry));
+      } else {
+        const int cmp = cmp_mag(left, right);
+        const bool reverse = cmp < 0;
+        if (reverse) left.resize(right.size(), 0);
+        i64 borrow = 0;
+        for (size_t i = 0; i < left.size(); ++i) {
+          const i64 a = left[i];
+          const i64 b = i < right.size() ? right[i] : 0;
+          const i64 difference = (reverse ? b - a : a - b) - borrow;
+          left[i] = static_cast<u32>(difference);
+          borrow = difference < 0;
+        }
+        if (reverse) value.neg = rhs_negative;
+      }
+    }
+    trim(left);
+    if (value.fits_i64()) {
+      i64 result = value.to_i64();
+      if (fits_small(result)) *this = Int(result);
+    }
+  }
+  void AssignShift(const Int& count, bool left_shift) {
+    if (small() || rep()->refc != 1 || rep()->v.neg) {
+      *this = left_shift ? *this << count : *this >> count;
+      return;
+    }
+    const u64 shift = static_cast<u64>(count.to_i64());
+    const size_t words = static_cast<size_t>(shift / 32);
+    const unsigned bits = static_cast<unsigned>(shift % 32);
+    Mag& mag = rep()->v.mag;
+    const size_t old_size = mag.size();
+    if (left_shift) {
+      mag.resize(old_size + words + (bits != 0), 0);
+      for (size_t i = old_size; i-- > 0;) mag[i + words] = mag[i];
+      std::fill(mag.begin(), mag.begin() + words, 0);
+      if (bits != 0) {
+        u64 carry = 0;
+        for (size_t i = words; i < old_size + words; ++i) {
+          carry |= static_cast<u64>(mag[i]) << bits;
+          mag[i] = static_cast<u32>(carry);
+          carry >>= 32;
+        }
+        mag[old_size + words] = static_cast<u32>(carry);
+      }
+    } else {
+      if (words >= old_size) {
+        *this = Int(0);
+        return;
+      }
+      const size_t size = old_size - words;
+      for (size_t i = 0; i < size; ++i) {
+        u64 value = mag[i + words];
+        if (i + words + 1 < old_size)
+          value |= static_cast<u64>(mag[i + words + 1]) << 32;
+        mag[i] = static_cast<u32>(value >> bits);
+      }
+      mag.resize(size);
+    }
+    trim(mag);
+    if (rep()->v.fits_i64()) {
+      i64 value = rep()->v.to_i64();
+      if (fits_small(value)) *this = Int(value);
+    }
+  }
+  void AssignDivMod(const Int& divisor, bool modulo) {
+    if (small() || rep()->refc != 1 || rep()->v.neg || !divisor.small() ||
+        divisor.sv() <= 0 || static_cast<u64>(divisor.sv()) > UINT32_MAX) {
+      *this = modulo ? *this % divisor : *this / divisor;
+      return;
+    }
+    const u32 d = static_cast<u32>(divisor.sv());
+    Mag& mag = rep()->v.mag;
+    u64 remainder = 0;
+    for (size_t i = mag.size(); i-- > 0;) {
+      const u64 current = (remainder << 32) | mag[i];
+      if (!modulo) mag[i] = static_cast<u32>(current / d);
+      remainder = current % d;
+    }
+    if (modulo) {
+      *this = Int(static_cast<i64>(remainder));
+      return;
+    }
+    trim(mag);
+    if (rep()->v.fits_i64()) {
+      i64 value = rep()->v.to_i64();
+      if (fits_small(value)) *this = Int(value);
+    }
+  }
   friend Int operator~(const Int& a) {
     if (a.small()) return Int(~a.sv());
     return Int(~a.rep()->v);
