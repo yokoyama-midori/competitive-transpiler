@@ -126,6 +126,19 @@
   .editor .cm-scroller { overflow: auto; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
   .editor .cm-content { padding: 10px 0; }
   .editor .cm-line { padding: 0 12px; }
+  .editor .cm-panel.cm-search {
+    padding: 8px 36px 8px 12px; background: var(--bg); color: var(--fg);
+    font: 13px/1.5 system-ui, sans-serif;
+  }
+  .editor .cm-search .cm-textfield, .editor .cm-search .cm-button {
+    font: inherit; color: var(--fg); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 3px 6px; margin: 2px 4px 2px 0;
+  }
+  .editor .cm-search label { margin: 2px 8px 2px 0; white-space: nowrap; }
+  .editor .cm-search label input { margin: 0; }
+  .editor .cm-search .search-count { display: inline-block; margin: 2px 8px 2px 0; color: var(--muted); white-space: nowrap; }
+  .editor .cm-search button[name="close"] { top: 8px; right: 12px; color: var(--fg); }
   :root[data-theme="dark"] .pane-header { background: var(--pane-header); }
   :root[data-theme="dark"] .editor .cm-editor { background: var(--editor-bg); }
   :root[data-theme="dark"] .editor .cm-gutters { background: var(--gutter-bg); border-right: 1px solid var(--border); }
@@ -269,12 +282,13 @@
 </main>
 <script type="module">
 import { Compartment, EditorState } from "https://esm.sh/@codemirror/state@6.7.6?target=es2022";
-import { EditorView, keymap, lineNumbers } from "https://esm.sh/@codemirror/view@6.44.2?target=es2022";
+import { drawSelection, EditorView, keymap, lineNumbers } from "https://esm.sh/@codemirror/view@6.44.2?target=es2022";
 import {
   cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, indentWithTab,
   selectDocEnd, selectDocStart,
 } from "https://esm.sh/@codemirror/commands@6.11.2?target=es2022";
 import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from "https://esm.sh/@codemirror/language@6.13.1?target=es2022";
+import { getSearchQuery, search, searchKeymap, searchPanelOpen } from "https://esm.sh/@codemirror/search@6.7.2?target=es2022";
 import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1?target=es2022";
 import { cpp } from "https://esm.sh/@codemirror/lang-cpp@6.0.3?target=es2022";
 import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3?target=es2022";
@@ -346,6 +360,35 @@ function editorOptions(id, language) {
     language,
     editorTheme.of(currentTheme()),
     documentNavigation,
+    search({top: true}),
+    keymap.of(searchKeymap),
+    EditorView.updateListener.of((update) => {
+      if (!searchPanelOpen(update.state)) return;
+      requestAnimationFrame(() => {
+        const panel = update.view.dom.querySelector(".cm-search");
+        if (!panel) return;
+        let count = panel.querySelector(".search-count");
+        if (!count) {
+          count = document.createElement("span");
+          count.className = "search-count";
+          count.setAttribute("aria-live", "polite");
+          panel.querySelector('[name="search"]').after(count);
+        }
+        const query = getSearchQuery(update.view.state);
+        if (!query.valid) {
+          count.textContent = "";
+          return;
+        }
+        const selection = update.view.state.selection.main;
+        const cursor = query.getCursor(update.view.state);
+        let total = 0, current = 0;
+        while (!cursor.next().done) {
+          total++;
+          if (cursor.value.from === selection.from && cursor.value.to === selection.to) current = total;
+        }
+        count.textContent = `${current} / ${total}`;
+      });
+    }),
     lineNumbers(),
     EditorState.tabSize.of(4),
     EditorView.contentAttributes.of({
@@ -377,7 +420,13 @@ const sourceEditor = new EditorView({
 });
 const outputEditor = new EditorView({
   parent: $("out"),
-  extensions: [...editorOptions("out", cpp()), EditorState.readOnly.of(true)],
+  extensions: [
+    ...editorOptions("out", cpp()),
+    EditorState.readOnly.of(true),
+    EditorView.editable.of(false),
+    EditorView.contentAttributes.of({tabindex: "0"}),
+    drawSelection(),
+  ],
 });
 function applyTheme(dark) {
   (dark ? darkMode : lightMode).checked = true;
