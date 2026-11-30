@@ -176,11 +176,11 @@
         <h2 id="conversionTitle">Conversion</h2>
         <label class="setting-row">Auto-convert <input type="checkbox" role="switch" class="switch" id="auto" checked></label>
         <label class="setting-row">Include Python source <input type="checkbox" role="switch" class="switch" id="includeSource" checked></label>
-        <label class="setting-row">Bounds checking <input type="checkbox" role="switch" class="switch" id="boundsCheck" checked></label>
+        <label class="setting-row">Bounds checking <input type="checkbox" role="switch" class="switch" id="boundsCheck"></label>
         <label class="select-setting">Integer overflow
           <select id="intOverflow">
             <option value="check">Raise an error (signed 64-bit)</option>
-            <option value="wrap">Wrap around (signed 64-bit)</option>
+            <option value="wrap" selected>Wrap around (signed 64-bit)</option>
             <option value="promote">Use arbitrary precision</option>
           </select>
         </label>
@@ -395,8 +395,8 @@ colorScheme.addEventListener("change", () => {
   if (!savedTheme) applyTheme(colorScheme.matches);
 });
 $("includeSource").checked = load("competitive_transpiler.includeSource", "1") === "1";
-$("intOverflow").value = load("competitive_transpiler.intOverflow", "check");
-$("boundsCheck").checked = load("competitive_transpiler.boundsCheck", "check") === "check";
+$("intOverflow").value = load("competitive_transpiler.intOverflow", "wrap");
+$("boundsCheck").checked = load("competitive_transpiler.boundsCheck", "off") === "check";
 $("auto").checked = load("competitive_transpiler.auto", "1") === "1";
 
 const worker = new Worker("worker.js");

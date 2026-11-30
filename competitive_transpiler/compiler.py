@@ -13,10 +13,12 @@ from .passes import run_passes
 
 INT_OVERFLOW_MODES = ("check", "wrap", "promote")
 BOUNDS_CHECK_MODES = ("check", "off")
+DEFAULT_INT_OVERFLOW = "wrap"
+DEFAULT_BOUNDS_CHECK = "off"
 
 
 def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | None = None,
-                   embed_runtime: bool = True, int_overflow: str = "check", bounds_check: str = "check",
+                   embed_runtime: bool = True, int_overflow: str = DEFAULT_INT_OVERFLOW, bounds_check: str = DEFAULT_BOUNDS_CHECK,
                    *, include_source: bool = False) -> str:
     """bounds_check: 添字の範囲の検査。check は、範囲外で IndexError、off は、検査しない（負の添字は、末尾からの位置のまま）。
     int_overflow: 64 ビットを超える整数演算の扱い。check は OverflowError で終了、wrap は検査せず 2 の補数で折り返す、
@@ -58,7 +60,7 @@ def source_comment(src: str) -> str:
 
 
 def compile_file(path: str | Path, diag: Diagnostics | None = None, embed_runtime: bool = True,
-                 int_overflow: str = "check", bounds_check: str = "check", *, include_source: bool = False) -> str:
+                 int_overflow: str = DEFAULT_INT_OVERFLOW, bounds_check: str = DEFAULT_BOUNDS_CHECK, *, include_source: bool = False) -> str:
     p = Path(path)
     return compile_source(p.read_text(encoding="utf-8"), str(p), diag, embed_runtime,
                           int_overflow, bounds_check, include_source=include_source)

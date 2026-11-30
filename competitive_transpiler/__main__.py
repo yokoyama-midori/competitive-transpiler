@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .compiler import BOUNDS_CHECK_MODES, INT_OVERFLOW_MODES, compile_file
+from .compiler import (
+    BOUNDS_CHECK_MODES, DEFAULT_BOUNDS_CHECK, DEFAULT_INT_OVERFLOW,
+    INT_OVERFLOW_MODES, compile_file,
+)
 from .errors import CompileError, Diagnostics
 
 
@@ -13,10 +16,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="competitive-transpiler", description="Python から C++ へ変換する")
     ap.add_argument("input", help="入力の Python ファイル")
     ap.add_argument("-o", "--output", help="出力の C++ ファイル（省略すると標準出力）")
-    ap.add_argument("--int-overflow", choices=INT_OVERFLOW_MODES, default="check",
-                    help="64 ビットを超える整数演算の扱い。check: OverflowError で終了（既定）、wrap: 検査せず折り返す、promote: 任意の大きさの整数（遅くなる）")
-    ap.add_argument("--bounds-check", choices=BOUNDS_CHECK_MODES, default="check",
-                    help="添字の範囲の検査。check: 範囲外で IndexError（既定）、off: 検査しない（範囲外の添字は、未定義の動作。負の添字は、末尾からの位置）")
+    ap.add_argument("--int-overflow", choices=INT_OVERFLOW_MODES, default=DEFAULT_INT_OVERFLOW,
+                    help="Integer overflow: wrap around signed 64-bit (default), "
+                         "raise OverflowError (check), or use arbitrary precision (promote).")
+    ap.add_argument("--bounds-check", choices=BOUNDS_CHECK_MODES, default=DEFAULT_BOUNDS_CHECK,
+                    help="Index bounds: out-of-range access has undefined behavior (off, default) "
+                         "or raises IndexError (check).")
     ap.add_argument("--include-source", action="store_true",
                     help="Include the original Python source as comments at the top of the C++ output")
     args = ap.parse_args(argv)

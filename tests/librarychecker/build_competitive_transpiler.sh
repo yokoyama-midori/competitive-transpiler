@@ -9,5 +9,5 @@ mkdir -p "$out"
 # 解答の先頭の 10 行に「# 変換のオプション: --int-overflow=promote」があれば、その値で変換する
 opt="$(sed -n '1,10p' "$root/$src" 2>/dev/null | grep -oE -- '--int-overflow=(check|wrap|promote)' | head -1 || true)"
 [ -n "$opt" ] || opt="$(sed -n '1,10p' "$src" 2>/dev/null | grep -oE -- '--int-overflow=(check|wrap|promote)' | head -1 || true)"
-(cd "$root" && uv run python -m competitive_transpiler "$src" -o "$out/a.cpp" $opt)
+(cd "$root" && uv run python -m competitive_transpiler "$src" -o "$out/a.cpp" "${opt:---int-overflow=wrap}" --bounds-check=off)
 g++ -std=c++17 -O2 -w "$out/a.cpp" -o "$out/a.out"
