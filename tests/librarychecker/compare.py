@@ -9,7 +9,7 @@ from statistics import median
 def main(root):
     statuses = Counter()
     results = []
-    for cpp_path in sorted(root.glob("*/cpp.json")):
+    for cpp_path in sorted(root.rglob("cpp.json")):
         cpp = json.loads(cpp_path.read_text())["files"]
         pypy = json.loads(cpp_path.with_name("pypy.json").read_text())["files"]
         if cpp.keys() != pypy.keys():
