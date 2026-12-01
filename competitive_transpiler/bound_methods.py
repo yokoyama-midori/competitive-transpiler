@@ -43,7 +43,8 @@ def method_aliases(stmt: ast.stmt) -> list[tuple[ast.Name, ast.Attribute]]:
     return []
 
 
-def rewrite_scope(scope: ast.Module | ast.FunctionDef, imported: set[str], gen: NameGen) -> bool:
+def rewrite_scope(scope: ast.Module | ast.FunctionDef, imported: set[str],
+                  class_attrs: set[str], gen: NameGen) -> bool:
     body = scope.body
     nodes = scope_nodes(scope)
     # A method declaration binds its name in the class, outside this scope.
@@ -58,6 +59,9 @@ def rewrite_scope(scope: ast.Module | ast.FunctionDef, imported: set[str], gen: 
         plans = []
         for name, value in aliases:
             obj = value.value
+            # A class attribute can be rebound after the method is captured.
+            if value.attr in class_attrs:
+                break
             if count_binds(bindings, name.id) != 1:
                 break
             if isinstance(obj, ast.Call):
@@ -101,15 +105,25 @@ def rewrite_bound_methods(tree: ast.Module, gen: NameGen | None = None) -> ast.M
     if not any(method_aliases(s) for s in ast.walk(tree) if isinstance(s, ast.stmt)):
         return tree
     imported: set[str] = set()
+    class_attrs: set[str] = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             imported |= {(a.asname or a.name).split(".")[0] for a in n.names}
         elif isinstance(n, ast.ImportFrom):
             imported |= {a.asname or a.name for a in n.names}
+        elif isinstance(n, ast.ClassDef):
+            for stmt in n.body:
+                if isinstance(stmt, ast.Assign):
+                    targets = stmt.targets
+                elif isinstance(stmt, ast.AnnAssign):
+                    targets = [stmt.target]
+                else:
+                    continue
+                class_attrs.update(t.id for t in targets if isinstance(t, ast.Name))
     scopes: list[ast.Module | ast.FunctionDef] = [tree]
     scopes += [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
     for sc in scopes:
-        rewrite_scope(sc, imported, gen)
+        rewrite_scope(sc, imported, class_attrs, gen)
     ast.fix_missing_locations(tree)
     return tree
 

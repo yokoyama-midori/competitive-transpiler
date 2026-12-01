@@ -2544,6 +2544,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def callable_code(self, f: ast.expr, nargs: int, capture: str = "&", ret_type: Type | None = None) -> str:
         """関数 f（lambda、組み込み関数、def で定義した関数）を呼び出せる C++ の式。"""
         f = self.inf.eta_nodes.get(id(f), f)  # 名前で渡された関数を、lambda に直したもの
+        if isinstance(f, ast.Attribute) and self.inf.native_path(f.value, self.scope) is None:
+            ci = self.class_of(f.value) or self.inf.class_ref(f.value, self.scope)
+            if ci is not None and f.attr in ci.class_vars and isinstance(unopt(self.type_of(f)), TFunc):
+                return self.cg(f)  # クラス属性の関数（インスタンスに束縛する場合は、その式）
         if isinstance(f, ast.Lambda):
             cs = self.inf.comp_scopes[id(f)]
             params = [cs.vars[a.arg] for a in f.args.args]

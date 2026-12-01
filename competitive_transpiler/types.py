@@ -205,6 +205,14 @@ class FuncRef:
 
 
 @dataclass(frozen=True)
+class BoundFuncRef:
+    """A Python function bound to an instance through a class attribute."""
+
+    function: FuncRef
+    receiver: Type
+
+
+@dataclass(frozen=True)
 class TFunc(Type):
     """関数の値。refs は、この型の値になり得る関数の集まり（呼び出すときは、すべての候補を型付けする）。
     params と ret は、呼び出される引数の型と、戻り値の型（C++ では std::function<ret(params...)>）。

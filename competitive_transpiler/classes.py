@@ -16,7 +16,7 @@ import ast
 
 from .errors import CompileError
 from .types import (
-    BOOL, BOTTOM, CLASS_BASE, EXC_ARG, FLOAT, INT, NONE, STR, TVTuple, scalar_arms, JoinError, TClass, TClassObj, TList, TTuple, Type, class_chain, is_complete, join,
+    BOOL, BOTTOM, CLASS_BASE, EXC_ARG, FLOAT, INT, NONE, STR, TVTuple, scalar_arms, JoinError, TClass, TClassObj, TFunc, TList, TTuple, Type, class_chain, is_complete, join,
 )
 
 BINOP_DUNDERS = {
@@ -461,7 +461,7 @@ class ClassInfer:
         if fi is None:
             if name in ci.methods and via_class:
                 raise CompileError(f"インスタンスメソッド {name} を、クラスから呼ぶ形は未対応です", e.lineno)
-            if name in ci.fields:  # 関数を属性に持つ（self.op(a, b)）
+            if name in ci.fields or name in ci.class_vars:  # Callable attributes.
                 return self.call_value(e, scope)
             raise CompileError(f"クラス {ci.name} にメソッド {name} がありません", e.lineno)
         if fi.kind == "method" and not via_class and len(self.family_of(fi)) > 1:
@@ -660,6 +660,8 @@ class ClassCodegen:
                 if name in ci.own_fields:  # 基底クラスの属性は、基底クラスの構造体にある
                     out.append(
                         f"    {self.ct(v.ty, ci.node, f': クラス {ci.name} の属性 {name}')} {self.field_name(name)}{{}};")
+                    if isinstance(v.ty, TFunc) and name in ci.class_vars:
+                        out.append(f"    bool cvset_{name} = false;")
             own_cvs = {n: v for n, v in ci.class_vars.items() if v.cname == f"{ci.name}::cv_{n}"}
             for name, v in own_cvs.items():
                 out.append(f"    static {self.ct(v.ty, ci.node, f': クラス変数 {ci.name}.{name}')} cv_{name};")
@@ -858,15 +860,28 @@ class ClassCodegen:
         attr = e.attr
         if attr in ci.fields:
             base = self.cg(e.value)
+            if attr in ci.class_vars and isinstance(ci.fields[attr].ty, TFunc):
+                obj = self.new_tmp("obj")
+                getter = f"{obj}->{self.cvname(attr)}()" if self.cv_virtual(ci, attr) else f"{ci.name}::cv_{attr}"
+                return (f'([&]() {{ auto {obj} = rt::NotNone({base}, "{attr}"); '
+                        f"return {obj}->cvset_{attr} ? {obj}->{self.field_name(attr)} : {getter}; }})()")
             if self.is_self(e.value):
                 return f"{base}->{self.field_name(attr)}"
             return f'rt::Ref({base}, "{attr}").{self.field_name(attr)}'
         if attr in ci.props:
             return f"{ci.props[attr][0].cname}({self.obj_code(e.value, attr)})"
         if attr in ci.class_vars:
-            if self.cv_virtual(ci, attr):  # 派生クラスが上書きしているので、実行時の型の値を読む
-                return f"{self.obj_code(e.value, attr)}->{self.cvname(attr)}()"
-            return f"{ci.name}::cv_{attr}"
+            obj, fn = self.new_tmp("obj"), self.new_tmp("fn")
+            getter = (f'rt::NotNone({obj}, "{attr}")->{self.cvname(attr)}()'
+                      if self.cv_virtual(ci, attr) else f"{ci.name}::cv_{attr}")
+            checked = "" if self.cv_virtual(ci, attr) else f'(void)rt::NotNone({obj}, "{attr}"); '
+            t = self.type_of(e)
+            if isinstance(t, TFunc) and id(e) in self.inf.bound_class_attributes:
+                ft = self.fill(t, e, ": bound class attribute")
+                return (f"([&]() {{ auto {obj} = {self.cg(e.value)}; {checked}auto {fn} = {getter}; "
+                        f"return {self.ct(ft, e)}([{obj}, {fn}](auto&&... args_) -> decltype(auto) "
+                        f"{{ return {fn}({obj}, std::forward<decltype(args_)>(args_)...); }}); }})()")
+            return f"([&]() {{ auto {obj} = {self.cg(e.value)}; {checked}return {getter}; }})()"
         return None
 
     def cv_in_family(self, ci: ClassInfo, attr: str) -> bool:
@@ -904,6 +919,18 @@ class ClassCodegen:
             return False
         if target.attr in ci.props:
             self.em.emit(f"{ci.props[target.attr][1].cname}({self.obj_code(target.value, target.attr)}, {value});")
+            return True
+        if target.attr in ci.fields and target.attr in ci.class_vars \
+                and isinstance(ci.fields[target.attr].ty, TFunc):
+            obj, val = self.new_tmp("obj"), self.new_tmp("value")
+            self.em.emit("{")
+            self.em.level += 1
+            self.em.emit(f"auto {val} = {value};")
+            self.em.emit(f"auto {obj} = {self.obj_code(target.value, target.attr)};")
+            self.em.emit(f"{obj}->{self.field_name(target.attr)} = {val};")
+            self.em.emit(f"{obj}->cvset_{target.attr} = true;")
+            self.em.level -= 1
+            self.em.emit("}")
             return True
         self.em.emit(f"{self.cg_class_attr(target)} = {value};")
         return True
@@ -943,7 +970,7 @@ class ClassCodegen:
         name = f.attr
         fi = (ci.statics.get(name) or ci.classmethods.get(name)) if via_class else (
             ci.methods.get(name) or ci.statics.get(name) or ci.classmethods.get(name))
-        if fi is None and name in ci.fields:  # 関数を属性に持つ
+        if fi is None and (name in ci.fields or name in ci.class_vars):
             return self.cg_value_call(e, as_stmt)
         bound = self.inf.bound[id(e)]
         skip = 0 if fi.kind == "static" else 1

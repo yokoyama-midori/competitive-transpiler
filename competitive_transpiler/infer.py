@@ -35,7 +35,7 @@ from .scopes import stmt_lists
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, fill_holes, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, fill_holes, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join,
 )
 
@@ -297,6 +297,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.union_narrow: dict[int, tuple[Type, Type, str]] = {}  # 式（id）-> (今の型, 取り出す型, 使われ方): ユニオン型の要素などを、型が決まる場所で使う（実行時に検査して取り出す）
         self.union_applied: set[int] = set()  # 最後の周回で、取り出しが必要だった式（id）
         self.recv_ty: tuple[ast.expr, Type] | None = None  # class_call が求めた、メソッド呼び出しの受け手の式と型（call_method が使う）
+        self.bound_class_attributes: set[int] = set()  # 最後の周回で、インスタンスに束縛した、クラス属性の関数を読む式（id）
         self.union_seen = False  # ユニオン型を作ったか（作らなければ、振り分けの検査を、行わない）
         self.union_memo: dict[int, tuple[tuple[Type, ...], object]] = {}  # 操作（id）-> (ユニオン型の arm、UnionDispatch)
         self.union_keep: list[object] = []  # 作り直して使わなくなった UnionDispatch（id を再利用させないため、保持する）
@@ -2020,7 +2021,24 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if isinstance(bt, TIter) and e.attr == "__next__":
             return TFunc(frozenset(), (), bt.elem)
         if isinstance(bt, TClass):
-            return self.attr_type(self.classes[bt.name], e.attr, e)
+            ci = self.classes[bt.name]
+            t = self.attr_type(ci, e.attr, e)
+            class_t = ci.class_vars[e.attr].ty if e.attr in ci.class_vars else BOTTOM
+            if isinstance(class_t, TFunc):
+                for descendant in self.cv_overriders(ci, e.attr):
+                    class_t = join(class_t, descendant.class_vars[e.attr].ty)
+            if self.class_callable_descriptor(class_t, e):
+                assert isinstance(class_t, TFunc)
+                if e.attr in ci.fields:
+                    # 上書きすると、生の関数と束縛された関数のどちらになるかが実行時に決まる
+                    raise CompileError(
+                        f"クラス属性 {e.attr} の関数を、インスタンスの属性で上書きする形は未対応です", e.lineno)
+                refs = {BoundFuncRef(ref, bt) for ref in class_t.refs}
+                bound_t = TFunc(frozenset(refs), None if class_t.params is None else class_t.params[1:], class_t.ret)
+                if self.final:
+                    self.bound_class_attributes.add(id(e))
+                return bound_t
+            return t
         if isinstance(bt, TArray) and bt.code != "bytearray" and e.attr in ("typecode", "itemsize"):
             return STR if e.attr == "typecode" else INT
         if isinstance(bt, TQueue) and e.attr == "maxsize":
@@ -2034,6 +2052,22 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if attr is not None:
             return attr.returns
         raise CompileError(f"{bt} の属性アクセスは未対応です（メソッド呼び出しのみ対応）", e.lineno)
+
+    def class_callable_descriptor(self, t: Type, e: ast.AST) -> bool:
+        """クラス属性の関数が、インスタンスへ束縛される Python の関数か（束縛済みの呼び出し可能な値ではないか）。"""
+        if not isinstance(t, TFunc):
+            return False
+        binding = set()
+        for ref in t.refs:
+            node = ref.node if isinstance(ref, FuncRef) else None
+            binding.add(isinstance(node, ast.Lambda) or (
+                isinstance(node, ast.Name) and self.var_of(node, ref.scope) is None
+                and self.func_of(node.id, ref.scope) is not None))
+        if len(binding) > 1:
+            raise CompileError(
+                "クラス属性の関数に、インスタンスに束縛される Python の関数と、束縛済みの呼び出し可能な値が混在しています",
+                getattr(e, "lineno", None))
+        return binding == {True}
 
     # ------------------------------------------------------------ 反復の要素型
     def iter_elem(self, it: ast.expr, scope: Scope) -> Type:
@@ -2320,9 +2354,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError(f"関数の引数は {len(ft.params)} 個ですが、{len(arg_types)} 個渡されています", getattr(node, "lineno", None))
         ret = ft.ret
         for ref in ft.refs:
-            r = self.fn_ret(ref.node, arg_types, ref.scope, node)
+            original = ref.function if isinstance(ref, BoundFuncRef) else ref
+            args = [ref.receiver, *arg_types] if isinstance(ref, BoundFuncRef) else arg_types
+            r = self.fn_ret(original.node, args, original.scope, node)
             if not self.final:
-                self.note_ref_call(ref, arg_types, r, node)
+                self.note_ref_call(original, args, r, node)
             try:
                 ret = join(ret, r, self.lossy_cb(node, "関数の値の戻り値"))
             except JoinError:
@@ -2364,7 +2400,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if isinstance(t, TFunc):
             params, ret = t.params, t.ret
             for ref in t.refs:
-                p, r = self.ref_sig(ref)
+                p, r = self.ref_sig(ref.function if isinstance(ref, BoundFuncRef) else ref)
+                if p is not None and isinstance(ref, BoundFuncRef):
+                    p = p[1:]
                 try:
                     if p is not None:
                         params = p if params is None else tuple(join(a, b) for a, b in zip(params, p))
@@ -2538,6 +2576,15 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             r = self.method_fn_ret(f, arg_types, scope, node)
             if r is not None:
                 return r
+        if isinstance(f, ast.Attribute) and self.native_path(f.value, scope) is None:
+            ci = self.class_ref(f.value, scope)
+            if ci is None:
+                vt = value_type(self.ty(f.value, scope))
+                ci = self.classes[vt.name] if isinstance(vt, TClass) else None
+            if ci is not None and f.attr in ci.class_vars:  # クラス属性の関数を、値として渡す
+                t = self.ty(f, scope)
+                if isinstance(t, TFunc):
+                    return self.callable_value_ret(f, t, arg_types, scope, node)
         if isinstance(f, ast.Name) and self.var_of(f, scope) is None:
             if self.func_of(f.id, scope) is not None:
                 fi = self.func_of(f.id, scope)
