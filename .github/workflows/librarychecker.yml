@@ -58,7 +58,7 @@ jobs:
         run: |
           lscpu
           cat /proc/cpuinfo
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0
       - name: competitive-verifier を入れる
         run: |
           mkdir -p tmp/external/lc
