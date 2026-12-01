@@ -38,6 +38,7 @@ for name, cpp, params, returns, tail, callable_params in (
     ("write", "StreamWrite", [P("s", STR_KIND)], INT, ", {s}", (STR,)),
     ("flush", "StreamFlush", [], NONE, "", ()),
     ("getvalue", "StreamGetvalue", [], STR, "", ()),
+    ("fileno", "StreamFileno", [], INT, "", ()),
 ):
     LIBS.method(TEXT_STREAM, name, params, returns, f"rt::{cpp}({{self}}{tail})")
     for path, accessor in STREAM_ACCESSORS.items():
@@ -55,6 +56,21 @@ receiver = "rt::StreamBuffer(rt::Stdout(), rt::OriginalStdout())"
 STDIO_METHOD_RECEIVERS["sys.stdout.buffer.write"] = receiver
 LIBS.func("sys.stdout.buffer.write", [P("b", BYTES_KIND)], INT,
           f"rt::StreamWrite({receiver}, {{b}})", callable_params=(BYTES,))
+for path, accessor, original in (
+    ("sys.stdin", "Stdin", "OriginalStdin"),
+    ("sys.stdout", "Stdout", "OriginalStdout"),
+    ("sys.stderr", "OriginalStderr", "OriginalStderr"),
+    ("sys.__stdin__", "OriginalStdin", "OriginalStdin"),
+    ("sys.__stdout__", "OriginalStdout", "OriginalStdout"),
+    ("sys.__stderr__", "OriginalStderr", "OriginalStderr"),
+):
+    LIBS.module_paths.add(f"{path}.buffer")
+    method = f"{path}.buffer.fileno"
+    receiver = f"rt::StreamBuffer(rt::{accessor}(), rt::{original}())"
+    STDIO_METHOD_RECEIVERS[method] = receiver
+    LIBS.func(method, [], INT, f"rt::StreamFileno({receiver})", callable_params=())
+LIBS.func("sys.stderr.fileno", [], INT, "rt::StreamFileno(rt::OriginalStderr())", callable_params=())
+STDIO_METHOD_RECEIVERS["sys.stderr.fileno"] = "rt::OriginalStderr()"
 LIBS.func("sys.stderr.write", [P("s", STR_KIND)], INT, "rt::WriteErr({s})", callable_params=(STR,))
 LIBS.func("sys.stderr.flush", [], NONE, "rt::FlushErr()", callable_params=())
 LIBS.func("sys.setrecursionlimit", [P("limit", INT_KIND)], NONE, "rt::SetRecursionLimit({limit})")

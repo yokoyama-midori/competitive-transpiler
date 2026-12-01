@@ -78,6 +78,11 @@ inline File OpenFile(const Str& path, const Str& mode) {
   return file;
 }
 
+inline int64_t FileFileno(const File& f) {
+  if (f->closed) Fatal("ValueError", "I/O operation on closed file");
+  return f->fd;
+}
+
 [[noreturn]] inline void FileClosedError() {
   Fatal("ValueError", "I/O operation on closed file.");
 }
@@ -191,7 +196,7 @@ inline TextStream TextStreamOf(const File& file) {
       [file](const Str& text) { return FileWrite(file, text); },
       [file] { FileFlush(file); },
       {},
-      TextStreamIdentity(file)});
+      TextStreamIdentity(file), [file] { return FileFileno(file); }});
 }
 
 }  // namespace pyrt

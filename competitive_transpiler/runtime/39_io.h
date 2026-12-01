@@ -138,6 +138,9 @@ class MemoryStream {
   bool Writable() const { return Open(), true; }
   bool Seekable() const { return Open(), true; }
   bool Isatty() const { return Open(), false; }
+  int64_t Fileno() const {
+    Fatal("UnsupportedOperation", "fileno");
+  }
 
  private:
   struct State {
@@ -171,7 +174,7 @@ inline TextStream TextStreamOf(const StringIO& stream) {
       [stream](StreamSize size) { return stream.ReadLine(size); },
       [stream](const Str& text) { return stream.Write(text); },
       [stream] { stream.Flush(); }, [stream] { return stream.GetValue(); },
-      TextStreamIdentity(stream)});
+      TextStreamIdentity(stream), [stream] { return stream.Fileno(); }});
 }
 
 }  // namespace pyrt

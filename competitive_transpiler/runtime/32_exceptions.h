@@ -135,6 +135,7 @@ inline std::unordered_map<std::string, std::string>& ExcParents() {
       {"NameError", "Exception"},
       {"UnboundLocalError", "NameError"},
       {"OSError", "Exception"},
+      {"UnsupportedOperation", "OSError"},
       {"FileNotFoundError", "OSError"},
       {"PermissionError", "OSError"},
       {"IsADirectoryError", "OSError"},
@@ -169,6 +170,7 @@ inline bool ExcMatches(const PyException& e, const char* name) {
   std::string t = e.type;
   while (true) {
     if (t == name) return true;
+    if (t == "UnsupportedOperation" && std::string(name) == "ValueError") return true;
     auto it = parents.find(t);
     if (it == parents.end()) return false;
     t = it->second;
@@ -180,10 +182,12 @@ inline bool ExcMatches(const PyException& e, const char* name) {
 [[noreturn]] inline void ReportUncaught(const PyException& e) {
   std::fflush(stdout);
   const std::string message = e.Str();
+  const char* type =
+      e.type == "UnsupportedOperation" ? "io.UnsupportedOperation" : e.type.c_str();
   if (message.empty()) {
-    std::fprintf(stderr, "%s\n", e.type.c_str());
+    std::fprintf(stderr, "%s\n", type);
   } else {
-    std::fprintf(stderr, "%s: %s\n", e.type.c_str(), message.c_str());
+    std::fprintf(stderr, "%s: %s\n", type, message.c_str());
   }
   ExitProcess(1);
 }

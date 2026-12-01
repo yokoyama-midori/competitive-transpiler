@@ -20,6 +20,7 @@ struct TextStreamOps {
   std::function<void()> flush;
   std::function<Str()> getvalue = {};
   const void* identity = nullptr;
+  std::function<int64_t()> fileno = {};
 };
 
 using TextStream = std::shared_ptr<const TextStreamOps>;
@@ -55,7 +56,7 @@ inline const TextStream& OriginalStdin() {
                       return line;
                     },
                     {},
-                    [] {}}));
+                    [] {}, {}, nullptr, [] { return int64_t{0}; }}));
   return stream;
 }
 
@@ -68,7 +69,8 @@ inline TextStream OriginalOutput(FILE* file) {
                       std::fwrite(text.data(), 1, text.size(), file);
                       return static_cast<int64_t>(text.size());
                     },
-                    [file] { std::fflush(file); }});
+                    [file] { std::fflush(file); }, {}, nullptr,
+                    [file] { return static_cast<int64_t>(::fileno(file)); }});
 }
 
 inline const TextStream& OriginalStdout() {
@@ -134,6 +136,12 @@ inline TextStream StreamBuffer(const TextStream& stream,
   if (stream != original)
     Fatal("AttributeError", "stream has no binary buffer");
   return stream;
+}
+
+inline int64_t StreamFileno(const TextStream& stream) {
+  const auto& fileno = RequireTextStream(stream, "fileno").fileno;
+  if (!fileno) Fatal("UnsupportedOperation", "fileno");
+  return fileno();
 }
 
 inline Str StreamRead(const TextStream& stream,

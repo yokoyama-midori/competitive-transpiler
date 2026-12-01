@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from ..types import BOOL, BYTES, INT, NONE, STR, TList, Type
+from ..types import BOOL, BYTES, EXC, INT, NONE, STR, TList, Type
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, Kind, P, _plain
 
 LIBS.module("io", runtime=("39_io",))
+LIBS.const("io.UnsupportedOperation", EXC, 'rt::PyException("UnsupportedOperation", {})')
 
 BYTESIO = LIBS.opaque_type("io.BytesIO", "rt::BytesIO")
 STRINGIO = LIBS.opaque_type("io.StringIO", "rt::StringIO")
@@ -35,6 +36,7 @@ for typ, elem, name, init in ((BYTESIO, BYTES, "BytesIO", "initial_bytes"), (STR
     LIBS.method(typ, "truncate", [P("size", OPT_INT_KIND, NO_INT)], INT, "{self}.Truncate({size})")
     for m, cpp in (("close", "Close"), ("flush", "Flush")):
         LIBS.method(typ, m, [], NONE, "{self}.%s()" % cpp)
+    LIBS.method(typ, "fileno", [], INT, "{self}.Fileno()")
     for m, cpp in (("readable", "Readable"), ("writable", "Writable"), ("seekable", "Seekable"), ("isatty", "Isatty")):
         LIBS.method(typ, m, [], BOOL, "{self}.%s()" % cpp)
     LIBS.attr(typ, "closed", BOOL, "({self}).Closed()")

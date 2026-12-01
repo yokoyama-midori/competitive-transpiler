@@ -2126,10 +2126,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return not (isinstance(a, ast.Name) and a.id in piped)
 
         used = self.used_paths
-        readers = [p for p in used if p in ("builtins.input", "builtins.open(0)", "sys.__stdin__")
-                   or p == "sys.stdin" or p.startswith(("sys.stdin.", "sys.__stdin__."))]
-        writers = [p for p in used if p == "builtins.print" or p in ("pprint.pprint", "pprint.pp") or p == "sys.stdout" or p.startswith("sys.stdout.")
-                   or p == "sys.stderr" or p.startswith("sys.stderr.")]
+        readers = [p for p in used if not p.endswith(".fileno") and (p in ("builtins.input", "builtins.open(0)", "sys.__stdin__")
+                   or p == "sys.stdin" or p.startswith(("sys.stdin.", "sys.__stdin__.")))]
+        writers = [p for p in used if not p.endswith(".fileno") and (p == "builtins.print" or p in ("pprint.pprint", "pprint.pp") or p == "sys.stdout" or p.startswith("sys.stdout.")
+                   or p == "sys.stderr" or p.startswith("sys.stderr."))]
         for path, call in self.os_calls:
             fd = call.args[0] if call.args else None
             if fd is None:
@@ -2155,6 +2155,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if ci is not None:
                 return CallTarget(CLASS, ci)
         path = self.native_path(f, scope)
+        if path == "io.UnsupportedOperation":
+            return CallTarget(EXCEPTION, "UnsupportedOperation")
         if path is not None:
             builtin = qualified_builtin(path)
             if builtin == "open" and self.is_open_stdin(e, scope):
@@ -2223,6 +2225,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def exc_name(self, e: ast.expr, scope: Scope) -> str | None:
         """組み込みの例外の型を指す名前なら、その型名（別名は、本来の型名）。"""
+        if self.native_path(e, scope) == "io.UnsupportedOperation":
+            return "UnsupportedOperation"
         if (isinstance(e, ast.Name) and e.id in EXC_NAMES and self.var_of(e, scope) is None
                 and e.id not in self.funcs and e.id not in self.classes):
             return EXC_ALIASES.get(e.id, e.id)

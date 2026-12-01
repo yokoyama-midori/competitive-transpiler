@@ -55,6 +55,7 @@ LIBS.method(FILE, "write", [P("s", STR_KIND)], INT, "rt::FileWrite({self}, {s})"
 LIBS.method(FILE, "writelines", [P("lines", LINES_KIND)], NONE, "rt::FileWritelines({self}, {lines})")
 LIBS.method(FILE, "close", [], NONE, "rt::FileClose({self})")
 LIBS.method(FILE, "flush", [], NONE, "rt::FileFlush({self})")
+LIBS.method(FILE, "fileno", [], INT, "rt::FileFileno({self})")
 LIBS.attr(FILE, "closed", BOOL, "({self})->closed")
 LIBS.attr(FILE, "name", STR, "({self})->name")
 LIBS.attr(FILE, "mode", STR, "({self})->mode")
