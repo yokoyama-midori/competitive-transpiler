@@ -49,6 +49,72 @@ inline void CheckRangeStep(int64_t step) {
   if (step == 0) Fatal("ValueError", "range() arg 3 must not be zero");
 }
 
+// A sliced range can be iterated without materializing either range or slice.
+#ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
+struct RangeSlice {
+  __int128 first;
+  __int128 step;
+  __int128 length;
+};
+
+inline RangeSlice SliceRange(int64_t start, int64_t stop, int64_t step,
+                             std::optional<int64_t> lower,
+                             std::optional<int64_t> upper,
+                             std::optional<int64_t> slice_step) {
+  const __int128 stride = slice_step.value_or(1);
+  if (stride == 0) Fatal("ValueError", "slice step cannot be zero");
+  const __int128 a = start, b = stop, d = step;
+  const __int128 length = d > 0 ? (a < b ? 1 + (b - a - 1) / d : 0)
+                                  : (a > b ? 1 + (a - b - 1) / -d : 0);
+  const bool reverse = stride < 0;
+  const __int128 low = reverse ? -1 : 0;
+  const __int128 high = reverse ? length - 1 : length;
+  const auto endpoint = [&](std::optional<int64_t> value, __int128 fallback) {
+    if (!value) return fallback;
+    __int128 index = *value;
+    if (index < 0) index += length;
+    return std::min(high, std::max(low, index));
+  };
+  const __int128 first = endpoint(lower, reverse ? high : low);
+  const __int128 last = endpoint(upper, reverse ? low : high);
+  const __int128 distance = reverse ? first - last : last - first;
+  const __int128 count = distance <= 0 ? 0 : 1 + (distance - 1) / (reverse ? -stride : stride);
+  return {count == 0 ? 0 : a + first * d, d * stride, count};
+}
+#else
+inline Int RangeLen(const Int& start, const Int& stop, const Int& step);
+
+struct RangeSlice {
+  Int first;
+  Int step;
+  Int length;
+};
+
+inline RangeSlice SliceRange(const Int& start, const Int& stop, const Int& step,
+                             const std::optional<Int>& lower,
+                             const std::optional<Int>& upper,
+                             const std::optional<Int>& slice_step) {
+  const Int zero(0), one(1), minus_one(-1);
+  const Int stride = slice_step.value_or(one);
+  if (stride == zero) Fatal("ValueError", "slice step cannot be zero");
+  const Int length = RangeLen(start, stop, step);
+  const bool reverse = stride < zero;
+  const Int low = reverse ? minus_one : zero;
+  const Int high = reverse ? length - one : length;
+  const auto endpoint = [&](const std::optional<Int>& value, const Int& fallback) {
+    if (!value) return fallback;
+    Int index = *value;
+    if (index < zero) index += length;
+    return std::min(high, std::max(low, index));
+  };
+  const Int first = endpoint(lower, reverse ? high : low);
+  const Int last = endpoint(upper, reverse ? low : high);
+  const Int distance = reverse ? first - last : last - first;
+  const Int count = distance <= zero ? zero : one + (distance - one) / (reverse ? -stride : stride);
+  return {count == zero ? zero : start + first * step, step * stride, count};
+}
+#endif
+
 template <typename R, typename T>
 R Sum(const List<T>& list) {
   if constexpr (std::is_floating_point_v<R>) {

@@ -966,6 +966,59 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             finally:
                 self.scope = saved
 
+        range_call = None
+        range_slice = None
+        reverse_range = False
+        if isinstance(it, ast.Subscript) and isinstance(it.slice, ast.Slice):
+            range_call, range_slice = it.value, it.slice
+        elif (isinstance(it, ast.Call) and isinstance(it.func, ast.Name)
+              and it.func.id == "reversed" and len(it.args) == 1):
+            range_call = it.args[0]
+            range_slice = ast.Slice(lower=None, upper=None, step=None)
+            reverse_range = True
+        if (isinstance(range_call, ast.Call)
+                and isinstance(range_call.func, ast.Name) and range_call.func.id == "range"):
+            call, sl = range_call, range_slice
+            assert sl is not None
+            arg_t = [self.type_of(a) for a in call.args]
+            arg_code = [with_scope(iter_scope, lambda a=a: self.cg(a)) for a in call.args]
+            arg_names = [self.new_tmp("arg") for _ in call.args]
+            args = [self.unwrap(c, "TypeError", "'NoneType' object cannot be interpreted as an integer")
+                    if isinstance(t, TOpt) else c for c, t in zip(arg_names, arg_t)]
+            args = [self.as_int(c, unopt(t)) for c, t in zip(args, arg_t)]
+            if len(args) == 1:
+                start, stop, step = "0", args[0], "1"
+            elif len(args) == 2:
+                start, stop, step = args[0], args[1], "1"
+            else:
+                start, stop, step = args
+            a, b, st, lo, hi, stride, sliced, index, value = (self.new_tmp(x) for x in
+                                                               ("a", "b", "s", "lo", "hi", "step", "range", "index", "value"))
+            em.emit("{")
+            em.level += 1
+            for name, code in zip(arg_names, arg_code):
+                em.emit(f"auto {name} = {code};")
+            em.emit(f"rt::Int {a} = {start};")
+            em.emit(f"rt::Int {b} = {stop};")
+            em.emit(f"rt::Int {st} = {step};")
+            em.emit(f"rt::CheckRangeStep({st});")
+            for name, part in ((lo, sl.lower), (hi, sl.upper), (stride, sl.step)):
+                code = ("std::optional<rt::Int>(-1)" if reverse_range and name == stride
+                        else with_scope(iter_scope, lambda part=part: self.opt(part)))
+                em.emit(f"auto {name} = {code};")
+            em.emit(f"auto {sliced} = rt::SliceRange({a}, {b}, {st}, {lo}, {hi}, {stride});")
+            wide_type = "rt::Int" if self.int_overflow == "promote" else "__int128"
+            em.emit(f"{wide_type} {value} = {sliced}.first;")
+            em.emit(f"for ({wide_type} {index} = 0; {index} < {sliced}.length; ++{index}, {value} += {sliced}.step) {{")
+            em.level += 1
+            self.assign_loop_var(target, f"static_cast<rt::Int>({value})", INT, it)
+            body_cb()
+            em.level -= 1
+            em.emit("}")
+            em.level -= 1
+            em.emit("}")
+            return
+
         if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range":
             args = [with_scope(iter_scope, lambda a=a: self.cg(a)) for a in it.args]
             arg_t = [self.type_of(a) for a in it.args]
