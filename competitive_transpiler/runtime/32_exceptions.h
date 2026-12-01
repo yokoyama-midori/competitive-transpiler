@@ -83,6 +83,8 @@ inline std::string ArgRepr(const PolyValue& v) {
   return v.index() == 4 ? Repr(std::get<Str>(v)) : ArgToStr(v);
 }
 
+inline std::unordered_map<std::string, std::string>& ExcParents();
+
 struct PyException {
   std::string type;
   std::vector<PolyValue> args;
@@ -102,6 +104,17 @@ struct PyException {
   std::string Str() const {
     if (str_fn) return str_fn();
     if (has_text) return text;
+    if (args.size() == 2) {
+      std::string current = type;
+      const auto& parents = ExcParents();
+      while (current != "OSError") {
+        auto it = parents.find(current);
+        if (it == parents.end()) break;
+        current = it->second;
+      }
+      if (current == "OSError")
+        return "[Errno " + ArgToStr(args[0]) + "] " + ArgToStr(args[1]);
+    }
     if (args.empty()) return "";
     if (args.size() == 1)
       return type == "KeyError" ? ArgRepr(args[0]) : ArgToStr(args[0]);
@@ -141,6 +154,7 @@ inline std::unordered_map<std::string, std::string>& ExcParents() {
       {"IsADirectoryError", "OSError"},
       {"NotADirectoryError", "OSError"},
       {"FileExistsError", "OSError"},
+      {"InterruptedError", "OSError"},
       {"ConnectionError", "OSError"},
       {"BrokenPipeError", "ConnectionError"},
       {"ReferenceError", "Exception"},

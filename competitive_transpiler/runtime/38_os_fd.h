@@ -43,6 +43,9 @@ struct StatResult {
     case EPIPE:
       type = "BrokenPipeError";
       break;
+    case EINTR:
+      type = "InterruptedError";
+      break;
     default:
       break;
   }

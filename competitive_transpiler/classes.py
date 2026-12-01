@@ -73,7 +73,7 @@ EXC_NAMES = {
     "ZeroDivisionError", "OverflowError", "FloatingPointError", "AssertionError", "AttributeError", "BufferError",
     "EOFError", "ImportError", "ModuleNotFoundError", "LookupError", "IndexError", "KeyError", "MemoryError",
     "NameError", "UnboundLocalError", "OSError", "IOError", "EnvironmentError", "FileNotFoundError",
-    "PermissionError", "IsADirectoryError", "NotADirectoryError", "FileExistsError", "ConnectionError",
+    "PermissionError", "IsADirectoryError", "NotADirectoryError", "FileExistsError", "InterruptedError", "ConnectionError",
     "BrokenPipeError", "ReferenceError", "RuntimeError", "NotImplementedError", "RecursionError", "StopIteration",
     "SyntaxError", "SystemError", "TypeError", "ValueError", "UnicodeError", "UnicodeDecodeError",
     "UnicodeEncodeError",
