@@ -4,14 +4,16 @@ os.getenv、os.environ、os.path は、stdlib.py にあります。"""
 from __future__ import annotations
 
 from ..types import BOOL, BYTES, INT, NONE, STR, TTuple
-from .registry import BYTES_KIND, INT_KIND, LIBS, P, STR_KIND
+from .memoryview_lib import MEMORYVIEW
+from .registry import BYTES_KIND, INT_KIND, LIBS, P, STR_KIND, Kind, _plain
 
 LIBS.module("os", runtime=("38_os_fd",))
 
 STAT = LIBS.opaque_type("os.stat_result", "rt::StatResult")  # 属性は st_size のみ
 
 LIBS.func("os.read", [P("fd", INT_KIND), P("n", INT_KIND)], BYTES, "rt::OsRead({fd}, {n})")
-LIBS.func("os.write", [P("fd", INT_KIND), P("data", BYTES_KIND)], INT, "rt::OsWrite({fd}, {data})")
+BUFFER_KIND = Kind("bytes or memoryview", lambda t: t in (BYTES, MEMORYVIEW), _plain)
+LIBS.func("os.write", [P("fd", INT_KIND), P("data", BUFFER_KIND)], INT, "rt::OsWrite({fd}, {data})")
 LIBS.func("os.fstat", [P("fd", INT_KIND)], STAT, "rt::OsFstat({fd})")
 LIBS.func("os.close", [P("fd", INT_KIND)], NONE, "rt::OsClose({fd})")
 LIBS.func("os.pipe", [], TTuple((INT, INT)), "rt::OsPipe()")

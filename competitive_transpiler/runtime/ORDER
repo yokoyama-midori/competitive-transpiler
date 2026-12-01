@@ -32,6 +32,7 @@
 29_union optional triggers=UnionValue,ExcArg,MakeExcArg
 30_fraction optional
 31_bytes optional
+31b_memoryview optional
 32_exceptions
 32b_exc_args optional triggers=ExcArgs
 33_math optional

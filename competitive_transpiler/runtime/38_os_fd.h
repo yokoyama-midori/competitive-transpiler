@@ -6,6 +6,7 @@
 #include "00_prelude.h"
 #include "32_exceptions.h"
 #include "31_bytes.h"
+#include "31b_memoryview.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
@@ -87,7 +88,7 @@ inline Bytes OsRead(Idx fd, Idx n) {
 
 // os.write(fd, data): the number of bytes that were written (not necessarily
 // all of them).
-inline int64_t OsWrite(Idx fd, const Bytes& data) {
+inline int64_t OsWriteBuffer(Idx fd, const char* data, size_t size) {
   const int f = FdArg(fd);
   static const bool ignore_sigpipe = [] {  // CPython ignores SIGPIPE, so that a
                                            // closed pipe is a BrokenPipeError
@@ -97,10 +98,21 @@ inline int64_t OsWrite(Idx fd, const Bytes& data) {
   (void)ignore_sigpipe;
   ssize_t w;
   do {
-    w = ::write(f, data.data(), data.size());
+    w = ::write(f, data, size);
   } while (w < 0 && errno == EINTR);
   if (w < 0) RaiseOSError(errno);
   return static_cast<int64_t>(w);
+}
+
+inline int64_t OsWrite(Idx fd, const Bytes& data) {
+  return OsWriteBuffer(fd, data.data(), data.size());
+}
+
+inline int64_t OsWrite(Idx fd, const MemoryView& view) {
+  const auto& s = RequireMemoryView(view);
+  if (s.length != 1 && s.stride != 1)
+    Fatal("BufferError", "memoryview: underlying buffer is not C-contiguous");
+  return OsWriteBuffer(fd, s.data->data() + s.offset, static_cast<size_t>(s.length));
 }
 
 inline StatResult OsFstat(Idx fd) {

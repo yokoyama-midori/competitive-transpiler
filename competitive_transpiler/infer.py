@@ -23,6 +23,7 @@ from .libs import LIBS
 from .iowrap import rebinds_standard_stream
 from .libs.file_lib import FILE
 from .libs.io_lib import STRINGIO
+from .libs.memoryview_lib import MEMORYVIEW
 from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS, TEXT_STREAM
 from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
@@ -901,6 +902,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     if part is not None:
                         self.expect_int(self.ty(part, scope), part)
                 bt = self.tyv(target.value, scope)
+                if bt == MEMORYVIEW:
+                    return
                 if bt != BOTTOM and not isinstance(bt, TList):
                     raise CompileError(f"{bt} へのスライス代入は、list のみ対応しています", target.lineno)
                 vt = value_type(t)
@@ -913,6 +916,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             bt = self.tyv(target.value, scope)
             it_raw = self.ty(target.slice, scope)  # dict のキーは、Optional のまま
             it = value_type(it_raw)
+            if bt == MEMORYVIEW:
+                return
             if isinstance(bt, TClass):
                 self.class_setitem(bt, it, t, node)
                 return
@@ -1906,6 +1911,16 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def ty_Subscript(self, e: ast.Subscript, scope: Scope) -> Type:
         bt = self.tyv(e.value, scope)
         sl = e.slice
+        if bt == MEMORYVIEW:
+            if isinstance(sl, ast.Slice):
+                for part in (sl.lower, sl.upper, sl.step):
+                    if part is not None:
+                        self.expect_int(self.ty(part, scope), part)
+                return MEMORYVIEW
+            if self.tyv(sl, scope) == LIBS.slice_type():
+                return MEMORYVIEW
+            self.expect_int(self.tyv(sl, scope), sl, "index")
+            return INT
         if LIBS.is_opaque(bt) and not isinstance(sl, ast.Slice):  # ライブラリの型の添字（Match の m[1] など）
             spec = LIBS.methods.get((bt, "__getitem__"))
             if spec is None:
@@ -3253,7 +3268,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         t = self.tyv(e.args[0], scope)
         if isinstance(t, TClass):
             return self.class_len(t, e)
-        if t not in (BOTTOM, STR, BYTES) and not isinstance(t, (TList, TTuple, TDict, TSet, TDeque, TVTuple)):
+        if t not in (BOTTOM, STR, BYTES, MEMORYVIEW) and not isinstance(t, (TList, TTuple, TDict, TSet, TDeque, TVTuple)):
             raise CompileError(f"len({t}) は未対応です", e.lineno)
         return INT
 
@@ -3484,7 +3499,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if t not in (BOTTOM, STR) or self.tyv(e.args[1], scope) not in (BOTTOM, STR):
                 raise CompileError("bytes(s, encoding) の s と encoding は str です", e.lineno)
             return BYTES
-        if t == BOTTOM or is_intlike(t) or t == BYTES:
+        if t == BOTTOM or is_intlike(t) or t in (BYTES, MEMORYVIEW):
             return BYTES
         if t == STR:
             raise CompileError("bytes に str を渡すときは、エンコーディングが必要です（bytes(s, 'ascii')）", e.lineno)
@@ -3494,6 +3509,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if lv is None or (lv.elem != BOTTOM and not is_intlike(lv.elem)):
             raise CompileError(f"bytes({t}) は未対応です（整数、bytes、整数の並び）", e.lineno)
         return BYTES
+
+    def bi_memoryview(self, e: ast.Call, scope: Scope) -> Type:
+        self.args_exact(e, 1, "memoryview")
+        t = self.tyv(e.args[0], scope)
+        if t not in (BOTTOM, BYTES, MEMORYVIEW):
+            raise CompileError("memoryview currently supports bytes and read-only memoryviews", e.lineno)
+        return MEMORYVIEW
 
     def bi_list(self, e: ast.Call, scope: Scope) -> Type:
         if not e.args:

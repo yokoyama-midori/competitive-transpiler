@@ -11,6 +11,7 @@ from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOO
 from .classes import SYMBOLS, ClassCodegen
 from .scopes import bound_names
 from .libs import LIBS
+from .libs.memoryview_lib import MEMORYVIEW
 from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
@@ -756,6 +757,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return
             if not self.assign_class_attr(target, value):
                 raise CompileError("未対応の代入先です", getattr(node, "lineno", None))
+        elif isinstance(target, ast.Subscript) and self.type_of(target.value) == MEMORYVIEW:
+            tmp, base = self.new_tmp("v"), self.new_tmp("view")
+            self.em.emit(f"auto {tmp} = {value};")
+            self.em.emit(f"auto {base} = {self.cg(target.value)};")
+            parts = ((target.slice.lower, target.slice.upper, target.slice.step)
+                     if isinstance(target.slice, ast.Slice) else (target.slice,))
+            for part in parts:
+                if part is not None:
+                    self.em.emit(f"(void)({self.cg(part)});")
+            self.em.emit(f"rt::MemoryViewRejectWrite({base});")
         elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Slice):
             sl = target.slice
             tmp = self.new_tmp("v")
@@ -831,6 +842,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return "(" + (" && " if isinstance(e.op, ast.And) else " || ").join(self.cond(v) for v in e.values) + ")"
         t = self.type_of(e)
         code = self.cg(e)
+        if t == MEMORYVIEW:
+            return f"(rt::MemoryViewLen({code}) != 0)"
         return code if t == BOOL else f"rt::Truth({code})"
 
     def st_If(self, s: ast.If) -> None:
@@ -1984,6 +1997,22 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_Subscript(self, e: ast.Subscript, expected) -> str:
         bt = self.type_v(e.value)
+        if bt == MEMORYVIEW:
+            sl = e.slice
+            base = self.cg(e.value)
+            if isinstance(sl, ast.Slice):
+                parts = (sl.lower, sl.upper, sl.step)
+                exprs = [e.value, *(part for part in parts if part is not None)]
+                codes = [base, *(self.opt_bound(self.opt(part)) for part in parts if part is not None)]
+                def build_slice(values):
+                    it = iter(values[1:])
+                    bounds = [next(it) if part is not None else "std::nullopt" for part in parts]
+                    return f"rt::MemoryViewSlice({values[0]}, {', '.join(bounds)})"
+                return self.ordered(exprs, codes, build_slice)
+            if self.type_v(sl) == LIBS.slice_type():
+                return self.ordered([e.value, sl], [base, self.cg(sl)],
+                                    lambda c: f"rt::MemoryViewSlice({c[0]}, {c[1]}.start, {c[1]}.stop, {c[1]}.step)")
+            return self.ordered([e.value, sl], [base, self.index_code(sl, bt)], lambda c: f"rt::MemoryViewAt({c[0]}, {c[1]})")
         if LIBS.is_opaque(bt) and not isinstance(e.slice, ast.Slice):  # ライブラリの型の添字
             return LIBS.emit_call(self, LIBS.methods[(bt, "__getitem__")], LIBS.getitem_call(e), receiver=e.value)
         base = self.sub_base(e.value)
@@ -2835,10 +2864,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "ascii":
             return f"rt::Str(rt::Ascii(rt::Str(rt::Repr({self.cg(a[0])}))))"
         if name == "bool":
+            if self.type_v(a[0]) == MEMORYVIEW:
+                return f"(rt::MemoryViewLen({cgv(a[0])}) != 0)"
             if isinstance(self.type_of(a[0]), TClass):
                 return self.class_truth(self.cg(a[0]), self.type_of(a[0]))
             return f"rt::Truth({self.cg(a[0])})"
         if name == "len":
+            if self.type_v(a[0]) == MEMORYVIEW:
+                return f"rt::MemoryViewLen({cgv(a[0])})"
             r = a[0]
             if isinstance(r, ast.Call) and isinstance(r.func, ast.Name) and r.func.id == "range" and 1 <= len(r.args) <= 3 \
                     and not r.keywords and not any(isinstance(x, ast.Starred) for x in r.args):
@@ -2927,6 +2960,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 src = f"rt::ToUnionList<{self.ct(t.elem, e, ': tuple の要素型')}>({src})"  # 要素が、ユニオン型の arm の list: 要素ごとに、ユニオン型にする  # type: ignore[attr-defined]
             return f"rt::VTupleOf<{self.ct(t.elem, e, ': tuple の要素型')}>({src})"  # type: ignore[attr-defined]
         if name == "bytes":
+            if len(a) == 1 and self.type_v(a[0]) == MEMORYVIEW:
+                return f"rt::MemoryViewBytes({cgv(a[0])})"
             def b_arg(x: ast.expr) -> str:
                 t = self.type_v(x)
                 if is_intlike(t):
@@ -2936,6 +2971,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return self.as_list_code(cgv(x), t)
 
             return self.ordered(list(a), [b_arg(x) for x in a], lambda c: f"rt::BytesOf({', '.join(c)})")
+        if name == "memoryview":
+            return f"rt::MakeMemoryView({cgv(a[0])})"
         if name == "bytearray":
             def ba_arg(x: ast.expr) -> str:
                 t = self.type_v(x)
