@@ -614,7 +614,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def store(self, base_type: Type, base: str, index: str, value: str) -> None:
         """base[index] = value を出力する。"""
-        if isinstance(base_type, TDict):
+        if base_type == MEMORYVIEW:
+            self.em.emit(f"(void)({value});")
+            self.em.emit(f"rt::MemoryViewRejectWrite({base});")
+        elif isinstance(base_type, TDict):
             self.em.emit(f"rt::SetItem({base}, {index}, {value});")
         else:
             self.em.emit(f"rt::AtStore({base}, {index}) = {value};")
@@ -657,7 +660,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             bind = "const auto&" if self.keeps_binding(t.value, [t.slice, s.value]) else "auto"
             self.em.emit(f"{bind} {b} = {self.sub_base(t.value)};")
             self.em.emit(f"auto {i} = {self.index_code(t.slice, bt)};")
-            load = f"rt::At({b}, {i})"
+            load = f"rt::MemoryViewAt({b}, {i})" if bt == MEMORYVIEW else f"rt::At({b}, {i})"
             right = self.cg(s.value, exp)
             if isinstance(lt, TList) and isinstance(s.op, ast.Add):
                 self.em.emit(f"rt::Extend({load}, {right});")

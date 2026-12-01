@@ -75,3 +75,8 @@ try:
     y[0] = 42
 except ValueError as e:
     print(type(e).__name__, str(e))
+read_only = memoryview(b'abc')
+try:
+    read_only[0] += 1
+except TypeError as e:
+    print(type(e).__name__, str(e))
