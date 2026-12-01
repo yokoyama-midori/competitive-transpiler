@@ -30,7 +30,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - id: plan
         env:
           PROBLEMS: ${{ inputs.problems }}
@@ -53,12 +53,12 @@ jobs:
       LC_TLE_FACTOR: ${{ inputs.tle_factor }}
       LC_SUMMARY: ${{ github.workspace }}/tmp/lc/summary-${{ matrix.id }}.json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Show CPU information
         run: |
           lscpu
           cat /proc/cpuinfo
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10
       - name: competitive-verifier を入れる
         run: |
           mkdir -p tmp/external/lc
@@ -70,7 +70,7 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           uv run python tests/librarychecker/run_verify.py $PROBLEMS
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: inputs.compare_pypy
         with:
           python-version: pypy3.11
@@ -84,21 +84,21 @@ jobs:
           pypy3 --version
           LC_PYPY=1 LC_SUMMARY="$PWD/tmp/lc/pypy-summary.json" uv run --python 3.12 python tests/librarychecker/run_verify.py $PROBLEMS
           mv tmp/lc/result.json tmp/lc/comparison/pypy.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.compare_pypy
         with:
           name: comparison-${{ matrix.id }}
           path: tmp/lc/comparison/
       - name: 結果を保存する
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: summary-${{ matrix.id }}
           path: tmp/lc/summary-${{ matrix.id }}.json
           if-no-files-found: warn
       - name: 詳細なログを保存する
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: verbose-${{ matrix.id }}
           path: tmp/lc/verbose/
@@ -110,19 +110,19 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
         with:
           pattern: summary-*
           path: summaries
       - name: 結果をまとめる
         run: |
           python3 tests/librarychecker/summarize.py summaries summaries/all.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: summary-all
           path: summaries/all.json
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.compare_pypy && needs.verify.result == 'success'
         with:
           pattern: comparison-*
