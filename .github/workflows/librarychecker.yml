@@ -54,6 +54,10 @@ jobs:
       LC_SUMMARY: ${{ github.workspace }}/tmp/lc/summary-${{ matrix.id }}.json
     steps:
       - uses: actions/checkout@v4
+      - name: Show CPU information
+        run: |
+          lscpu
+          cat /proc/cpuinfo
       - uses: astral-sh/setup-uv@v6
       - name: competitive-verifier を入れる
         run: |
