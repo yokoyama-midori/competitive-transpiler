@@ -1774,7 +1774,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def union_ok(cls, t: Type) -> bool:
         """型 t を、ユニオン型の arm にできるか（スカラーと、list、tuple、dict、set、deque、クラスのインスタンス）。"""
         t = unopt(t)
-        return isinstance(t, cls.UNION_ARMS) or t in (INT, FLOAT, BOOL, STR, BYTES)
+        return isinstance(t, cls.UNION_ARMS) or t in (INT, FLOAT, BOOL, STR, BYTES) or t in LIBS.union_types
 
     def join_value_elem(self, a: Type, b: Type, on_lossy=None) -> Type:
         """リストの要素、dict の値の型の合成。int と float は、float にそろえずに、ユニオン型にする（要素ごとに、値の型が決まる）。"""

@@ -212,6 +212,34 @@ bool operator>=(const A& a, const B& b) {
   return c == 1 || c == 0;
 }
 
+template <typename T, std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
+bool UnionCrossEq(const Fraction& a, const T& b) {
+  if constexpr (std::is_floating_point_v<T>) {
+    if (!std::isfinite(b)) return false;
+    if (b == 0) return a.num == 0;
+    int exponent = 0;
+    const double mantissa = std::frexp(std::abs(static_cast<double>(b)), &exponent);
+    uint64_t numerator = static_cast<uint64_t>(std::ldexp(mantissa, 53));
+    exponent -= 53;
+    while ((numerator & 1) == 0) { numerator >>= 1; ++exponent; }
+    if (exponent >= 0) {
+      if (exponent > 63 || numerator > (uint64_t(1) << 63) >> exponent) return false;
+      const __int128 value = static_cast<__int128>(numerator) << exponent;
+      return a.den == 1 && static_cast<__int128>(a.num) == (b < 0 ? -value : value);
+    }
+    if (exponent < -62) return false;
+    const int64_t denominator = int64_t(1) << -exponent;
+    const int64_t signed_num = b < 0 ? -static_cast<int64_t>(numerator) : static_cast<int64_t>(numerator);
+    return a.num == signed_num && a.den == denominator;
+  } else if constexpr (std::is_same_v<T, Bool8>) {
+    return a.den == 1 && a.num == static_cast<bool>(b);
+  } else {
+    return a.den == 1 && Int(a.num) == b;
+  }
+}
+template <typename T, std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
+bool UnionCrossEq(const T& a, const Fraction& b) { return UnionCrossEq(b, a); }
+
 inline int64_t FracFloor(const Fraction& f) { return FloorDiv(f.num, f.den); }
 inline int64_t Floor(const Fraction& f) { return FracFloor(f); }
 inline int64_t Ceil(const Fraction& f) { return -FloorDiv(-f.num, f.den); }

@@ -136,6 +136,7 @@ class Registry:
         self.current = ""  # 登録中のライブラリ
         self.consts: dict[str, tuple[Type, str]] = {}  # 定数: パス -> (型, C++ の式)
         self.unary_names: set[str] = set()  # unary に登録された演算と関数の名前
+        self.union_types: set[Type] = set()
         self.numeric_types: set[Type] = set()  # sum や join で、数として扱う型（int、float と同じ並びに入る）
         self.value_func_lib: dict[str, str] = {}  # 関数として渡せる関数 -> 宣言したライブラリ
         self.value_funcs: dict[str, tuple[Type, str]] = {}  # 引数 1 個の関数として渡せる関数（map(Fraction, xs) など）: パス -> (戻り値の型, C++ の式)
@@ -151,9 +152,9 @@ class Registry:
         self.module_paths.add(name)
         self.module_paths.update(paths)
 
-    def opaque_type(self, name: str, cpp: str) -> TOpaque:
+    def opaque_type(self, name: str, cpp: str, *, unionable: bool = False) -> TOpaque:
         t = TOpaque(name, cpp)
-        self.types.add(t)
+        self.register_type(t, unionable=unionable)
         return t
 
     def slice_type(self) -> TOpaque | None:
@@ -184,9 +185,11 @@ class Registry:
         self.unaries[(op, t)] = OpSpec(t, None, returns, cpp)
         self.unary_names.add(op)
 
-    def register_type(self, t: Type, numeric: bool = False) -> None:
+    def register_type(self, t: Type, numeric: bool = False, *, unionable: bool = False) -> None:
         """types.py に定数がある型（join の規則などで使う）を、ライブラリの型として登録する。"""
         self.types.add(t)
+        if unionable:
+            self.union_types.add(t)
         if numeric:
             self.numeric_types.add(t)
 

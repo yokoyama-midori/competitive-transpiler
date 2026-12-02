@@ -11,7 +11,7 @@ from .registry import INT_KIND, LIBS, STR_KIND, Kind, P
 
 LIBS.module("decimal", "decimal.Decimal", runtime=("42_decimal",))
 
-DECIMAL = LIBS.opaque_type("decimal.Decimal", "rt::Decimal")
+DECIMAL = LIBS.opaque_type("decimal.Decimal", "rt::Decimal", unionable=True)
 D = DECIMAL
 
 # Decimal(値): int、bool、float（正確な値）、str、Decimal

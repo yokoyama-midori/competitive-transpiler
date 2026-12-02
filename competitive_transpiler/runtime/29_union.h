@@ -74,6 +74,10 @@ bool TupleAnyEq(const A& a, const B& b) {
   }
 }
 
+// Library types can provide overloads for comparisons with other types.
+template <typename A, typename B>
+bool UnionCrossEq(const A&, const B&) { return false; }
+
 // Numbers and tuple elements compare by value, even when their types differ.
 template <typename A, typename B>
 bool AnyEq(const A& a, const B& b) {
@@ -95,7 +99,7 @@ bool AnyEq(const A& a, const B& b) {
   } else if constexpr (std::is_same_v<A, B>) {
     return a == b;
   } else {
-    return false;
+    return UnionCrossEq(a, b);
   }
 }
 
