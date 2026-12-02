@@ -53,13 +53,45 @@ bool Truth(const UnionValue<Ts...>& u) {
   return std::visit([](const auto& x) -> bool { return Truth(x); }, u.v);
 }
 
-// a == b for values of different types: numbers compare by value; the same type
-// compares by its ==; anything else is False.
+template <typename T>
+struct IsStdTuple : std::false_type {};
+template <typename... Ts>
+struct IsStdTuple<std::tuple<Ts...>> : std::true_type {};
+template <typename T>
+struct IsComparedList : std::false_type {};
+template <typename T>
+struct IsComparedList<List<T>> : std::true_type {};
+
+template <typename A, typename B>
+bool AnyEq(const A& a, const B& b);
+
+template <size_t I = 0, typename A, typename B>
+bool TupleAnyEq(const A& a, const B& b) {
+  if constexpr (I == std::tuple_size_v<A>) {
+    return true;
+  } else {
+    return AnyEq(std::get<I>(a), std::get<I>(b)) && TupleAnyEq<I + 1>(a, b);
+  }
+}
+
+// Numbers and tuple elements compare by value, even when their types differ.
 template <typename A, typename B>
 bool AnyEq(const A& a, const B& b) {
   if constexpr ((IsNum<A> || std::is_same_v<A, Bool8>) &&
                 (IsNum<B> || std::is_same_v<B, Bool8>)) {
     return a == b;
+  } else if constexpr (IsStdTuple<A>::value && IsStdTuple<B>::value) {
+    if constexpr (std::tuple_size_v<A> != std::tuple_size_v<B>) {
+      return false;
+    } else {
+      return TupleAnyEq(a, b);
+    }
+  } else if constexpr (IsComparedList<A>::value && IsComparedList<B>::value) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.vec().size(); ++i) {
+      if (!AnyEq(a.vec()[i], b.vec()[i])) return false;
+    }
+    return true;
   } else if constexpr (std::is_same_v<A, B>) {
     return a == b;
   } else {
