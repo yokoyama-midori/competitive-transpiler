@@ -5,7 +5,7 @@
     push = stack.append
     push(1)                                          →       stack.append(1)
 
-対象は、スコープ（モジュール、関数）の直下の文 `f = 式.メソッド` で、次のすべてを満たすもの。
+対象は、スコープ（モジュール、関数）内の文 `f = 式.メソッド` で、次のすべてを満たすもの。
   - f は、そのスコープのどこでも、ほかに代入されず、引数や global、nonlocal の名前でもない
   - f を読む場所は、すべて呼び出しの関数の位置（`f(...)`）である
   - 式は、呼び出し（1 回だけ評価して、一時変数に入れる）か、そのスコープで 1 回だけ代入される名前である
@@ -20,7 +20,7 @@ from __future__ import annotations
 import ast
 
 from .names import NameGen
-from .scopes import count_binds
+from .scopes import count_binds, stmt_lists
 
 
 def scope_nodes(scope: ast.AST) -> list[ast.AST]:
@@ -48,69 +48,111 @@ def method_aliases(stmt: ast.stmt) -> list[tuple[ast.Name, ast.Attribute]]:
     if isinstance(target, ast.Name) and isinstance(stmt.value, ast.Attribute):
         return [(target, stmt.value)]
     if isinstance(target, ast.Tuple) and isinstance(stmt.value, ast.Tuple):
-        if len(target.elts) != len(stmt.value.elts):
+        if len(target.elts) != len(stmt.value.elts) or not all(isinstance(x, ast.Name) for x in target.elts):
             return []
-        pairs = [(name, method) for name, method in zip(target.elts, stmt.value.elts)
-                 if isinstance(name, ast.Name) and isinstance(method, ast.Attribute)]
-        if len(pairs) == len(target.elts):
-            return pairs
+        return [(name, value) for name, value in zip(target.elts, stmt.value.elts)
+                if isinstance(name, ast.Name) and isinstance(value, ast.Attribute)]
     return []
+
+
+def scope_bodies(scope: ast.Module | ast.FunctionDef) -> list[list[ast.stmt]]:
+    """Return statement lists in this scope, including control-flow blocks."""
+    result = []
+
+    def visit(body: list[ast.stmt]) -> None:
+        result.append(body)
+        for stmt in body:
+            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for child in stmt_lists(stmt):
+                    visit(child)
+
+    visit(scope.body)
+    return result
 
 
 def rewrite_scope(scope: ast.Module | ast.FunctionDef, imported: set[str],
                   class_attrs: set[str], gen: NameGen) -> bool:
-    body = scope.body
     nodes = scope_nodes(scope)
     # A method declaration binds its name in the class, outside this scope.
     class_methods = {id(member) for node in nodes if isinstance(node, ast.ClassDef)
                      for member in node.body if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
     bindings = [node for node in nodes if id(node) not in class_methods]
     changed = False
-    for stmt in list(body):
-        aliases = method_aliases(stmt)
-        if not aliases:
-            continue
-        plans = []
-        for name, value in aliases:
-            obj = value.value
-            # A class attribute can be rebound after the method is captured.
-            if value.attr in class_attrs:
-                break
-            if count_binds(bindings, name.id) != 1:
-                break
-            if isinstance(obj, ast.Call):
-                capture = True
-            elif isinstance(obj, ast.Name) and obj.id not in imported:
-                capture = len(aliases) > 1
-                if not capture and not stable_receiver(scope, bindings, obj.id):
+    for body in scope_bodies(scope):
+        for stmt in list(body):
+            aliases = method_aliases(stmt)
+            aliases = [(name, value) for name, value in aliases
+                       if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                              and node.func.id == name.id for node in nodes)]
+            if not aliases:
+                continue
+            if isinstance(stmt.targets[0], ast.Tuple):
+                target_names = [t.id for t in stmt.targets[0].elts if isinstance(t, ast.Name)]
+                if len(target_names) != len(set(target_names)):
+                    continue
+            plans = []
+            for name, value in aliases:
+                obj = value.value
+                # A class attribute can be rebound after the method is captured.
+                if value.attr in class_attrs:
                     break
-            else:
-                break
-            calls = [node for node in nodes if isinstance(node, ast.Call)
-                     and isinstance(node.func, ast.Name) and node.func.id == name.id]
-            callee_ids = {id(call.func) for call in calls}
-            if any(isinstance(node, ast.Name) and node.id == name.id and isinstance(node.ctx, ast.Load)
-                   and id(node) not in callee_ids for node in nodes):
-                break
-            plans.append((name, value, calls, capture))
-        else:
-            captures = []
-            for name, value, calls, capture in plans:
-                if capture:
-                    receiver = gen.fresh(f"__bm_{name.id}")
-                    binding = ast.Assign(targets=[ast.Name(id=receiver, ctx=ast.Store())], value=value.value)
-                    captures.append(ast.copy_location(binding, stmt))
+                if count_binds(bindings, name.id) != 1:
+                    break
+                if isinstance(obj, ast.Call):
+                    capture = True
+                elif isinstance(obj, ast.Name) and obj.id not in imported:
+                    capture = isinstance(stmt.value, ast.Tuple) or body is not scope.body
+                    if not capture and not stable_receiver(scope, bindings, obj.id):
+                        break
                 else:
-                    assert isinstance(value.value, ast.Name)
-                    receiver = value.value.id
-                for call in calls:
-                    base = ast.copy_location(ast.Name(id=receiver, ctx=ast.Load()), call.func)
-                    call.func = ast.copy_location(ast.Attribute(value=base, attr=value.attr, ctx=ast.Load()), call.func)
-            index = body.index(stmt)
-            body[index:index + 1] = captures
-            if not body:
-                body.append(ast.copy_location(ast.Pass(), stmt))
-            changed = True
+                    break
+                calls = [node for node in nodes if isinstance(node, ast.Call)
+                         and isinstance(node.func, ast.Name) and node.func.id == name.id]
+                callee_ids = {id(call.func) for call in calls}
+                if any(isinstance(node, ast.Name) and node.id == name.id and isinstance(node.ctx, ast.Load)
+                       and id(node) not in callee_ids for node in nodes):
+                    break
+                plans.append((name, value, calls, capture))
+            else:
+                captures = []
+                receivers = {}
+                if isinstance(stmt.targets[0], ast.Tuple) and isinstance(stmt.value, ast.Tuple):
+                    # Evaluate every RHS before assigning any target, preserving Python's
+                    # left-to-right order and the receiver captured by each bound method.
+                    by_name = {name.id: (value, capture) for name, value, _, capture in plans}
+                    assignments = []
+                    for target, value in zip(stmt.targets[0].elts, stmt.value.elts):
+                        assert isinstance(target, ast.Name)
+                        receiver = gen.fresh(f"__bm_{target.id}")
+                        if target.id in by_name:
+                            method, _ = by_name[target.id]
+                            expr = method.value
+                            receivers[target.id] = receiver
+                        else:
+                            expr = value
+                            assignments.append(ast.copy_location(ast.Assign(
+                                targets=[target], value=ast.Name(id=receiver, ctx=ast.Load())), stmt))
+                        captures.append(ast.copy_location(ast.Assign(
+                            targets=[ast.Name(id=receiver, ctx=ast.Store())], value=expr), stmt))
+                    captures.extend(assignments)
+                for name, value, calls, capture in plans:
+                    if name.id in receivers:
+                        receiver = receivers[name.id]
+                    elif capture:
+                        receiver = gen.fresh(f"__bm_{name.id}")
+                        binding = ast.Assign(targets=[ast.Name(id=receiver, ctx=ast.Store())], value=value.value)
+                        captures.append(ast.copy_location(binding, stmt))
+                    else:
+                        assert isinstance(value.value, ast.Name)
+                        receiver = value.value.id
+                    for call in calls:
+                        base = ast.copy_location(ast.Name(id=receiver, ctx=ast.Load()), call.func)
+                        call.func = ast.copy_location(ast.Attribute(value=base, attr=value.attr, ctx=ast.Load()), call.func)
+                index = body.index(stmt)
+                body[index:index + 1] = captures
+                if not body:
+                    body.append(ast.copy_location(ast.Pass(), stmt))
+                changed = True
     return changed
 
 
@@ -121,6 +163,8 @@ def rewrite_bound_methods(tree: ast.Module, gen: NameGen | None = None) -> ast.M
     imported: set[str] = set()
     class_attrs: set[str] = set()
     for n in ast.walk(tree):
+        if isinstance(n, ast.Attribute) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            class_attrs.add(n.attr)
         if isinstance(n, ast.Import):
             imported |= {(a.asname or a.name).split(".")[0] for a in n.names}
         elif isinstance(n, ast.ImportFrom):
