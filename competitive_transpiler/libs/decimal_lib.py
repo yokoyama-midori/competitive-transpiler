@@ -1,6 +1,6 @@
 """decimal: Decimal（有限の値のみ。Infinity と NaN は未対応）。C++ の実装は runtime/42_decimal.h。
 
-精度と丸めは、`getcontext().prec = n` と `getcontext().rounding = r` の形のみ対応（decctx.py が、`__dec_set_prec(n)` などに書き換える）。
+Context assignments to prec, rounding, Emax and Emin are rewritten to setter calls.
 丸めの種類（`decimal.ROUND_HALF_UP` など）は、CPython と同じ、str の値。
 """
 
@@ -23,6 +23,8 @@ OPERAND_KIND = Kind("int、Decimal", lambda t: t == D or t in (INT, BOOL), lambd
 LIBS.func("decimal.Decimal", [P("value", NEW_KIND, "")], D, "rt::DecNew({value})")
 LIBS.func_value("decimal.Decimal", D, "[](const auto& v_) { return rt::DecNew(v_); }")
 LIBS.func("decimal.set_prec", [P("prec", INT_KIND)], NONE, "rt::DecSetPrec({prec})")
+LIBS.func("decimal.set_emax", [P("emax", INT_KIND)], NONE, "rt::DecSetEmax({emax})")
+LIBS.func("decimal.set_emin", [P("emin", INT_KIND)], NONE, "rt::DecSetEmin({emin})")
 LIBS.func("decimal.set_rounding", [P("rounding", STR_KIND)], NONE, "rt::DecSetRounding({rounding})")
 
 for name in ("ROUND_UP", "ROUND_DOWN", "ROUND_CEILING", "ROUND_FLOOR", "ROUND_HALF_UP", "ROUND_HALF_DOWN",

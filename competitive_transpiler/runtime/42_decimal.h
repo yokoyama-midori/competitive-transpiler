@@ -277,6 +277,20 @@ inline void DecSetPrec(int64_t prec) {
   dec_context.prec = prec;
 }
 
+inline void DecSetEmax(int64_t emax) {
+  if (emax < 0 || emax > 999999999999999999LL) {
+    Fatal("ValueError", "valid range for Emax is [0, MAX_EMAX]");
+  }
+  dec_context.emax = emax;
+}
+
+inline void DecSetEmin(int64_t emin) {
+  if (emin > 0 || emin < -999999999999999999LL) {
+    Fatal("ValueError", "valid range for Emin is [MIN_EMIN, 0]");
+  }
+  dec_context.emin = emin;
+}
+
 inline void DecSetRounding(const std::string& name) {
   dec_context.rounding = DecParseRounding(name);
 }

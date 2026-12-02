@@ -20,6 +20,8 @@ MARKERS: dict[str, tuple[str, str, str]] = {
     "__nn": ("None でないと分かっている値を取り出す", "optional.narrow_none_checks", "infer の bi___nn と、codegen の cg_builtin"),
     "__zip_star": ("zip(*x)（列ごとのタプルの list）", "stmt_sugar.sugar", "infer.native の builtins.zip_star（stdlib.GENERIC）"),
     "__dec_set_prec": ("getcontext().prec = n（Decimal の精度）", "decctx.rewrite_decimal_context", "infer.native の decimal.set_prec（libs/decimal_lib.py）"),
+    "__dec_set_emax": ("getcontext().Emax", "decctx.rewrite_decimal_context", "infer.native decimal.set_emax"),
+    "__dec_set_emin": ("getcontext().Emin", "decctx.rewrite_decimal_context", "infer.native decimal.set_emin"),
     "__dec_set_rounding": ("getcontext().rounding = r（Decimal の丸め）", "decctx.rewrite_decimal_context", "infer.native の decimal.set_rounding（libs/decimal_lib.py）"),
     "__type_is": ("type(x) is T の比較（型が完全に一致するか）", "typechecks.rewrite_type_checks", "infer の bi___type_is と、codegen の type_is_code"),
 }

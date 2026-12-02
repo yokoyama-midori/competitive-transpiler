@@ -342,7 +342,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.used_libs: set[str] = set()  # 使った libs のライブラリ（出力するランタイムのファイルを決める）
         self.used_paths: dict[str, int] = {}  # 呼び出される標準ライブラリ、組み込み関数の名前 -> 最初の行番号
         self.native: dict[str, str] = {"exit": "sys.exit", "quit": "sys.exit", "__zip_star": "builtins.zip_star",
-                                     "__dec_set_prec": "decimal.set_prec", "__dec_set_rounding": "decimal.set_rounding"}  # import や別名の代入で導入された名前 -> 標準ライブラリのパス（"math.sqrt" など）
+                                     "__dec_set_prec": "decimal.set_prec", "__dec_set_rounding": "decimal.set_rounding",
+                                     "__dec_set_emax": "decimal.set_emax", "__dec_set_emin": "decimal.set_emin"}  # import や別名の代入で導入された名前 -> 標準ライブラリのパス（"math.sqrt" など）
         self.collect()
         self.split_variables()
 
