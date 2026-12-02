@@ -166,8 +166,21 @@ def union_merge(a: Type, b: Type) -> Type:
     """型の和。足す型が、既存の arm にちょうど合成できる（結果が、どちらかの型と同じで、int から float への変換を伴わない）なら、
     その arm と併合する（`list[int]` と `list[未決定]` は、`list[int]` 1 つ）。"""
     arms: list[Type] = []
+    nullable = False
+    def alternatives(t: Type):
+        nonlocal nullable
+        if t == NONE:
+            nullable = True
+        elif isinstance(t, TOpt):
+            nullable = True
+            yield from alternatives(t.inner)
+        elif isinstance(t, TUnion):
+            for arm in t.arms:
+                yield from alternatives(arm)
+        else:
+            yield t
     for t in (a, b):
-        for x in (t.arms if isinstance(t, TUnion) else (t,)):
+        for x in alternatives(t):
             for i, y in enumerate(arms):
                 lossy: list[bool] = []
                 try:
@@ -179,7 +192,10 @@ def union_merge(a: Type, b: Type) -> Type:
                     break
             else:
                 arms.append(x)
-    return union_of(*arms)
+    if not arms:
+        return NONE
+    result = union_of(*arms)
+    return opt_of(result) if nullable else result
 
 
 @dataclass(frozen=True)

@@ -1269,7 +1269,22 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if any(isinstance(n, self.NARROW_FORBIDDEN) for n in nodes):
                 continue
             uses = [n for n in nodes if isinstance(n, ast.Name) and n.id == name]
-            if not uses or any(not isinstance(n.ctx, ast.Load) for n in uses) \
+            if any(not isinstance(n.ctx, ast.Load) for n in uses):
+                # Narrow reads up to the first simple assignment. Later reads use
+                # the merged variable, which may hold the newly assigned value.
+                first_write = next((i for i, st in enumerate(branch) if any(
+                    isinstance(n, ast.Name) and n.id == name and not isinstance(n.ctx, ast.Load)
+                    for n in ast.walk(st))), None)
+                if first_write is None:
+                    continue
+                first = branch[first_write]
+                if not (isinstance(first, ast.Assign) and len(first.targets) == 1
+                        and isinstance(first.targets[0], ast.Name) and first.targets[0].id == name):
+                    continue
+                before = [*branch[:first_write], first.value]
+                uses = [n for st in before for n in ast.walk(st)
+                        if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)]
+            if not uses \
                     or any(isinstance(n, ast.ExceptHandler) and n.name == name for n in nodes) \
                     or any(isinstance(n, ast.alias) and (n.asname or n.name) == name for n in nodes):
                 continue

@@ -264,11 +264,24 @@ auto UnionAdopt(X&& x) {
   using D = std::decay_t<X>;
   if constexpr (std::is_same_v<D, U> || std::is_same_v<D, std::optional<U>>) {
     return D(std::forward<X>(x));
+  } else if constexpr (IsUnionValue<D>::value) {
+    return std::visit([](const auto& arm) -> U { return UnionAdopt<U>(arm); }, x.v);
   } else {
     using Plain = std::conditional_t<std::is_same_v<D, Bool8>, bool, D>;
     return U::template Of<UnionIndexOf<Plain, typename U::V>()>(
         Plain(std::forward<X>(x)));
   }
+}
+
+template <typename U, typename X>
+std::optional<U> UnionOptionalAdopt(const X& x) {
+  return UnionAdopt<U>(x);
+}
+
+template <typename U, typename X>
+std::optional<U> UnionOptionalAdopt(const std::optional<X>& x) {
+  if (!x) return std::nullopt;
+  return UnionAdopt<U>(*x);
 }
 
 // An element of one arm's list, as an element of the list of the union of the

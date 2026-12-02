@@ -744,6 +744,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """raw: value は、まだ、代入先の型に変換されていない（for の変数、タプルの展開の要素）。"""
         if isinstance(target, ast.Name):
             v = self.lookup(target, store=True)
+            if raw and isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TUnion) and vt != v.ty:
+                value = f"rt::UnionOptionalAdopt<{self.ct(v.ty.inner, node)}>({value})"
             if raw and isinstance(v.ty, TUnion) and vt != v.ty and not isinstance(vt, TOpt):
                 if vt in v.ty.arms or any(fill_holes(vt, a) == a for a in v.ty.arms):  # 型が未確定の空リテラル（set() など）も、arm に当たる
                     value = f"rt::UnionAdopt<{self.ct(v.ty, node)}>({value})"  # 展開の要素が、変換済みのこともあるので、arm の値でも、変換済みのユニオン型の値でも受ける
@@ -1332,7 +1334,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 and self.converts_to_union_list(e, self.inf.expr_types[id(e)], expected):
             code = f"rt::ToUnionList<{self.ct(expected.elem, e)}>({code})"
         if expected is not None and isinstance(unopt(expected), TUnion):
-            code = self.union_code(code, self.inf.expr_types.get(id(e)), unopt(expected), e)
+            src = self.inf.expr_types.get(id(e))
+            if isinstance(expected, TOpt) and isinstance(src, TOpt) and src != expected:
+                code = f"rt::UnionOptionalAdopt<{self.ct(expected.inner, e)}>({code})"
+            else:
+                code = self.union_code(code, src, unopt(expected), e)
         if expected is not None and isinstance(unopt(expected), TVTuple) and isinstance(self.inf.expr_types.get(id(e)), TTuple):
             code = f"rt::ToVTuple<{self.ct(unopt(expected).elem, e)}>({code})"  # tuple は不変なので、tuple[T, ...] へ、値として作り直せる
         elif (isinstance(expected, TOpt) and isinstance(expected.inner, TVTuple) and isinstance(self.inf.expr_types.get(id(e)), TOpt)
