@@ -11,9 +11,6 @@ LIBS.const("io.UnsupportedOperation", EXC, 'rt::PyException("UnsupportedOperatio
 BYTESIO = LIBS.opaque_type("io.BytesIO", "rt::BytesIO")
 STRINGIO = LIBS.opaque_type("io.StringIO", "rt::StringIO", unionable=True)
 
-LIBS.iterable(STRINGIO, STR)
-LIBS.iterable(BYTESIO, BYTES)
-
 NO_INT = "std::optional<int64_t>()"
 
 

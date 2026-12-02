@@ -164,11 +164,6 @@ class MemoryStream {
 using BytesIO = MemoryStream<Bytes, false>;
 using StringIO = MemoryStream<Str, true>;
 
-template <typename S, bool kText>
-List<S> AsList(const MemoryStream<S, kText>& stream) {
-  return stream.ReadLines(std::nullopt);
-}
-
 inline bool Truth(const StringIO&) { return true; }
 
 inline const void* TextStreamIdentity(const StringIO& stream) {
