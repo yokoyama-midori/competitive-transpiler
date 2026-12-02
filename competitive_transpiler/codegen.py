@@ -1747,6 +1747,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.In, ast.NotIn)) and bt == BYTES and at in (INT, BOOL):
                 has = f"rt::BytesHasByte({b}, {a})"
                 return has if isinstance(op, ast.In) else f"(!{has})"
+            if isinstance(op, (ast.In, ast.NotIn)) and isinstance(at, TUnion) and isinstance(bt, (TList, TTuple, TVTuple, TSet, TDict)):
+                has = f"rt::UnionIn({a}, {b})"
+                return has if isinstance(op, ast.In) else f"(!{has})"
             if isinstance(op, ast.In):
                 return f"rt::In({a}, {b})"
             if isinstance(op, ast.NotIn):
@@ -2020,6 +2023,28 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return LIBS.emit_call(self, LIBS.methods[(bt, "__getitem__")], LIBS.getitem_call(e), receiver=e.value)
         base = self.sub_base(e.value)
         sl = e.slice
+        if isinstance(bt, TTuple) and (isinstance(sl, ast.Slice) or self.type_v(sl) == LIBS.slice_type()):
+            result = self.type_of(e)
+            indices = self.inf.const_tuple_slice(sl, len(bt.elems)) if isinstance(result, TTuple) else None
+            if indices is not None:
+                tmp = self.new_tmp("tuple")
+                items = ", ".join(f"std::get<{i}>({tmp})" for i in indices)
+                return f"([&]() {{ auto&& {tmp} = {base}; return std::make_tuple({items}); }})()"
+            if isinstance(result, TVTuple):
+                base = f"rt::ToVTuple<{self.ct(result.elem, e)}>({base})"
+                if isinstance(sl, ast.Slice):
+                    parts = (sl.lower, sl.upper, sl.step)
+                    exprs = [e.value, *(part for part in parts if part is not None)]
+                    codes = [base, *(self.opt(part) for part in parts if part is not None)]
+                    def build_tuple_slice(values):
+                        args = iter(values[1:])
+                        bounds = [next(args) if part is not None else "std::optional<rt::Int>()" for part in parts]
+                        return f"rt::Slice({values[0]}, {', '.join(bounds)})"
+                    return self.ordered(exprs, codes, build_tuple_slice)
+                def build_tuple_slice_obj(values):
+                    obj = self.new_tmp("sl")
+                    return f"([&]() {{ const auto {obj} = {values[1]}; return rt::Slice({values[0]}, {obj}.start, {obj}.stop, {obj}.step); }})()"
+                return self.ordered([e.value, sl], [base, self.cg(sl)], build_tuple_slice_obj)
         if not isinstance(sl, ast.Slice) and self.type_v(sl) == LIBS.slice_type():  # a[slice(1, 3)]
             s = self.new_tmp("sl")
             code = (f"([&]() {{ const auto {s} = {self.cg(sl)}; return rt::Slice({base}, {s}.start, {s}.stop, {s}.step); }})()")

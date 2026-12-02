@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..errors import CompileError
-from ..types import BOOL, BOTTOM, BYTES, NONE, STR, TFunc, TOpaque, TOpt, Type, is_intlike, is_numeric, unopt
+from ..types import BOOL, BOTTOM, BYTES, INT, NONE, STR, TFunc, TOpaque, TOpt, Type, is_intlike, is_numeric, unopt
 
 if TYPE_CHECKING:
     from ..codegen import CodeGen
@@ -78,6 +78,7 @@ class P:
     kind: Kind
     default: str | None = REQUIRED
     kwonly: bool = False  # キーワードでだけ渡せる（`*` の後ろの）引数
+    none_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -299,6 +300,11 @@ class Registry:
                 p = gen.inf.native_path(x, gen.scope)
                 if p in kinds[n].natives:
                     return p  # type: ignore[return-value]
+            if kinds[n] in (INT_KIND, INT_FULL_KIND):
+                if gen.type_of(x) == NONE:
+                    return f"(static_cast<void>({gen.cg(x)}), std::optional<rt::Int>())"
+                if isinstance(gen.type_of(x), TOpt):
+                    return gen.cg(x)
             return kinds[n].emit(gen, x, gen.cg(x), gen.type_of(x))
 
         codes = [arg_code(x, n) for x, n in zip(exprs, given)]
@@ -307,6 +313,21 @@ class Registry:
         def build(c: list[str]) -> str:
             values: dict[str, str] = dict(defaults)  # type: ignore[arg-type]
             cs = c[1:] if receiver is not None else c
+            cs = list(cs)
+            prechecks = []
+            params = {p.name: p for p in spec.params}
+            for i, (name, expr) in enumerate(zip(given, exprs)):
+                p = params.get(name)
+                if (p is not None and p.none_error is not None and kinds[name] in (INT_KIND, INT_FULL_KIND)
+                        and (gen.type_of(expr) == NONE or isinstance(gen.type_of(expr), TOpt))):
+                    tmp = gen.new_tmp("arg")
+                    prechecks.append(f"auto {tmp} = {cs[i]}; (void){gen.unwrap(tmp, 'TypeError', p.none_error)};")
+                    cs[i] = tmp
+            for i, (name, expr) in enumerate(zip(given, exprs)):
+                typ = gen.type_of(expr)
+                if kinds[name] in (INT_KIND, INT_FULL_KIND) and (typ == NONE or isinstance(typ, TOpt)):
+                    value = gen.unwrap(cs[i], "TypeError", "'NoneType' object cannot be interpreted as an integer")
+                    cs[i] = kinds[name].emit(gen, expr, value, INT if typ == NONE else unopt(typ))
             values.update(zip(given, cs))
             values["*"] = ", ".join(v for n, v in zip(given, cs) if n.startswith("*"))
             if receiver is not None:
@@ -314,7 +335,10 @@ class Registry:
             if "{result_ctype}" in spec.cpp:  # 戻り値の C++ の型（findall の list[str] と list[tuple] の違いなど）
                 # 要素の型が未決定の空のコンテナ（Queue() など）は、代入先の型（expected）で補う
                 values["result_ctype"] = gen.ct(gen.resolve_type(gen.type_of(e), expected, e), e, ": 戻り値")
-            return spec.build(values) if spec.build is not None else spec.cpp.format(**values)
+            result = spec.build(values) if spec.build is not None else spec.cpp.format(**values)
+            if prechecks:
+                return "([&]() { " + " ".join(prechecks) + f" return {result}; }})()"
+            return result
 
         if receiver is not None:
             # Optional の受け手は、None でないことを検査して取り出す（None なら AttributeError）

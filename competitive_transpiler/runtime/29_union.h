@@ -57,7 +57,8 @@ bool Truth(const UnionValue<Ts...>& u) {
 // compares by its ==; anything else is False.
 template <typename A, typename B>
 bool AnyEq(const A& a, const B& b) {
-  if constexpr (IsNum<A> && IsNum<B>) {
+  if constexpr ((IsNum<A> || std::is_same_v<A, Bool8>) &&
+                (IsNum<B> || std::is_same_v<B, Bool8>)) {
     return a == b;
   } else if constexpr (std::is_same_v<A, B>) {
     return a == b;
@@ -74,6 +75,103 @@ bool UnionEq(const UnionValue<Ts...>& u, const X& x) {
 template <typename... Ts, typename... Us>
 bool UnionEq(const UnionValue<Ts...>& u, const UnionValue<Us...>& w) {
   return std::visit([&](const auto& a) { return UnionEq(w, a); }, u.v);
+}
+
+template <typename T>
+class VTuple;
+
+template <typename T>
+struct UnionHashCheck {
+  static void Check(const T&) {}
+};
+template <typename T>
+struct UnionHashCheck<List<T>> {
+  static void Check(const List<T>&) {
+    Fatal("TypeError", "unhashable type: 'list'");
+  }
+};
+template <typename K, typename V>
+struct UnionHashCheck<Dict<K, V>> {
+  static void Check(const Dict<K, V>&) {
+    Fatal("TypeError", "unhashable type: 'dict'");
+  }
+};
+template <typename T>
+struct UnionHashCheck<Set<T>> {
+  static void Check(const Set<T>&) {
+    Fatal("TypeError", "unhashable type: 'set'");
+  }
+};
+template <typename... Ts>
+struct UnionHashCheck<std::tuple<Ts...>> {
+  static void Check(const std::tuple<Ts...>& value) {
+    std::apply(
+        [](const auto&... items) {
+          (UnionHashCheck<std::decay_t<decltype(items)>>::Check(items), ...);
+        },
+        value);
+  }
+};
+template <typename T>
+struct UnionHashCheck<VTuple<T>> {
+  static void Check(const VTuple<T>& value) {
+    for (const auto& item : value.vec()) UnionHashCheck<T>::Check(item);
+  }
+};
+
+template <typename... Ts, typename T>
+bool UnionIn(const UnionValue<Ts...>& value, const List<T>& list) {
+  for (const auto& item : list.vec())
+    if (UnionEq(value, item)) return true;
+  return false;
+}
+template <typename... Ts, typename... Us>
+bool UnionIn(const UnionValue<Ts...>& value, const std::tuple<Us...>& tuple) {
+  return std::apply(
+      [&](const auto&... items) { return (UnionEq(value, items) || ...); },
+      tuple);
+}
+template <typename... Ts, typename T>
+bool UnionIn(const UnionValue<Ts...>& value, const VTuple<T>& tuple) {
+  for (const auto& item : tuple.vec())
+    if (UnionEq(value, item)) return true;
+  return false;
+}
+template <typename... Ts, typename T>
+bool UnionIn(const UnionValue<Ts...>& value, const Set<T>& set) {
+  return std::visit(
+      [&](const auto& key) {
+        using Key = std::decay_t<decltype(key)>;
+        UnionHashCheck<Key>::Check(key);
+        if constexpr (std::is_same_v<Key, T>) {
+          return set.Contains(key);
+        } else {
+          bool found = false;
+          set.ForEach([&](const auto& item) {
+            if (!found) found = UnionEq(value, item);
+          });
+          return found;
+        }
+      },
+      value.v);
+}
+template <typename... Ts, typename K, typename V>
+bool UnionIn(const UnionValue<Ts...>& value, const Dict<K, V>& dict) {
+  return std::visit(
+      [&](const auto& key) {
+        using Key = std::decay_t<decltype(key)>;
+        UnionHashCheck<Key>::Check(key);
+        if constexpr (std::is_same_v<Key, K>) {
+          return dict.Find(key) != nullptr;
+        } else {
+          bool found = false;
+          dict.ForEach([&](const auto& item) {
+            if (!found) found = UnionEq(value, item.first);
+          });
+          return found;
+        }
+      },
+      value.v);
 }
 
 // A Union as another Union that has all of its arms: map[i] is the index in Dst

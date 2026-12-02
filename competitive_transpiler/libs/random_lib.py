@@ -63,7 +63,7 @@ LIBS.func("random.choices", [P("population", SEQ_KIND), P("k", INT_KIND, "1", Tr
 
 LIBS.func("random.seed", [P("a", INT_KIND, "")], NONE, "rt::Seed({a})")
 LIBS.func("random.random", [], FLOAT, "rt::RandomFloat()")
-LIBS.func("random.randint", [P("a", INT_KIND), P("b", INT_KIND)], INT, "rt::RandInt({a}, {b})")
+LIBS.func("random.randint", [P("a", INT_KIND), P("b", INT_KIND, none_error="unsupported operand type(s) for +: 'NoneType' and 'int'")], INT, "rt::RandInt({a}, {b})")
 LIBS.func("random.getrandbits", [P("k", INT_KIND)], INT, "rt::GetRandBits({k})")
 LIBS.func("random.uniform", [P("a", REAL_OR_FRACTION_KIND), P("b", REAL_OR_FRACTION_KIND)], FLOAT, "rt::Uniform({a}, {b})")
 

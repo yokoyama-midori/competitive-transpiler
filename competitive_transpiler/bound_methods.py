@@ -27,6 +27,20 @@ def scope_nodes(scope: ast.AST) -> list[ast.AST]:
     return list(ast.walk(scope))
 
 
+def parameter_names(scope: ast.AST) -> set[str]:
+    """Names bound as parameters of a function scope."""
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return set()
+    a = scope.args
+    return {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]}
+
+
+def stable_receiver(scope: ast.AST, bindings: list[ast.AST], name: str) -> bool:
+    """Whether name keeps one value for the whole call: a local assigned once, or a parameter never rebound."""
+    n = count_binds(bindings, name)
+    return n == 1 or (n == 2 and name in parameter_names(scope))
+
+
 def method_aliases(stmt: ast.stmt) -> list[tuple[ast.Name, ast.Attribute]]:
     if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
         return []
@@ -68,7 +82,7 @@ def rewrite_scope(scope: ast.Module | ast.FunctionDef, imported: set[str],
                 capture = True
             elif isinstance(obj, ast.Name) and obj.id not in imported:
                 capture = len(aliases) > 1
-                if not capture and count_binds(bindings, obj.id) != 1:
+                if not capture and not stable_receiver(scope, bindings, obj.id):
                     break
             else:
                 break

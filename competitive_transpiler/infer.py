@@ -1713,10 +1713,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         for op, c in zip(e.ops, e.comparators):
             ct = operand(c)
             left_t = prev
+            union_membership = (isinstance(op, (ast.In, ast.NotIn)) and isinstance(left_t, TUnion)
+                                and isinstance(ct, (TList, TTuple, TVTuple, TSet, TDict)))
             if (isinstance(unopt(left_t), TUnion) or isinstance(unopt(ct), TUnion)) and not isinstance(
-                    op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
+                    op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)) and not union_membership:
                 raise CompileError(f"ユニオン型の値の {type(op).__name__} の比較は未対応です（{left_t} と {ct}）", e.lineno)
-            if isinstance(op, (ast.In, ast.NotIn)) and isinstance(unopt(left_t), TUnion):
+            if isinstance(op, (ast.In, ast.NotIn)) and isinstance(unopt(left_t), TUnion) and not union_membership:
                 lv = self.as_list_type(unopt(ct)) if not isinstance(unopt(ct), TDict) else TList(unopt(ct).key)
                 if lv is not None and lv.elem not in (BOTTOM,) and not (isinstance(lv.elem, TUnion) and all(a in lv.elem.arms for a in unopt(left_t).arms)):
                     raise CompileError(f"ユニオン型の値は、{unopt(ct)} の in の左辺には使えません（要素の型が決まった container に対しては未対応です）", e.lineno)
@@ -1931,12 +1933,28 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             for part in (sl.lower, sl.upper, sl.step):
                 if part is not None:
                     self.expect_int(self.ty(part, scope), part)
+            if isinstance(bt, TTuple):
+                indices = self.const_tuple_slice(sl, len(bt.elems))
+                if indices is not None:
+                    return TTuple(tuple(bt.elems[i] for i in indices))
+                if bt.elems and all(t == bt.elems[0] for t in bt.elems):
+                    return TVTuple(bt.elems[0])
             if bt == BOTTOM or bt == STR or bt == BYTES or isinstance(bt, (TList, TVTuple)):
                 return bt
             if isinstance(bt, TDeque):
                 raise CompileError("deque はスライスできません（Python でも TypeError です）", e.lineno)
             raise CompileError(f"{bt} のスライスは未対応です", e.lineno)
         if not isinstance(sl, ast.Slice) and self.tyv(sl, scope) == LIBS.slice_type():  # a[slice(1, 3)]
+            if (isinstance(bt, TTuple) and isinstance(sl, ast.Call)
+                    and ((isinstance(sl.func, ast.Name) and sl.func.id == "slice"
+                          and self.var_of(sl.func, scope) is None and self.func_of("slice", scope) is None
+                          and "slice" not in self.classes)
+                         or qualified_builtin(self.native_path(sl.func, scope)) == "slice")):
+                indices = self.const_tuple_slice(sl, len(bt.elems))
+                if indices is not None:
+                    return TTuple(tuple(bt.elems[i] for i in indices))
+            if isinstance(bt, TTuple) and bt.elems and all(t == bt.elems[0] for t in bt.elems):
+                return TVTuple(bt.elems[0])
             if bt == BOTTOM or bt == STR or bt == BYTES or isinstance(bt, (TList, TVTuple)):
                 return bt
             raise CompileError(f"{bt} を slice オブジェクトで読むことは未対応です", e.lineno)
@@ -1982,6 +2000,31 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if isinstance(bt, (TList, TDeque, TVTuple)):
             return bt.elem
         raise CompileError(f"{bt} への添字は未対応です", e.lineno)
+
+    @staticmethod
+    def const_tuple_slice(node: ast.AST, length: int) -> range | None:
+        if isinstance(node, ast.Slice):
+            parts = [node.lower, node.upper, node.step]
+        elif isinstance(node, ast.Call) and not node.keywords and 1 <= len(node.args) <= 3:
+            parts = ([None, node.args[0], None] if len(node.args) == 1 else
+                     [node.args[0], node.args[1], node.args[2] if len(node.args) == 3 else None])
+        else:
+            return None
+        values = []
+        for part in parts:
+            if part is None or (isinstance(part, ast.Constant) and part.value is None):
+                values.append(None)
+            else:
+                try:
+                    value = ast.literal_eval(part)
+                except (ValueError, TypeError):
+                    return None
+                if not isinstance(value, int):
+                    return None
+                values.append(value)
+        if values[2] == 0:
+            return None
+        return range(*slice(*values).indices(length))
 
     @staticmethod
     def const_index(sl: ast.expr) -> int | None:
