@@ -33,6 +33,22 @@ class UnionValue {
 };
 
 template <typename... Ts>
+TextStream TextStreamOf(const UnionValue<Ts...>& u) {
+  return std::visit([](const auto& x) -> TextStream { return TextStreamOf(x); }, u.v);
+}
+
+template <typename T, typename = void>
+struct HasTextStreamIdentity : std::false_type {};
+template <typename T>
+struct HasTextStreamIdentity<T, std::void_t<decltype(TextStreamIdentity(std::declval<const T&>()))>>
+    : std::true_type {};
+
+template <typename... Ts, std::enable_if_t<(HasTextStreamIdentity<Ts>::value && ...), int> = 0>
+const void* TextStreamIdentity(const UnionValue<Ts...>& u) {
+  return std::visit([](const auto& x) { return TextStreamIdentity(x); }, u.v);
+}
+
+template <typename... Ts>
 std::string ToStr(const UnionValue<Ts...>& u) {
   return std::visit([](const auto& x) -> std::string { return ToStr(x); }, u.v);
 }
@@ -81,8 +97,10 @@ bool UnionCrossEq(const A&, const B&) { return false; }
 // Numbers and tuple elements compare by value, even when their types differ.
 template <typename A, typename B>
 bool AnyEq(const A& a, const B& b) {
-  if constexpr ((IsNum<A> || std::is_same_v<A, Bool8>) &&
-                (IsNum<B> || std::is_same_v<B, Bool8>)) {
+  if constexpr (HasTextStreamIdentity<A>::value && HasTextStreamIdentity<B>::value) {
+    return TextStreamIdentity(a) == TextStreamIdentity(b);
+  } else if constexpr ((IsNum<A> || std::is_same_v<A, Bool8>) &&
+                       (IsNum<B> || std::is_same_v<B, Bool8>)) {
     return a == b;
   } else if constexpr (IsStdTuple<A>::value && IsStdTuple<B>::value) {
     if constexpr (std::tuple_size_v<A> != std::tuple_size_v<B>) {

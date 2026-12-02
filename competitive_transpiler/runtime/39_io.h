@@ -164,6 +164,8 @@ class MemoryStream {
 using BytesIO = MemoryStream<Bytes, false>;
 using StringIO = MemoryStream<Str, true>;
 
+inline bool Truth(const StringIO&) { return true; }
+
 inline const void* TextStreamIdentity(const StringIO& stream) {
   return stream.Identity();
 }
@@ -174,7 +176,8 @@ inline TextStream TextStreamOf(const StringIO& stream) {
       [stream](StreamSize size) { return stream.ReadLine(size); },
       [stream](const Str& text) { return stream.Write(text); },
       [stream] { stream.Flush(); }, [stream] { return stream.GetValue(); },
-      TextStreamIdentity(stream), [stream] { return stream.Fileno(); }});
+      TextStreamIdentity(stream), [stream] { return stream.Fileno(); },
+      [stream] { stream.Close(); }, [stream] { return stream.Closed(); }});
 }
 
 }  // namespace pyrt

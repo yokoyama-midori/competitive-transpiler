@@ -16,6 +16,7 @@ import copy
 from dataclasses import dataclass, field
 
 from .errors import CompileError
+from .libs.sys_lib import STREAM_SLOTS
 from .types import (
     BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TClass, TDeque, TDict, TList, TSet, TTuple, TUnion, TVTuple, Type, union_merge, unopt,
 )
@@ -364,6 +365,8 @@ class UnionInfer:
                 stack = list(tg.elts) + stack
             elif isinstance(tg, ast.Starred):
                 stack.insert(0, tg.value)
+            elif isinstance(tg, ast.Attribute) and self.native_path(tg, scope) in STREAM_SLOTS:
+                continue
             elif isinstance(tg, (ast.Subscript, ast.Attribute)) and isinstance(unopt(self.ty(tg.value, scope)), TUnion) \
                     and not (isinstance(tg, ast.Attribute) and self.class_ref(tg.value, scope) is not None):  # type: ignore[attr-defined]
                 return tg.value

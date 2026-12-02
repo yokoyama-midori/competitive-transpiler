@@ -9,7 +9,7 @@ LIBS.module("io", runtime=("39_io",))
 LIBS.const("io.UnsupportedOperation", EXC, 'rt::PyException("UnsupportedOperation", {})')
 
 BYTESIO = LIBS.opaque_type("io.BytesIO", "rt::BytesIO")
-STRINGIO = LIBS.opaque_type("io.StringIO", "rt::StringIO")
+STRINGIO = LIBS.opaque_type("io.StringIO", "rt::StringIO", unionable=True)
 
 NO_INT = "std::optional<int64_t>()"
 

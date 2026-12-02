@@ -187,6 +187,8 @@ inline void FileFlush(const File& f) {
   if (f->closed) FileClosedError();
 }
 
+inline bool Truth(const File& file) { return bool(file); }
+
 inline const void* TextStreamIdentity(const File& file) { return file.get(); }
 
 inline TextStream TextStreamOf(const File& file) {
@@ -196,7 +198,8 @@ inline TextStream TextStreamOf(const File& file) {
       [file](const Str& text) { return FileWrite(file, text); },
       [file] { FileFlush(file); },
       {},
-      TextStreamIdentity(file), [file] { return FileFileno(file); }});
+      TextStreamIdentity(file), [file] { return FileFileno(file); },
+      [file] { FileClose(file); }, [file] { return file->closed; }});
 }
 
 }  // namespace pyrt

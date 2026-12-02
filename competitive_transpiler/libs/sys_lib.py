@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from ..types import BYTES, INT, NONE, STR, TList
+from ..types import BOOL, BYTES, INT, NONE, STR, TList
 from .registry import BYTES_KIND, INT_KIND, LIBS, OPT_INT_KIND, P, STR_KIND
 
 LIBS.module("sys")
 
-TEXT_STREAM = LIBS.opaque_type("text stream", "rt::TextStream")
+TEXT_STREAM = LIBS.opaque_type("text stream", "rt::TextStream", unionable=True)
 LIBS.iterable(TEXT_STREAM, STR)
 
 STREAM_SLOTS = {"sys.stdin": "Stdin", "sys.stdout": "Stdout"}
@@ -37,6 +37,7 @@ for name, cpp, returns, param in STREAM_METHODS:
 for name, cpp, params, returns, tail, callable_params in (
     ("write", "StreamWrite", [P("s", STR_KIND)], INT, ", {s}", (STR,)),
     ("flush", "StreamFlush", [], NONE, "", ()),
+    ("close", "StreamClose", [], NONE, "", ()),
     ("getvalue", "StreamGetvalue", [], STR, "", ()),
     ("fileno", "StreamFileno", [], INT, "", ()),
 ):
@@ -46,6 +47,9 @@ for name, cpp, params, returns, tail, callable_params in (
         receiver = f"rt::{accessor}()"
         STDIO_METHOD_RECEIVERS[method] = receiver
         LIBS.func(method, params, returns, f"rt::{cpp}({receiver}{tail})", callable_params=callable_params)
+LIBS.attr(TEXT_STREAM, "closed", BOOL, "rt::StreamClosed({self})")
+for path, accessor in STREAM_ACCESSORS.items():
+    LIBS.const(f"{path}.closed", BOOL, f"rt::StreamClosed(rt::{accessor}())")
 for name, cpp, _, _ in STREAM_METHODS:
     method = f"sys.stdin.buffer.{name}"
     receiver = "rt::StreamBuffer(rt::Stdin(), rt::OriginalStdin())"

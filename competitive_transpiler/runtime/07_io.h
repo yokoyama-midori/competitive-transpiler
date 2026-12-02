@@ -21,12 +21,19 @@ struct TextStreamOps {
   std::function<Str()> getvalue = {};
   const void* identity = nullptr;
   std::function<int64_t()> fileno = {};
+  std::function<void()> close = {};
+  std::function<bool()> closed = {};
+  bool standard = false;
 };
 
 using TextStream = std::shared_ptr<const TextStreamOps>;
 
+inline bool Truth(const TextStream& stream) { return bool(stream); }
+
 inline const TextStream& OriginalStdin() {
-  static const auto stream = TextStream(std::make_shared<TextStreamOps>(
+  static const auto stream = [] {
+    auto closed = std::make_shared<bool>(false);
+    return TextStream(std::make_shared<TextStreamOps>(
       TextStreamOps{[](StreamSize size) {
                       if (size.value_or(-1) < 0) {
                         return Str(std::istreambuf_iterator<char>(std::cin),
@@ -56,11 +63,20 @@ inline const TextStream& OriginalStdin() {
                       return line;
                     },
                     {},
-                    [] {}, {}, nullptr, [] { return int64_t{0}; }}));
+                    [] {}, {}, nullptr, [] { return int64_t{0}; },
+                    [closed] {
+                      if (!*closed) {
+                        *closed = true;
+                        ::close(0);
+                      }
+                    },
+                    [closed] { return *closed; }, true}));
+  }();
   return stream;
 }
 
 inline TextStream OriginalOutput(FILE* file) {
+  auto closed = std::make_shared<bool>(false);
   return std::make_shared<TextStreamOps>(
       TextStreamOps{{},
                     {},
@@ -70,7 +86,15 @@ inline TextStream OriginalOutput(FILE* file) {
                       return static_cast<int64_t>(text.size());
                     },
                     [file] { std::fflush(file); }, {}, nullptr,
-                    [file] { return static_cast<int64_t>(::fileno(file)); }});
+                    [file] { return static_cast<int64_t>(::fileno(file)); },
+                    [file, closed] {
+                      if (!*closed) {
+                        std::fflush(file);
+                        *closed = true;
+                        ::close(::fileno(file));
+                      }
+                    },
+                    [closed] { return *closed; }, true});
 }
 
 inline const TextStream& OriginalStdout() {
@@ -125,6 +149,25 @@ inline const TextStreamOps& RequireTextStream(const TextStream& stream,
   return *stream;
 }
 
+inline bool StreamClosed(const TextStream& stream) {
+  const auto& ops = RequireTextStream(stream, "closed");
+  return ops.closed && ops.closed();
+}
+
+inline void StreamClose(const TextStream& stream) {
+  const auto& ops = RequireTextStream(stream, "close");
+  if (!ops.close) Fatal("AttributeError", "stream has no attribute 'close'");
+  ops.close();
+}
+
+inline const TextStreamOps& RequireOpenTextStream(const TextStream& stream,
+                                                  const char* attr) {
+  const auto& ops = RequireTextStream(stream, attr);
+  if (ops.standard && ops.closed && ops.closed())
+    Fatal("ValueError", "I/O operation on closed file.");
+  return ops;
+}
+
 inline TextStream BindTextStream(TextStream stream, const char* attr) {
   RequireTextStream(stream, attr);
   return stream;
@@ -139,28 +182,28 @@ inline TextStream StreamBuffer(const TextStream& stream,
 }
 
 inline int64_t StreamFileno(const TextStream& stream) {
-  const auto& fileno = RequireTextStream(stream, "fileno").fileno;
+  const auto& fileno = RequireOpenTextStream(stream, "fileno").fileno;
   if (!fileno) Fatal("UnsupportedOperation", "fileno");
   return fileno();
 }
 
 inline Str StreamRead(const TextStream& stream,
                       StreamSize size = std::nullopt) {
-  const auto& read = RequireTextStream(stream, "read").read;
+  const auto& read = RequireOpenTextStream(stream, "read").read;
   if (!read) Fatal("OSError", "not readable");
   return read(size);
 }
 
 inline Str StreamReadline(const TextStream& stream,
                           StreamSize size = std::nullopt) {
-  const auto& read = RequireTextStream(stream, "readline").readline;
+  const auto& read = RequireOpenTextStream(stream, "readline").readline;
   if (!read) Fatal("OSError", "not readable");
   return read(size);
 }
 
 inline List<Str> StreamReadlines(const TextStream& stream,
                                  StreamSize hint = std::nullopt) {
-  const auto& read = RequireTextStream(stream, "readlines").readline;
+  const auto& read = RequireOpenTextStream(stream, "readlines").readline;
   if (!read) Fatal("OSError", "not readable");
   List<Str> lines;
   int64_t total = 0;
@@ -179,13 +222,13 @@ inline List<Str> AsList(const TextStream& stream) {
 }
 
 inline int64_t StreamWrite(const TextStream& stream, const Str& text) {
-  const auto& write = RequireTextStream(stream, "write").write;
+  const auto& write = RequireOpenTextStream(stream, "write").write;
   if (!write) Fatal("OSError", "not writable");
   return write(text);
 }
 
 inline void StreamFlush(const TextStream& stream) {
-  RequireTextStream(stream, "flush").flush();
+  RequireOpenTextStream(stream, "flush").flush();
 }
 
 inline Str StreamGetvalue(const TextStream& stream) {
