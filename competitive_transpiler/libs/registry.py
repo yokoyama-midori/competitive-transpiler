@@ -324,10 +324,11 @@ class Registry:
                     prechecks.append(f"auto {tmp} = {cs[i]}; (void){gen.unwrap(tmp, 'TypeError', p.none_error)};")
                     cs[i] = tmp
             for i, (name, expr) in enumerate(zip(given, exprs)):
-                typ = gen.type_of(expr)
-                if kinds[name] in (INT_KIND, INT_FULL_KIND) and (typ == NONE or isinstance(typ, TOpt)):
-                    value = gen.unwrap(cs[i], "TypeError", "'NoneType' object cannot be interpreted as an integer")
-                    cs[i] = kinds[name].emit(gen, expr, value, INT if typ == NONE else unopt(typ))
+                if kinds[name] in (INT_KIND, INT_FULL_KIND):
+                    typ = gen.type_of(expr)
+                    if typ == NONE or isinstance(typ, TOpt):
+                        value = gen.unwrap(cs[i], "TypeError", "'NoneType' object cannot be interpreted as an integer")
+                        cs[i] = kinds[name].emit(gen, expr, value, INT if typ == NONE else unopt(typ))
             values.update(zip(given, cs))
             values["*"] = ", ".join(v for n, v in zip(given, cs) if n.startswith("*"))
             if receiver is not None:
