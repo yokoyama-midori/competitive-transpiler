@@ -1635,9 +1635,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             except JoinError:
                 raise CompileError(f"tuple の連結の要素の型が揃いません: {lt} と {rt}", ln)
             return TVTuple(r)
-        if isinstance(op, ast.Mult) and ((isinstance(lt, TVTuple) and rt in (INT, BOOL))
-                                         or (isinstance(rt, TVTuple) and lt in (INT, BOOL))):
-            return lt if isinstance(lt, TVTuple) else rt
+        if isinstance(op, ast.Mult) and ((isinstance(lt, (TVTuple, TTuple)) and rt in (INT, BOOL))
+                                         or (isinstance(rt, (TVTuple, TTuple)) and lt in (INT, BOOL))):
+            t = lt if isinstance(lt, (TVTuple, TTuple)) else rt
+            if isinstance(t, TVTuple):
+                return t
+            return TVTuple(union_of(*t.elems) if t.elems else INT)
         if isinstance(op, ast.Add) and lt == BYTES and rt == BYTES:
             return BYTES
         if isinstance(op, ast.Mult) and ((lt == BYTES and rt in (INT, BOOL)) or (rt == BYTES and lt in (INT, BOOL))):

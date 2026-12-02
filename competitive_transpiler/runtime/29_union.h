@@ -284,6 +284,15 @@ E ElemConvert(const X& x) {
   }
 }
 
+template <typename T, typename... Ts>
+VTuple<T> ToVTupleUnion(const std::tuple<Ts...>& t) {
+  std::vector<typename VTuple<T>::Slot> items;
+  items.reserve(sizeof...(Ts));
+  std::apply(
+      [&](const auto&... xs) { (items.push_back(ElemConvert<T>(xs)), ...); }, t);
+  return VTuple<T>(std::move(items));
+}
+
 template <typename T>
 const char* ArithTypeName() {
   if constexpr (std::is_same_v<T, bool>)
