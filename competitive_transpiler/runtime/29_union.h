@@ -43,6 +43,9 @@ template <typename T>
 struct HasTextStreamIdentity<T, std::void_t<decltype(TextStreamIdentity(std::declval<const T&>()))>>
     : std::true_type {};
 
+template <typename T>
+struct HasTextStreamIdentity<std::optional<T>, void> : HasTextStreamIdentity<T> {};
+
 template <typename... Ts, std::enable_if_t<(HasTextStreamIdentity<Ts>::value && ...), int> = 0>
 const void* TextStreamIdentity(const UnionValue<Ts...>& u) {
   return std::visit([](const auto& x) { return TextStreamIdentity(x); }, u.v);
