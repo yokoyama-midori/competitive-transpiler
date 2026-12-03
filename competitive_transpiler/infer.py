@@ -3318,9 +3318,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if len(e.args) != 3:
             raise CompileError("pow の引数は 2 個または 3 個です", e.lineno)
         for a in e.args:
-            t = self.tyv(a, scope)
-            if t != BOTTOM and not is_intlike(t):
-                raise CompileError(f"pow の 3 引数形式は int のみ対応しています（{t} が渡されています）", e.lineno)
+            self.expect_int(self.ty(a, scope), a)
         return INT
 
     def bi_input(self, e: ast.Call, scope: Scope) -> Type:
