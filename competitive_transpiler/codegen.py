@@ -3062,6 +3062,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return code
             if isinstance(self.type_v(a[0]), TUnion):
                 return self.as_list_code(cgv(a[0]), self.type_v(a[0]))
+            if isinstance(self.type_v(a[0]), TIter):
+                code = f"rt::AsList({cgv(a[0])})"
+                src_elem = self.inf.as_list_type(unopt(self.type_v(a[0]))).elem  # type: ignore[union-attr]
+                if isinstance(expected, TList) and is_complete(expected) and expected.elem != src_elem and (
+                        isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
+                    code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list の要素型')}>({code})"  # list(...) builds a new list, so its elements can be converted to the expected element type
+                return code
             return f"rt::AsList({cgv(a[0])})"
         if name == "range":
             args = [self.as_int(cgv(x), self.type_v(x)) for x in a]
