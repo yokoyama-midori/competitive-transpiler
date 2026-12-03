@@ -791,7 +791,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                         self.refine(default, sig, self.module_scope)
                         if isinstance(default, ast.Name):
                             initializer = self.default_initializers.get(default.id)
-                            if initializer is not None:
+                            if isinstance(initializer, (ast.Name, ast.Call)):
                                 self.refine(initializer, sig, self.module_scope)
 
     # ------------------------------------------------------------ 変数への流入
