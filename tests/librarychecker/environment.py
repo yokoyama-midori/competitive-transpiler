@@ -57,10 +57,20 @@ def _first_line(command: list[str]) -> str:
 def _provider() -> str:
     environment = os.environ.get("RUNNER_ENVIRONMENT", "")
     if environment == "github-hosted":
-        return "GitHub Actions (Azure)"
+        return "GitHub-hosted Actions"
     if environment == "self-hosted":
         return "self-hosted GitHub Actions"
     return "GitHub Actions" if os.environ.get("GITHUB_ACTIONS") == "true" else "local"
+
+
+def _hardware_identity() -> dict[str, str]:
+    result = {}
+    for name in ("sys_vendor", "product_name"):
+        try:
+            result[name] = (Path("/sys/class/dmi/id") / name).read_text(encoding="utf-8").strip()
+        except OSError:
+            result[name] = ""
+    return result
 
 
 def collect() -> dict:
@@ -69,6 +79,7 @@ def collect() -> dict:
     logical = cpu.get("CPU(s)") or str(os.cpu_count() or "")
     return {
         "provider": _provider(),
+        "hardware": _hardware_identity(),
         "runner": {
             "os": os.environ.get("RUNNER_OS", platform.system()),
             "arch": os.environ.get("RUNNER_ARCH", platform.machine()),

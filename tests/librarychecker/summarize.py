@@ -61,8 +61,8 @@ def main() -> int:
     if envs:
         print("### 実行環境")
         print()
-        print("| ジョブ数 | ランナー | CPU | vCPU | OS | g++ |")
-        print("|---:|---|---|---:|---|---|")
+        print("| ジョブ数 | ランナー | 仮想マシン | CPU | vCPU | OS | g++ |")
+        print("|---:|---|---|---|---:|---|---|")
         for count, env in envs:
             runner = env.get("provider") or "—"
             info = env.get("runner") or {}
@@ -71,7 +71,9 @@ def main() -> int:
             if info.get("image_version"):
                 runner += f" ({info['image_version']})"
             cpu = env.get("cpu") or {}
-            print(f"| {count} | {runner} | {cpu.get('model') or '—'} | {cpu.get('logical_cpus') or '—'} "
+            hardware = env.get("hardware") or {}
+            vm = ", ".join(filter(None, (hardware.get("sys_vendor"), hardware.get("product_name")))) or "—"
+            print(f"| {count} | {runner} | {vm} | {cpu.get('model') or '—'} | {cpu.get('logical_cpus') or '—'} "
                   f"| {env.get('os') or '—'} | {env.get('gcc') or '—'} |")
         print()
     if ng:
