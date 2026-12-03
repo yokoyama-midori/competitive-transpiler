@@ -21,6 +21,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from environment import collect as collect_environment
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "tmp" / "lc"
@@ -145,7 +147,10 @@ def main(names: list[str]) -> int:
     code = proc.wait()
     summary_path = Path(os.environ.get("LC_SUMMARY", str(WORK / "summary.json")))
     summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(json.dumps(list(details.values()), ensure_ascii=False, indent=1), encoding="utf-8")
+    rows = list(details.values())
+    if rows:
+        rows[0]["environment"] = collect_environment()
+    summary_path.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
 
     if total == 0 or len(results) < total or (code != 0 and not results):
         say(f"エラー: 検証が完了していません（{total} 問中 {len(results)} 問、終了コード {code}）。詳細なログの最後の 40 行:")
