@@ -2380,6 +2380,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ft = want if isinstance(want, TFunc) and want.params is not None else self.type_of(e)
         ft = self.fill(ft, e, ": 関数の値")
         ret = None if ft.ret == NONE else ft.ret  # type: ignore[union-attr]
+        unary = {"abs", "len", "ord", "chr", "repr", "bin", "oct", "hex"}
+        if (isinstance(e, ast.Name) and e.id in unary and len(ft.params) != 1
+                and self.inf.var_of(e, self.scope) is None and self.inf.func_of(e.id, self.scope) is None):
+            result = "void" if ft.ret == NONE else self.ct(ft.ret, e)
+            return (f"{ctype(ft)}([](const auto&...) -> {result} {{ "
+                    f"rt::Fatal(\"TypeError\", \"{e.id}() called with wrong number of arguments\"); }})")
         return f"{ctype(ft)}({self.callable_code(e, len(ft.params), ret_type=ret)})"  # type: ignore[union-attr]
 
     def cg_Lambda(self, e: ast.Lambda, expected) -> str:
@@ -2611,8 +2617,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.cg(f)
         if self.inf.native_path(f, self.scope) in LIBS.value_funcs:
             return LIBS.value_funcs[self.inf.native_path(f, self.scope)][1]
-        if f.id in ("max", "min") and nargs == 2:
-            return f"[](const auto& a_, const auto& b_) {{ return rt::{f.id.capitalize()}(a_, b_); }}"
+        if f.id in ("max", "min") and nargs >= 2:
+            names = [f"v{i}_" for i in range(nargs)]
+            decl = ", ".join(f"const auto& {name}" for name in names)
+            return f"[]({decl}) {{ return rt::{f.id.capitalize()}({', '.join(names)}); }}"
         fi = self.inf.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]

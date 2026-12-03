@@ -299,6 +299,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def __init__(self, tree: ast.Module, diag: Diagnostics, facts: PassFacts | None = None):
         self.tree = tree
+        self.default_initializers = {
+            s.targets[0].id: s.value for s in tree.body
+            if isinstance(s, ast.Assign) and len(s.targets) == 1
+            and isinstance(s.targets[0], ast.Name) and s.targets[0].id.startswith("__default_")
+        }
         self.callable_results: dict[int, bool] = {}  # callable(x) の、型から決まる結果
         self.eta_nodes: dict[int, ast.Lambda] = {}  # 関数として渡された名前を、lambda に直したもの（コード生成が、同じ lambda を使う）
         self.eta_cache: dict[int, ast.Lambda] = {}
@@ -770,6 +775,24 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     if fi.has_value_return and not self.final and self.can_fall_through(fi.node.body, fi.scope):
                         self.join_none_ret(fi, fi.node)
                     self.cur_func = None
+        if not self.final:
+            # A default is evaluated even if every call supplies the argument.
+            # Its callable value still needs the parameter's observed signature.
+            for fi in self.func_order:
+                if not fi.called:
+                    continue
+                for param, default in zip(fi.params, fi.defaults):
+                    pt = self.resolve_funcs(param.ty)
+                    if default is None or not isinstance(pt, TFunc) or pt.params is None:
+                        continue
+                    dt = self.ty(default, self.module_scope)
+                    if isinstance(dt, TFunc) and dt.params is None:
+                        sig = TFunc(frozenset(), pt.params, pt.ret)
+                        self.refine(default, sig, self.module_scope)
+                        if isinstance(default, ast.Name):
+                            initializer = self.default_initializers.get(default.id)
+                            if initializer is not None:
+                                self.refine(initializer, sig, self.module_scope)
 
     # ------------------------------------------------------------ 変数への流入
     def mark_changed(self) -> None:
@@ -823,8 +846,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 self.join_var(v, t, expr)
         elif (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name)
               and self.func_of(expr.func.id, scope) is not None and self.var_of(expr.func, scope) is None
-              and is_shared_ref(t)):
-            # f() が返す list / dict / set の型が広がったら、関数の戻り値の型にも戻す
+              and (is_shared_ref(t) or isinstance(t, TFunc))):
+            # Propagate the required container or callable type to the function return.
             fi = self.func_of(expr.func.id, scope)
             fi.ret_raw = self.widen(fi.ret_raw, t, expr, f"関数 {fi.name} の戻り値", f"関数 {fi.name} の戻り値の型が衝突しています")
         elif (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
