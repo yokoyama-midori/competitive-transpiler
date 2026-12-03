@@ -1575,19 +1575,28 @@ class Int {
     return Int(-a.rep()->v);
   }
   friend Int abs(const Int& a) { return a.sign() < 0 ? -a : a; }
+  static __attribute__((always_inline)) inline void SmallFloorDivMod(i64 x,
+                                                                     i64 y,
+                                                                     i64& q,
+                                                                     i64& r) {
+    if (y == 0) PyRaise("ZeroDivisionError");
+    q = x / y;
+    r = x % y;
+    if (r != 0 && ((r < 0) != (y < 0))) {
+      --q;
+      r += y;
+    }
+  }
   static void floordivmod(const Int& a, const Int& b, Int& q, Int& r) {
-    if (b.is_zero()) PyRaise("ZeroDivisionError");
     if (a.small() && b.small()) {
       i64 x = a.sv(), y = b.sv();
-      i64 qq = x / y, rr = x % y;
-      if (rr != 0 && ((rr < 0) != (y < 0))) {
-        qq--;
-        rr += y;
-      }
+      i64 qq, rr;
+      SmallFloorDivMod(x, y, qq, rr);
       q = Int(qq);
       r = Int(rr);
       return;
     }
+    if (b.is_zero()) PyRaise("ZeroDivisionError");
     i128 x128, y128;
     if (a.get128(x128) && b.get128(y128)) {
       i128 qq = x128 / y128, rr = x128 % y128;
@@ -1604,12 +1613,24 @@ class Int {
     q = Int(std::move(bq));
     r = Int(std::move(br));
   }
-  friend Int operator/(const Int& a, const Int& b) {
+  friend __attribute__((always_inline)) inline Int operator/(const Int& a,
+                                                             const Int& b) {
+    if (a.small() && b.small()) {
+      i64 q, r;
+      SmallFloorDivMod(a.sv(), b.sv(), q, r);
+      return Int(q);
+    }
     Int q, r;
     floordivmod(a, b, q, r);
     return q;
   }
-  friend Int operator%(const Int& a, const Int& b) {
+  friend __attribute__((always_inline)) inline Int operator%(const Int& a,
+                                                             const Int& b) {
+    if (a.small() && b.small()) {
+      i64 q, r;
+      SmallFloorDivMod(a.sv(), b.sv(), q, r);
+      return Int(r);
+    }
     Int q, r;
     floordivmod(a, b, q, r);
     return r;
@@ -1716,8 +1737,9 @@ class Int {
     return Int(a.big(t1) ^ b.big(t2));
   }
   void AssignBitOp(const Int& other, char op) {
-    if (small() || rep()->refc != 1 || (!other.small() && rep() == other.rep()) ||
-        rep()->v.neg || other.sign() < 0) {
+    if (small() || rep()->refc != 1 ||
+        (!other.small() && rep() == other.rep()) || rep()->v.neg ||
+        other.sign() < 0) {
       if (op == '&') {
         *this = *this & other;
       } else if (op == '|') {
@@ -1750,7 +1772,8 @@ class Int {
     }
   }
   void AssignArithmetic(const Int& other, char op) {
-    if (small() || rep()->refc != 1 || (!other.small() && rep() == other.rep())) {
+    if (small() || rep()->refc != 1 ||
+        (!other.small() && rep() == other.rep())) {
       if (op == '+') {
         *this = *this + other;
       } else if (op == '-') {
@@ -1789,7 +1812,8 @@ class Int {
         left.resize(n, 0);
         u64 carry = 0;
         for (size_t i = 0; i < n; ++i) {
-          carry += static_cast<u64>(left[i]) + (i < right.size() ? right[i] : 0);
+          carry +=
+              static_cast<u64>(left[i]) + (i < right.size() ? right[i] : 0);
           left[i] = static_cast<u32>(carry);
           carry >>= 32;
         }
