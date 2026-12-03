@@ -8,7 +8,7 @@ from .ast_utils import is_main_guard
 from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
-from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
+from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .scopes import bound_names
 from .libs import LIBS
@@ -2571,26 +2571,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             codes = [self.cg(e.args[0])] + [self.cg(a) for a in e.args[1:]]
             return self.ordered(
                 list(e.args), codes, lambda c: f"rt::{GENERIC[path]}({', '.join(c)})")
-        _, _, kind, _, fmt = FUNCS[path]
-
-        kinds = kind.split(",")
-
-        def conv(a: ast.expr) -> str:
-            code = self.cg(a)
-            k = kinds[e.args.index(a)] if len(kinds) > 1 else kinds[0]
-            if k == "num":
-                return self.as_double(code)
-            if k == "int":
-                return self.as_int(code, self.type_of(a))
-            return code
-
-        def build(c: list[str]) -> str:
-            text = fmt.replace("{*}", ", ".join(c))
-            for i, code in enumerate(c):
-                text = text.replace("{%d}" % i, code)
-            return text
-
-        return self.ordered(list(e.args), [conv(a) for a in e.args], build)
+        raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
 
     BUILTIN_FN_CODE = {
         "int": "rt::ToInt(v_)", "float": "rt::ToFloat(v_)", "str": "rt::Str(rt::ToStr(v_))", "bool": "rt::Truth(v_)",

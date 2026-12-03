@@ -28,7 +28,7 @@ from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
 from .stdlib import (
-    OS_GETENV, CONSTS, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
+    OS_GETENV, CONSTS, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
     BUILTINS, DECORATOR_ONLY, SUPPORTED_MODULES, is_known, qualified_builtin,
 )
 from .scopes import stmt_lists
@@ -2924,30 +2924,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.call_collection(path, e, scope)
         if path in GENERIC:
             return self.call_generic(path, e, scope)
-        spec = FUNCS.get(path)
-        if spec is None:
-            raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
-        lo, hi, kind, ret, _ = spec
-        if e.keywords or any(isinstance(a, ast.Starred) for a in e.args):
-            raise CompileError(f"{path} のキーワード引数と星付きの引数は未対応です", e.lineno)
-        if len(e.args) < lo or (hi is not None and len(e.args) > hi):
-            want = f"{lo} 個" if lo == hi else (f"{lo} 個以上" if hi is None else f"{lo}〜{hi} 個")
-            raise CompileError(f"{path} の引数は {want}です", e.lineno)
-        kinds = kind.split(",")  # 引数ごとの種類（"int,bytes" のようにコンマで区切る。1 つなら、全部の引数）
-        for i, a in enumerate(e.args):
-            kind = kinds[i] if len(kinds) > 1 else kinds[0]
-            t = self.ty(a, scope)
-            if t == BOTTOM:
-                continue
-            if kind == "int" and not is_intlike(t):
-                raise CompileError(f"{path} の引数は int です（{t} が渡されています）", e.lineno)
-            if kind == "num" and not is_numeric(t) and ("float", t) not in LIBS.unaries:
-                raise CompileError(f"{path} の引数は数値です（{t} が渡されています）", e.lineno)
-            if kind == "bytes" and t != BYTES:
-                raise CompileError(f"{path} の引数は bytes です（{t} が渡されています）", e.lineno)
-            if kind == "str" and t != STR:
-                raise CompileError(f"{path} の引数は str です（{t} が渡されています）", e.lineno)
-        return ret
+        raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
 
     def bind_args(self, fi: FuncInfo, e: ast.Call, scope: Scope, skip: int = 0) -> list[ast.expr]:
         """実引数（位置、キーワード、既定値）を、仮引数の並び（params の、skip 以降）に直す。skip は、先頭の self / cls の分。
