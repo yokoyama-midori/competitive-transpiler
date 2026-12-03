@@ -28,7 +28,7 @@ from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
 from .stdlib import (
-    OS_GETENV, CONSTS, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
+    OS_GETENV, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
     BUILTINS, DECORATOR_ONLY, SUPPORTED_MODULES, is_known, qualified_builtin,
 )
 from .scopes import stmt_lists
@@ -1338,8 +1338,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if v is not None:
             return v.ty
         path = self.native_path(e, scope)
-        if path in CONSTS:
-            return CONSTS[path][0]
+        if path in LIBS.consts:
+            return LIBS.consts[path][0]
         if qualified_builtin(path) in self.FUNC_BUILTINS:
             return TFunc(frozenset({FuncRef(e, scope)}))
         spec = LIBS.funcs.get(path or "")
@@ -1970,8 +1970,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def ty_Attribute(self, e: ast.Attribute, scope: Scope) -> Type:
         path = self.native_path(e, scope)
-        if path in CONSTS:
-            return CONSTS[path][0]
+        if path in LIBS.consts:
+            return LIBS.consts[path][0]
         if qualified_builtin(path) in self.FUNC_BUILTINS:
             return TFunc(frozenset({FuncRef(e, scope)}))
         spec = LIBS.funcs.get(path or "")

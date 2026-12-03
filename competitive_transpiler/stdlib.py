@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from .libs import LIBS
-from .types import BOOL, BYTES, FLOAT, INT, NONE, STR, TDict, TList, TTuple, Type
 
 SUPPORTED_MODULES = ("atexit", "builtins", "sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
                      "time", "copy", "random", "fractions", "os", "string", "io", "pprint") + tuple(LIBS.modules)
@@ -76,18 +75,13 @@ GENERIC: dict[str, str] = {
     "functools.reduce": "Reduce", "builtins.zip_star": "ZipStar",
 }
 
-# 定数: パス -> (型, C++ の式)
-CONSTS: dict[str, tuple[Type, str]] = {
-    "os.environ": (TDict(STR, STR), "rt::Environ()"),
-}
-CONSTS.update(LIBS.consts)
 
 
 def star_names(module: str) -> list[str]:
     """`from module import *` が持ち込む、対応済みの名前（`module.名前` のうち、名前が 1 つだけのもの）。"""
     if module == "builtins":
         return sorted(EXPORTED_BUILTINS)
-    tables = (DECORATOR_ONLY, CONSTS, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,
+    tables = (DECORATOR_ONLY, LIBS.consts, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,
               COPYFUNCS, SORTED_SLICE_FUNCS, LIBS.funcs.keys(), SPECIAL_NATIVE_FUNCS)
     prefix = module + "."
     names = {p[len(prefix):] for t in tables for p in t if p.startswith(prefix) and "." not in p[len(prefix):]}
@@ -95,6 +89,6 @@ def star_names(module: str) -> list[str]:
 
 
 def is_known(path: str) -> bool:
-    return (qualified_builtin(path) is not None or path in DECORATOR_ONLY or path in CONSTS or path in MODULE_PATHS or path in GENERIC or path in CTORS
+    return (qualified_builtin(path) is not None or path in DECORATOR_ONLY or path in LIBS.consts or path in MODULE_PATHS or path in GENERIC or path in CTORS
             or path in ITERTOOLS or path in OPERATOR_BINARY or path in OPERATOR_COMPARE or path in OPERATOR_OTHER
             or path in COPYFUNCS or path in SORTED_SLICE_FUNCS or path in LIBS.funcs or path in SPECIAL_NATIVE_FUNCS)
