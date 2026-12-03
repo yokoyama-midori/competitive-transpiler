@@ -38,6 +38,7 @@ from .nested_classes import hoist_nested_classes
 from .namedtuple_support import desugar_namedtuples
 from .optional import narrow_none_checks
 from .passes_facts import PassFacts
+from .stdlib import BUILTINS
 from .stmt_sugar import sugar
 from .tryimport import rename_handler_vars, resolve_try_imports
 
@@ -49,11 +50,6 @@ class Pass:
     requires: str  # 前提
     ensures: str  # 結果
     after: tuple[str, ...] = ()
-
-
-def builtins() -> set[str]:
-    from .infer import BUILTINS
-    return BUILTINS
 
 
 PASSES: list[Pass] = [
@@ -116,7 +112,7 @@ PASSES: list[Pass] = [
          "import は、モジュールの先頭にある（hoist_imports のあと）",
          "関数の中の `input = sys.stdin.readline` のような、標準ライブラリの別名は、モジュールの先頭へ移っている",
          after=("hoist_imports",)),
-    Pass("eliminate_builtin_aliases", lambda t, g, f: eliminate_builtin_aliases(t, builtins()),
+    Pass("eliminate_builtin_aliases", lambda t, g, f: eliminate_builtin_aliases(t, BUILTINS),
          "なし",
          "モジュール直下の `trange = range` のような、組み込み関数の別名は、組み込み関数の名前に置き換わっている"),
     Pass("drop_unused_imports", lambda t, g, f: drop_unused_imports(t),

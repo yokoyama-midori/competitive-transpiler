@@ -15,6 +15,7 @@ import ast
 import copy
 import re
 
+from .ast_utils import is_const_expr, is_main_guard
 from .errors import CompileError, Diagnostics
 from .classes import EXC_ALIASES, EXC_NAMES, SYMBOLS, ClassInfer
 from .strings import STR_SPECS, StrInfer
@@ -63,21 +64,6 @@ def supports_text_stream_identity(left: Type, right: Type) -> bool:
     return stream_type(right) and left in (NONE, BOTTOM)
 
 
-def is_const_expr(e: ast.expr) -> bool:
-    """定数だけからなる式（引数の既定値に使える）。"""
-    if isinstance(e, ast.Constant):
-        return True
-    if isinstance(e, ast.Name) and e.id.startswith("__default_"):
-        return True  # 定義時に 1 回だけ評価した既定値の変数（defaults.py）
-    if isinstance(e, ast.UnaryOp):
-        return is_const_expr(e.operand)
-    if isinstance(e, ast.BinOp):
-        return is_const_expr(e.left) and is_const_expr(e.right)
-    if isinstance(e, ast.Tuple):
-        return all(is_const_expr(x) for x in e.elts)
-    return False
-
-
 def is_typevar_decl(s: ast.stmt) -> bool:
     """`T = TypeVar("T")`（型変数の宣言）か。"""
     if not (isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
@@ -86,21 +72,6 @@ def is_typevar_decl(s: ast.stmt) -> bool:
     f = s.value.func
     return (isinstance(f, ast.Name) and f.id == "TypeVar") or (
         isinstance(f, ast.Attribute) and f.attr == "TypeVar" and isinstance(f.value, ast.Name) and f.value.id == "typing")
-
-
-def is_main_guard(stmt: ast.stmt) -> bool:
-    """`if __name__ == "__main__":` かどうか。"""
-    if not isinstance(stmt, ast.If):
-        return False
-    t = stmt.test
-    return (
-        isinstance(t, ast.Compare)
-        and isinstance(t.left, ast.Name) and t.left.id == "__name__"
-        and len(t.ops) == 1 and isinstance(t.ops[0], ast.Eq)
-        and isinstance(t.comparators[0], ast.Constant)
-        and t.comparators[0].value == "__main__"
-        and not stmt.orelse
-    )
 
 
 def target_names(t: ast.expr) -> list[str]:
@@ -332,7 +303,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                      params: dict[str, Var]) -> None:
         if not splittable:
             return
-        wa = WebAnalysis(splittable, list(params), is_main_guard).run(body)
+        wa = WebAnalysis(splittable, list(params)).run(body)
         load_web, store_web = wa.result()
         # web（代表の代入 ID）を、変数名ごとに、定義順に並べる
         first_def: dict[int, int] = {}

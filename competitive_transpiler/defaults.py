@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import ast
 
-from .infer import is_const_expr
+from .ast_utils import is_const_expr
 from .names import NameGen
 
 

@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import ast
 
+from .ast_utils import is_main_guard
+
 State = "dict[str, frozenset[int]] | None"
 
 
@@ -58,10 +60,9 @@ def _names_of(target: ast.expr) -> set[str]:
 
 
 class WebAnalysis:
-    def __init__(self, splittable: set[str], params: list[str], is_main_guard) -> None:
+    def __init__(self, splittable: set[str], params: list[str]) -> None:
         self.splittable = set(splittable)
         self.params = list(params)
-        self.is_main_guard = is_main_guard
         self.parent: list[int] = []  # union-find（代入の ID を要素とする）
         self.def_name: list[str] = []
         self.param_def: dict[int, str] = {}  # 代入 ID -> 引数名（関数の入口での代入）
@@ -255,7 +256,7 @@ class WebAnalysis:
         return state
 
     def w_If(self, s: ast.If, state: dict):
-        if self.is_main_guard(s):
+        if is_main_guard(s):
             return self.stmts(s.body, state)
         self.loads(s.test, state)
         a = self.stmts(s.body, dict(state))
