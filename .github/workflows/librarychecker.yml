@@ -51,7 +51,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       LC_TLE_FACTOR: ${{ inputs.tle_factor }}
-      LC_SUMMARY: ${{ github.workspace }}/tmp/lc/summary-${{ matrix.id }}.json
+      LC_SUMMARY: ${{ github.workspace }}/build/lc/summary-${{ matrix.id }}.json
     steps:
       - uses: actions/checkout@v6
       - name: Show CPU information
@@ -61,9 +61,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
       - name: competitive-verifier を入れる
         run: |
-          mkdir -p tmp/external/lc
-          uv venv tmp/external/lc/.venv
-          uv pip install --python tmp/external/lc/.venv/bin/python "competitive-verifier==4.2.2"
+          mkdir -p .cache/lc
+          uv venv .cache/lc/venv
+          uv pip install --python .cache/lc/venv/bin/python "competitive-verifier==4.2.3"
       - name: 検証する
         env:
           PROBLEMS: ${{ matrix.problems }}
@@ -79,29 +79,31 @@ jobs:
         env:
           PROBLEMS: ${{ matrix.problems }}
         run: |
-          mkdir -p tmp/lc/comparison
-          mv tmp/lc/result.json tmp/lc/comparison/cpp.json
+          mkdir -p build/lc/comparison
+          mv build/lc/result.json build/lc/comparison/cpp.json
           pypy3 --version
-          LC_PYPY=1 LC_SUMMARY="$PWD/tmp/lc/pypy-summary.json" uv run --python 3.12 python tests/librarychecker/run_verify.py $PROBLEMS
-          mv tmp/lc/result.json tmp/lc/comparison/pypy.json
+          LC_PYPY=1 LC_SUMMARY="$PWD/build/lc/pypy-summary.json" uv run --python 3.12 python tests/librarychecker/run_verify.py $PROBLEMS
+          mv build/lc/result.json build/lc/comparison/pypy.json
       - uses: actions/upload-artifact@v7
         if: inputs.compare_pypy
         with:
           name: comparison-${{ matrix.id }}
-          path: tmp/lc/comparison/
+          path: build/lc/comparison/
       - name: 結果を保存する
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: summary-${{ matrix.id }}
-          path: tmp/lc/summary-${{ matrix.id }}.json
+          path: |
+            build/lc/summary-${{ matrix.id }}.json
+            build/lc/environment-${{ matrix.id }}.json
           if-no-files-found: warn
       - name: 詳細なログを保存する
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: verbose-${{ matrix.id }}
-          path: tmp/lc/verbose/
+          path: build/lc/verbose/
           retention-days: 7
           if-no-files-found: ignore
 

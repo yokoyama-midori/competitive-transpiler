@@ -45,20 +45,21 @@ def main(root):
     print()
     comparable = [(sum(c for c, _ in pairs), sum(p for _, p in pairs))
                   for _, _, _, pairs in results if pairs]
+    comparable = [(c, p) for c, p in comparable if c > 0 and p > 0]
     if comparable:
-        ratios = [c / p for c, p in comparable]
-        print(f"C++ faster on {sum(r < 1 for r in ratios)}/{len(ratios)} solutions "
-              f"with shared AC cases. Median per-solution C++ / PyPy: {median(ratios):.2f}×. "
+        ratios = [p / c for c, p in comparable]
+        print(f"C++ faster on {sum(r > 1 for r in ratios)}/{len(ratios)} solutions "
+              f"with shared AC cases. Median per-solution PyPy / C++: {median(ratios):.2f}x. "
               f"Ratio of total time on shared AC cases: "
-              f"{sum(c for c, _ in comparable) / sum(p for _, p in comparable):.2f}×.")
+              f"{sum(p for _, p in comparable) / sum(c for c, _ in comparable):.2f}x.")
     print()
     print("<details><summary>Per-solution results</summary>\n")
-    print("| Solution | C++ | PyPy | Shared AC | C++ (s) | PyPy (s) | C++ / PyPy |")
+    print("| Solution | C++ | PyPy | Shared AC | C++ (s) | PyPy (s) | PyPy / C++ |")
     print("|---|---|---|---:|---:|---:|---:|")
     for name, cpp, pypy, pairs in sorted(results):
         c = sum(c for c, _ in pairs)
         p = sum(p for _, p in pairs)
-        ratio = f"{c / p:.2f}×" if p else "—"
+        ratio = f"{p / c:.2f}x" if c else "—"
         print(f"| {name} | {cpp} | {pypy} | {len(pairs)} | {c:.3f} | {p:.3f} | {ratio} |")
     print("\n</details>")
 
