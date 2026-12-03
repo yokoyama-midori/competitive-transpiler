@@ -32,6 +32,7 @@ from .unused_imports import drop_unused_imports
 from .unused_lambdas import drop_unused_lambdas
 from .memo import memoize_decorators
 from .modhoist import hoist_local_classes, hoist_module_defs
+from .local_class_closure import lift_local_class_closures
 from .names import NameGen
 from .nested_classes import hoist_nested_classes
 from .namedtuple_support import desugar_namedtuples
@@ -134,6 +135,10 @@ PASSES: list[Pass] = [
     Pass("hoist_local_classes", lambda t, g, f: hoist_local_classes(t, g),
          "なし",
          "条件を満たす関数の中の class は、モジュール直下へ移り、参照される変数は、global の変数になっている"),
+    Pass("lift_local_class_closures", lambda t, g, f: lift_local_class_closures(t, g),
+         "hoist_local_classes のあと",
+         "条件を満たす関数内クラスの参照する変数はインスタンスに保持される",
+         after=("hoist_local_classes",)),
     Pass("desugar_namedtuples", lambda t, g, f: desugar_namedtuples(t, f),
          "import は、モジュールの先頭にある（`typing` と `collections` の import を、モジュール直下だけで探す）。関数の中の NamedTuple のクラスは、hoist_local_classes が、モジュール直下へ移したあと",
          "`NamedTuple`、`namedtuple` は、生成したメソッドを持つ、普通のクラスになっている（フィールドの並びは `facts.nt_fields`）",
