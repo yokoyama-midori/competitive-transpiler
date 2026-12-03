@@ -806,7 +806,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 value = self.unwrap(value, "TypeError", "cannot unpack non-iterable NoneType object")
                 vt = unopt(vt)
             if isinstance(vt, TIter):
-                # タプルへの展開は、イテレータを最後まで取り出す（list にしてから、いつもの展開にする）
+                # Unpacking consumes the whole iterator; materialize it as a
+                # list and use the usual list unpacking.
                 value = f"rt::AsList({value})"
                 vt = TList(vt.elem)
             if isinstance(vt, TClass) and self.inf.classes[vt.name].nt_fields is not None:  # 名前つきタプルの展開
@@ -2162,10 +2163,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 declarations.append(f"{name} = rt::ListCall({sequence});")
             overrides[id(operand)] = name
 
+        seq_node = self.inf.star_seq_nodes.get(id(e))
+        if seq_node is not None:
+            # The starred argument is an iterator: materialize the synthesized
+            # list(...) expression once.
+            seq_name = self.new_tmp("arg")
+            declarations.append(f"auto {seq_name} = rt::AsList({overrides[id(star.value)]});")
+            overrides[id(seq_node)] = seq_name
+
         count = self.inf.star_arg_counts.get(id(e))
         if count is not None:
             minimum, exact = count
-            sequence = overrides[id(star.value)]
+            sequence = overrides[id(seq_node)] if seq_node is not None else overrides[id(star.value)]
             if isinstance(self.type_of(star.value), TOpt):
                 sequence = self.unwrap(sequence, "TypeError", "argument after * must be iterable, not NoneType")
             declarations.append(f"rt::CheckStarArgumentCount(({sequence}).size(), {minimum}, {str(exact).lower()});")

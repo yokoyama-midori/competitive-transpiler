@@ -347,6 +347,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.ref_sigs: dict[FuncRef, tuple[tuple, Type]] = {}  # 値として使う関数 -> 呼び出された引数の型と戻り値の型
         self.fn_arg_types: dict[int, Type] = {}  # operator.itemgetter(...) の呼び出し（id）-> 渡される値の型
         self.star_arg_counts: dict[int, tuple[int, bool]] = {}
+        self.star_seq_nodes: dict[int, ast.expr] = {}  # call (id) -> synthesized list(...) expr for an iterator starred argument
         self.builtin_class_refs: dict[int, str] = {}
         self.bound: dict[int, list[ast.expr]] = {}  # 呼び出し（id）-> 仮引数の並びに直した実引数（既定値を含む）
         self.os_calls: list[tuple[str, ast.Call]] = []  # os.read、os.write、os.close の呼び出し
@@ -3096,15 +3097,22 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             st = unopt(self.ty(val, scope))
             if isinstance(st, TTuple):  # 長さが決まっているので、要素を位置引数にする
                 args += [synth(ast.Subscript(value=val, slice=const(i), ctx=ast.Load())) for i in range(len(st.elems))]
-            elif isinstance(st, (TList, TVTuple)) or st == BOTTOM:
+            elif isinstance(st, (TList, TVTuple, TIter)) or st == BOTTOM:
+                seq = val
+                if isinstance(st, TIter):
+                    # An iterator cannot be subscripted; subscript and slice a
+                    # synthesized list(...) expression instead.
+                    seq = synth(ast.Call(func=synth(ast.Name(id="list", ctx=ast.Load())),
+                                         args=[val], keywords=[]))
+                    self.star_seq_nodes[id(e)] = seq
                 need = max(n_pos - len(args), 0)  # 位置引数のうち、星付きの引数から取る個数
                 self.star_arg_counts[id(e)] = (need, fi.vararg is None)
                 if need and any(fi.defaults[skip + len(args) + j] is not None for j in range(need)):
                     raise CompileError("星付きの引数に、既定値のある仮引数が続く形は未対応です", e.lineno)
-                args += [synth(ast.Subscript(value=val, slice=const(j), ctx=ast.Load())) for j in range(need)]
+                args += [synth(ast.Subscript(value=seq, slice=const(j), ctx=ast.Load())) for j in range(need)]
                 if fi.vararg is not None:
                     rest_expr = synth(ast.Subscript(
-                        value=val, slice=synth(ast.Slice(lower=const(need), upper=None, step=None)), ctx=ast.Load()))
+                        value=seq, slice=synth(ast.Slice(lower=const(need), upper=None, step=None)), ctx=ast.Load()))
             else:
                 raise CompileError(f"星付きの引数は、list と tuple のみ対応しています（{st}）", e.lineno)
         bound_pos: list[ast.expr | None] = [None] * n_pos

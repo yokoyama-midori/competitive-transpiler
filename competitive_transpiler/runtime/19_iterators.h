@@ -197,6 +197,15 @@ bool HasNext(const Iter<T>& it) {
   return it.HasNext();
 }
 
+// `x in it`: consumes the iterator up to the first match (as in CPython).
+template <typename T, typename U>
+bool In(const U& x, const Iter<T>& it) {
+  while (it.HasNext()) {
+    if (it.Next() == x) return true;
+  }
+  return false;
+}
+
 template <typename T>
 typename Iter<T>::Slot Next(const Iter<T>& it) {
   return it.Next();
