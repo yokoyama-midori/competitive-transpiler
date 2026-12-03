@@ -16,7 +16,8 @@ from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
-from .infer import FuncInfo, Infer, Scope, Var, is_main_guard, supports_text_stream_identity
+from .infer import Infer, is_main_guard, supports_text_stream_identity
+from .inference_model import FuncInfo, Scope, Var
 from .types import (
     TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,

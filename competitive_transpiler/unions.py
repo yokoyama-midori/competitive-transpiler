@@ -16,6 +16,7 @@ import copy
 from dataclasses import dataclass, field
 
 from .errors import CompileError
+from .inference_model import Var
 from .libs.sys_lib import STREAM_SLOTS
 from .types import (
     BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TClass, TDeque, TDict, TList, TSet, TTuple, TUnion, TVTuple, Type, union_merge, unopt,
@@ -231,7 +232,6 @@ class UnionInfer:
                     self.store_var[id(cl)] = self.store_var[oid]  # type: ignore[attr-defined]
 
     def new_arm_var(self, scope, name: str, t: Type):
-        from .infer import Var  # 循環 import を避ける
         v = Var(name, "global" if scope.kind == "module" else "local")
         v.raw = t
         scope.vars[name] = v
