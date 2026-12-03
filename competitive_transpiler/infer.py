@@ -23,10 +23,8 @@ from .unions import UnionInfer
 from .libs import LIBS
 from .iowrap import rebinds_standard_stream
 from .inference_model import FuncInfo, Scope, Var
-from .libs.file_lib import FILE
-from .libs.io_lib import STRINGIO
 from .libs.memoryview_lib import MEMORYVIEW
-from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS, TEXT_STREAM
+from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
 from .stdlib import (
@@ -34,6 +32,7 @@ from .stdlib import (
     BUILTINS, DECORATOR_ONLY, SUPPORTED_MODULES, is_known, qualified_builtin,
 )
 from .scopes import stmt_lists
+from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
@@ -44,24 +43,6 @@ from .types import (
 INT64_MAX = 2**63 - 1
 
 
-
-
-TEXT_STREAM_TYPES = {FILE, STRINGIO, TEXT_STREAM}
-
-
-def is_text_stream_type(t: Type) -> bool:
-    t = unopt(t)
-    arms = t.arms if isinstance(t, TUnion) else (t,)
-    return all(arm in TEXT_STREAM_TYPES or arm in (NONE, BOTTOM) for arm in arms)
-
-
-def supports_text_stream_identity(left: Type, right: Type) -> bool:
-    left, right = unopt(left), unopt(right)
-    def stream_type(t: Type) -> bool:
-        return all(a in TEXT_STREAM_TYPES for a in t.arms) if isinstance(t, TUnion) else t in TEXT_STREAM_TYPES
-    if stream_type(left):
-        return stream_type(right) or right in (NONE, BOTTOM)
-    return stream_type(right) and left in (NONE, BOTTOM)
 
 
 def is_typevar_decl(s: ast.stmt) -> bool:
