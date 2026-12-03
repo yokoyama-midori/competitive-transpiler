@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ast
 
+from .ast_utils import is_main_guard
 from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
-from .stdlib import OS_GETENV, CONSTS, COPYFUNCS, CTORS, FUNCS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
+from .stdlib import OS_GETENV, COPYFUNCS, CTORS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .scopes import bound_names
 from .libs import LIBS
@@ -16,7 +17,9 @@ from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
-from .infer import FuncInfo, Infer, Scope, Var, is_main_guard, supports_text_stream_identity
+from .infer import Infer
+from .stream_types import supports_text_stream_identity
+from .inference_model import FuncInfo, Scope, Var
 from .types import (
     TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
@@ -392,9 +395,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         files = list(LIBS.runtime_for(self.inf.used_libs))  # libs のライブラリが宣言したランタイムのファイル
         if self.int_overflow == "promote":
             files += ["00b_bigint", "00c_int_promote"]  # 多倍長整数と、その演算
+        names = select(code, required=files)
         if files:
-            code += f"{RUNTIME_MARK} {' '.join(files)}\n"  # select は、この行から読む（PCH とテストが、完成した C++ から選ぶため）
-        names = select(code)  # ユーザーのコードが使う機能だけを出力する（runtime/ORDER）
+            # Preserve dependency metadata for consumers of generated C++ (such as PCH builds).
+            code += f"{RUNTIME_MARK} {' '.join(files)}\n"
         # embed_runtime=False は、テストのビルドを速くするためのもの（プリコンパイル済みヘッダーを使う）
         rt = runtime_text(names) if self.embed_runtime else f'#include "{include_name(names)}"'
         return code.replace(RUNTIME_PLACEHOLDER, rt, 1)
@@ -1416,8 +1420,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f'rt::ClassRef{{"{builtin_class}"}}'
         if self.inf.var_of(e, self.scope) is None:
             path = self.inf.native_path(e, self.scope)
-            if path in CONSTS:
-                return CONSTS[path][1]
+            if path in LIBS.consts:
+                return LIBS.consts[path][1]
             value = self.native_func_value(path)
             if value is not None:
                 return value
@@ -1487,8 +1491,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if self.type_v(e.value) == CLASS_REF:
                 return f"({self.recv_code(e)}).name"
         path = self.inf.native_path(e, self.scope)
-        if path in CONSTS:
-            return CONSTS[path][1]
+        if path in LIBS.consts:
+            return LIBS.consts[path][1]
         if qualified_builtin(path) in self.inf.FUNC_BUILTINS:
             return self.func_value_code(e, expected)
         value = self.native_func_value(path)
@@ -2568,26 +2572,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             codes = [self.cg(e.args[0])] + [self.cg(a) for a in e.args[1:]]
             return self.ordered(
                 list(e.args), codes, lambda c: f"rt::{GENERIC[path]}({', '.join(c)})")
-        _, _, kind, _, fmt = FUNCS[path]
-
-        kinds = kind.split(",")
-
-        def conv(a: ast.expr) -> str:
-            code = self.cg(a)
-            k = kinds[e.args.index(a)] if len(kinds) > 1 else kinds[0]
-            if k == "num":
-                return self.as_double(code)
-            if k == "int":
-                return self.as_int(code, self.type_of(a))
-            return code
-
-        def build(c: list[str]) -> str:
-            text = fmt.replace("{*}", ", ".join(c))
-            for i, code in enumerate(c):
-                text = text.replace("{%d}" % i, code)
-            return text
-
-        return self.ordered(list(e.args), [conv(a) for a in e.args], build)
+        raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
 
     BUILTIN_FN_CODE = {
         "int": "rt::ToInt(v_)", "float": "rt::ToFloat(v_)", "str": "rt::Str(rt::ToStr(v_))", "bool": "rt::Truth(v_)",

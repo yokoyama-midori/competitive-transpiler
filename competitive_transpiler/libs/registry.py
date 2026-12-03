@@ -25,7 +25,8 @@ from ..types import BOOL, BOTTOM, BYTES, INT, NONE, STR, TFunc, TOpaque, TOpt, T
 
 if TYPE_CHECKING:
     from ..codegen import CodeGen
-    from ..infer import Infer, Scope
+    from ..infer import Infer
+    from ..inference_model import Scope
 
 REQUIRED = None  # 省略できない引数の、既定値
 

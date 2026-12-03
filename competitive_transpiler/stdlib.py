@@ -1,15 +1,8 @@
-"""標準ライブラリ（sys、math）のうち、対応している関数と定数の表。
-
-関数の仕様は (最小引数数, 最大引数数, 引数の種類, 戻り値の型, C++ の呼び出しの書式) です。
-引数の種類は次のとおりです（最大引数数を超える分は、最後の種類を繰り返します）。
-  "int": 整数（bool は int に直す） / "num": 数値（double に直す） / "str": 文字列
-書式の {0}、{1} は変換済みの引数で、{*} はすべての引数をカンマで連結したものです。
-"""
+"""Names and special cases for supported standard-library features."""
 
 from __future__ import annotations
 
 from .libs import LIBS
-from .types import BOOL, BYTES, FLOAT, INT, NONE, STR, TDict, TList, TTuple, Type
 
 SUPPORTED_MODULES = ("atexit", "builtins", "sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
                      "time", "copy", "random", "fractions", "os", "string", "io", "pprint") + tuple(LIBS.modules)
@@ -66,7 +59,7 @@ COPYFUNCS = {"copy.copy", "copy.deepcopy"}
 
 # os.getenv は、戻り値の型が既定値で変わるので、型と生成は個別に書く
 OS_GETENV = "os.getenv"
-SPECIAL_NATIVE_FUNCS = {OS_GETENV, "atexit.register"}
+SPECIAL_NATIVE_FUNCS = {OS_GETENV, "atexit.register", "sys.exit"}
 
 # デコレータとしてだけ使える名前（memo.py が、使う箇所を書き換える）
 DECORATOR_ONLY = {"functools.lru_cache", "functools.cache", "functools.cmp_to_key"}
@@ -77,28 +70,18 @@ DECORATOR_ONLY = {"functools.lru_cache", "functools.cache", "functools.cmp_to_ke
 CTORS = {"collections.defaultdict", "collections.Counter", "collections.deque"}
 
 
-# 要素の型に依存するため、FUNCS の表では書けない関数（型推論と生成は個別に書く）。パス -> C++ の関数名
+# Functions whose result depends on element types: path -> C++ function name.
 GENERIC: dict[str, str] = {
     "functools.reduce": "Reduce", "builtins.zip_star": "ZipStar",
 }
 
-# (最小, 最大, 引数の種類, 戻り値の型, 書式)。最大が None なら個数に上限なし
-FUNCS: dict[str, tuple[int, int | None, str, Type, str]] = {
-    "sys.exit": (0, 1, "exit", NONE, ""),  # 引数は、int、str、None（型と生成は個別に書く）
-}
-
-# 定数: パス -> (型, C++ の式)
-CONSTS: dict[str, tuple[Type, str]] = {
-    "os.environ": (TDict(STR, STR), "rt::Environ()"),
-}
-CONSTS.update(LIBS.consts)
 
 
 def star_names(module: str) -> list[str]:
     """`from module import *` が持ち込む、対応済みの名前（`module.名前` のうち、名前が 1 つだけのもの）。"""
     if module == "builtins":
         return sorted(EXPORTED_BUILTINS)
-    tables = (DECORATOR_ONLY, FUNCS, CONSTS, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,
+    tables = (DECORATOR_ONLY, LIBS.consts, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,
               COPYFUNCS, SORTED_SLICE_FUNCS, LIBS.funcs.keys(), SPECIAL_NATIVE_FUNCS)
     prefix = module + "."
     names = {p[len(prefix):] for t in tables for p in t if p.startswith(prefix) and "." not in p[len(prefix):]}
@@ -106,6 +89,6 @@ def star_names(module: str) -> list[str]:
 
 
 def is_known(path: str) -> bool:
-    return (qualified_builtin(path) is not None or path in DECORATOR_ONLY or path in FUNCS or path in CONSTS or path in MODULE_PATHS or path in GENERIC or path in CTORS
+    return (qualified_builtin(path) is not None or path in DECORATOR_ONLY or path in LIBS.consts or path in MODULE_PATHS or path in GENERIC or path in CTORS
             or path in ITERTOOLS or path in OPERATOR_BINARY or path in OPERATOR_COMPARE or path in OPERATOR_OTHER
             or path in COPYFUNCS or path in SORTED_SLICE_FUNCS or path in LIBS.funcs or path in SPECIAL_NATIVE_FUNCS)

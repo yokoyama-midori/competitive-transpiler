@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 
 from .errors import CompileError
+from .inference_model import FuncInfo, Scope, Var
 from .types import (
     BOOL, BOTTOM, CLASS_BASE, EXC_ARG, FLOAT, INT, NONE, STR, TVTuple, scalar_arms, JoinError, TClass, TClassObj, TFunc, TList, TTuple, Type, class_chain, is_complete, join,
 )
@@ -112,7 +113,6 @@ class ClassInfer:
 
     # ------------------------------------------------------------ 収集
     def collect_class(self, s: ast.ClassDef) -> None:
-        from .infer import FuncInfo, Scope, Var  # 循環 import を避けるため、使うときに読み込む
         if s.name in self.classes or s.name in self.funcs:
             raise CompileError(f"クラス {s.name} が二重に定義されています", s.lineno)
         if s.keywords:

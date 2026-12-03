@@ -2,7 +2,7 @@
 
 解答の先頭付近の `# competitive-verifier: PROBLEM <URL>` から、問題の URL を読む。
 コンパイル（変換と g++）は、解答ごとに 1 回だけ行われ、テストケースごとに、できた実行ファイルが呼ばれる。
-生成物は、リポジトリの管理外（tmp/lc/）に置く。
+生成物は、リポジトリの管理外（build/lc/）に置く。
 
 使い方（このディレクトリで）:
   uv run python make_verify_json.py [解答の名前...]
@@ -18,8 +18,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-WORK = ROOT / "tmp" / "lc"
-CACHE = WORK / ".competitive-verifier" / "cache" / "library-checker-problems"
+WORK = ROOT / "build" / "lc"
+VERIFIER_CONFIG = ROOT / ".cache" / "lc" / "competitive-verifier"
+CACHE = VERIFIER_CONFIG / "cache" / "library-checker-problems"
 # このマシンは、Library Checker のジャッジより遅いため、制限時間を 2 倍にする。info.toml も timelimits.json にもなければ、10 秒にする
 TLE_FACTOR = float(os.environ.get("LC_TLE_FACTOR", "2"))  # 環境変数 LC_TLE_FACTOR で変えられる
 DEFAULT_TLE = float(os.environ.get("LC_DEFAULT_TLE", "10"))
@@ -52,20 +53,19 @@ def main(names: list[str]) -> int:
         build = WORK / "build" / src.stem
         rel = src.relative_to(HERE).as_posix()
         tle = time_limit(m.group(1))
-        # competitive-verifier は、制限時間を超えると、実行を包む time コマンドだけを止め、実行ファイルを残す。
-        # 残った実行ファイルが CPU を使い続けるため、timeout で、制限時間の 1 秒後に強制終了させる
+        # 実行ファイルを timeout で包むと、timeout が別のプロセスグループを作り、
+        # competitive-verifier の TLE 時の強制終了が実行ファイルに届かないため、包まない。
         verification = {
             "type": "problem",
             "name": src.stem,
             "problem": m.group(1),
             "compile": ["bash", str(HERE / "build_competitive_transpiler.sh"), str(src), str(build)],
-            "command": ["timeout", "-s", "KILL", str(tle + 1), str(build / "a.out")],
+            "command": [str(build / "a.out")],
             "tle": tle,
         }
         if os.environ.get("LC_PYPY") == "1":
             del verification["compile"]
             verification["command"] = [
-                "timeout", "-s", "KILL", str(tle + 1),
                 "env", "PYTHONINTMAXSTRDIGITS=0", "pypy3", str(src),
             ]
         files[rel] = {"verification": [verification]}

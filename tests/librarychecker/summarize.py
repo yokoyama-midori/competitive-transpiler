@@ -13,6 +13,19 @@ import sys
 from pathlib import Path
 
 
+def environments(root: Path) -> list[tuple[int, dict]]:
+    """同じ内容の環境をまとめ、(ジョブ数, 環境) の一覧にする。"""
+    groups: dict[str, int] = {}
+    for path in sorted(root.rglob("environment*.json")):
+        try:
+            env = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        key = json.dumps(env, sort_keys=True, ensure_ascii=False)
+        groups[key] = groups.get(key, 0) + 1
+    return [(count, json.loads(key)) for key, count in groups.items()]
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
@@ -40,6 +53,25 @@ def main() -> int:
     print(f"- 失敗: {len(ng)}")
     print(f"- 実行時間の合計（ジョブの並列を含まない）: {total_seconds / 3600:.2f} 時間")
     print()
+    envs = environments(root)
+    if envs:
+        print("### 実行環境")
+        print()
+        print("| ジョブ数 | ランナー | 仮想マシン | CPU | vCPU | OS | g++ |")
+        print("|---:|---|---|---|---:|---|---|")
+        for count, env in envs:
+            runner = env.get("provider") or "—"
+            info = env.get("runner") or {}
+            if info.get("image"):
+                runner += f", {info['image']}"
+            if info.get("image_version"):
+                runner += f" ({info['image_version']})"
+            cpu = env.get("cpu") or {}
+            hardware = env.get("hardware") or {}
+            vm = ", ".join(filter(None, (hardware.get("sys_vendor"), hardware.get("product_name")))) or "—"
+            print(f"| {count} | {runner} | {vm} | {cpu.get('model') or '—'} | {cpu.get('logical_cpus') or '—'} "
+                  f"| {env.get('os') or '—'} | {env.get('gcc') or '—'} |")
+        print()
     if ng:
         print("### 失敗した問題")
         print()

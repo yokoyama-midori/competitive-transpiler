@@ -18,6 +18,7 @@ from .bound_methods import rewrite_bound_methods, rewrite_partials
 from .dataclass_support import desugar_dataclasses
 from .defaults import hoist_defaults
 from .genexpr_lower import lower_generator_expressions
+from .generic_container_calls import lower_generic_container_calls
 from .imports import eliminate_builtin_aliases, hoist_aliases, hoist_imports
 from .decctx import rewrite_decimal_context
 from .iowrap import rewrite_io
@@ -38,6 +39,7 @@ from .nested_classes import hoist_nested_classes
 from .namedtuple_support import desugar_namedtuples
 from .optional import narrow_none_checks
 from .passes_facts import PassFacts
+from .stdlib import BUILTINS
 from .stmt_sugar import sugar
 from .tryimport import rename_handler_vars, resolve_try_imports
 
@@ -51,12 +53,9 @@ class Pass:
     after: tuple[str, ...] = ()
 
 
-def builtins() -> set[str]:
-    from .infer import BUILTINS
-    return BUILTINS
-
-
 PASSES: list[Pass] = [
+    Pass("lower_generic_container_calls", lambda t, g, f: lower_generic_container_calls(t, f),
+         "なし", "組み込みコンテナの型引数付き呼び出しを通常の呼び出しにする"),
     Pass("sugar", lambda t, g, f: sugar(t),
          "なし",
          "文の条件式は if 文に、`list()` と `dict()` は `[]` と `{}` に、`set([])` は `set()` に、`zip(*x)` は `__zip_star(x)` に、`enumerate(x, start=k)` は `enumerate(x, k)` に、`__debug__` は True になっている"),
@@ -114,7 +113,7 @@ PASSES: list[Pass] = [
          "import は、モジュールの先頭にある（hoist_imports のあと）",
          "関数の中の `input = sys.stdin.readline` のような、標準ライブラリの別名は、モジュールの先頭へ移っている",
          after=("hoist_imports",)),
-    Pass("eliminate_builtin_aliases", lambda t, g, f: eliminate_builtin_aliases(t, builtins()),
+    Pass("eliminate_builtin_aliases", lambda t, g, f: eliminate_builtin_aliases(t, BUILTINS),
          "なし",
          "モジュール直下の `trange = range` のような、組み込み関数の別名は、組み込み関数の名前に置き換わっている"),
     Pass("drop_unused_imports", lambda t, g, f: drop_unused_imports(t),

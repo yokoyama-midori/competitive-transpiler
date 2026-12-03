@@ -2,12 +2,11 @@
 
 使い方（リポジトリのルートから）:
     uv run python tests/librarychecker/run_verify.py [問題名...]      # 問題名を省略すると、solutions/ の全件
-    tools/bg.sh lc uv run python tests/librarychecker/run_verify.py [問題名...]   # バックグラウンドで実行する場合
 
 標準出力には、問題ごとの開始と結果だけを出す。competitive-verifier の詳細な出力（-v）は、
-tmp/lc/verbose/<日時>.log に、すべて保存する。失敗の原因を調べるときは、そちらを見る。
+build/lc/verbose/<日時>.log に、すべて保存する。失敗の原因を調べるときは、そちらを見る。
 
-competitive-verifier は、tmp/external/lc の仮想環境のものを使う（README の「準備」を参照）。
+competitive-verifier は、.cache/lc/venv の仮想環境のものを使う。
 """
 from __future__ import annotations
 
@@ -21,10 +20,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from environment import collect as collect_environment
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-WORK = ROOT / "tmp" / "lc"
-VENV_BIN = ROOT / "tmp" / "external" / "lc" / ".venv" / "bin"
+WORK = ROOT / "build" / "lc"
+VENV_BIN = ROOT / ".cache" / "lc" / "venv" / "bin"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # ローカルでは "Start group:Verify: ..."、GitHub Actions の中では "::group::Verify: ..." の形で出る
 START = re.compile(r"(?:Start group:|::group::)Verify: solutions/(\w+)\.py")
@@ -70,7 +71,7 @@ def main(names: list[str]) -> int:
         proc = subprocess.Popen(
             cmd,
             cwd=WORK,
-            env={**os.environ, "PATH": env_path},
+            env={**os.environ, "PATH": env_path, "COMPETITIVE_VERIFY_CONFIG_PATH": str(make.VERIFIER_CONFIG)},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -146,6 +147,10 @@ def main(names: list[str]) -> int:
     summary_path = Path(os.environ.get("LC_SUMMARY", str(WORK / "summary.json")))
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(list(details.values()), ensure_ascii=False, indent=1), encoding="utf-8")
+    environment_name = (summary_path.name.replace("summary", "environment", 1)
+                        if "summary" in summary_path.name else f"environment-{summary_path.name}")
+    environment_path = summary_path.with_name(environment_name)
+    environment_path.write_text(json.dumps(collect_environment(), ensure_ascii=False, indent=1), encoding="utf-8")
 
     if total == 0 or len(results) < total or (code != 0 and not results):
         say(f"エラー: 検証が完了していません（{total} 問中 {len(results)} 問、終了コード {code}）。詳細なログの最後の 40 行:")

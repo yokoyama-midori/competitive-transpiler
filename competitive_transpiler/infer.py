@@ -15,144 +15,34 @@ import ast
 import copy
 import re
 
+from .ast_utils import is_const_expr, is_main_guard
 from .errors import CompileError, Diagnostics
 from .classes import EXC_ALIASES, EXC_NAMES, SYMBOLS, ClassInfer
 from .strings import STR_SPECS, StrInfer
 from .unions import UnionInfer
 from .libs import LIBS
 from .iowrap import rebinds_standard_stream
-from .libs.file_lib import FILE
-from .libs.io_lib import STRINGIO
+from .inference_model import FuncInfo, Scope, Var
 from .libs.memoryview_lib import MEMORYVIEW
-from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS, TEXT_STREAM
+from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .passes_facts import PassFacts
 from .calls import BUILTIN, CLASS, EXCEPTION, SUPER, METHOD, NATIVE, OPEN_STDIN, USER, VALUE, CallTarget
 from .stdlib import (
-    OS_GETENV, CONSTS, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
+    OS_GETENV, COPYFUNCS, CTORS, SORTED_SLICE_FUNCS, GENERIC, IGNORED_MODULES, ITERTOOLS, MODULE_PATHS, star_names, OPERATOR_BINARY, OPERATOR_COMPARE,
     BUILTINS, DECORATOR_ONLY, SUPPORTED_MODULES, is_known, qualified_builtin,
 )
 from .scopes import stmt_lists
+from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, fill_holes, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join,
 )
 
 INT64_MAX = 2**63 - 1
 
 
-
-
-class Var:
-    __slots__ = ("name", "raw", "ann", "kind", "cname")
-
-    def __init__(self, name: str, kind: str):
-        self.name = name
-        self.raw: Type = BOTTOM  # 代入と呼び出しから推論した型（型の合成は、これに対して行う）
-        self.ann: Type | None = None  # 型注釈（推論が決められなかった位置を補うだけ）
-        self.kind = kind  # 'global' | 'local' | 'param' | 'comp'
-        self.cname = name
-
-    @property
-    def ty(self) -> Type:
-        """使う側から見た型。推論した型の、未決定の位置を、型注釈で補ったもの。"""
-        return self.raw if self.ann is None else fill_holes(self.raw, self.ann)
-
-    @ty.setter
-    def ty(self, t: Type) -> None:
-        self.raw = t
-
-
-class Scope:
-    def __init__(self, kind: str, parent: "Scope | None" = None):
-        self.kind = kind  # 'module' | 'func' | 'comp'
-        self.parent = parent
-        self.vars: dict[str, Var] = {}
-        # 変数の分割（webs.py）で増えた変数。同じ名前の 2 つ目以降の web。宣言を出力するために持つ。
-        self.web_vars: list[Var] = []
-        self.global_names: set[str] = set()
-        self.nonlocal_names: set[str] = set()  # nonlocal 宣言された名前（外側の関数の変数を指す）
-        self.local_funcs: dict[str, "FuncInfo"] = {}  # この関数の中で定義された関数
-
-    def all_vars(self) -> list[Var]:
-        return list(self.vars.values()) + self.web_vars
-
-    def lookup(self, name: str) -> Var | None:
-        if name in self.vars:
-            return self.vars[name]
-        if self.kind == "func":
-            return self.parent.lookup(name) if self.parent else None
-        if self.kind == "comp":
-            return self.parent.lookup(name) if self.parent else None
-        return None
-
-
-class FuncInfo:
-    def __init__(self, node: ast.FunctionDef):
-        self.node = node
-        self.name = node.name
-        self.scope: Scope | None = None
-        self.params: list[Var] = []
-        self.defaults: list[ast.expr | None] = []  # params と同じ並び。既定値がなければ None
-        self.ret_raw: Type = BOTTOM  # return から推論した型
-        self.ret_ann: Type | None = None  # 戻り値の型注釈（推論が決められなかった位置を補うだけ）
-        self.n_pos = 0  # 位置引数（キーワードでも渡せる引数）の個数。params の先頭から数える
-        self.kwonly_names: list[str] = []  # キーワード専用引数（params で、位置引数の次に並ぶ）
-        self.vararg: Var | None = None  # *args（params の、キーワード専用引数の次）
-        self.kwarg: Var | None = None  # **kwargs（params の最後）
-        self.has_value_return = False
-        self.is_gen = False  # yield を含む（ジェネレータ関数）
-        self.called = False
-        self.cls = None  # メソッドのとき、そのクラス（ClassInfo）
-        self.kind = "func"  # メソッドの種類: method / static / classmethod / getter / setter
-        self.virtual_root: FuncInfo | None = None  # 基底クラスのメソッドを上書きするとき、上書きの系列の根
-        self.overrides: list[FuncInfo] = []  # 根のとき、この系列の上書き（派生クラスの定義）
-        self.stub = False  # 本体が pass、docstring、raise だけ（抽象メソッドなど。戻り値の型を、系列の型に含めない）
-        self.cname: str | None = None  # メソッドの C++ での名前
-        self.parent: FuncInfo | None = None  # 入れ子の関数のとき、外側の関数
-        self.children: list[FuncInfo] = []  # この関数の中で定義された関数
-
-    @property
-    def ret(self) -> Type:
-        return self.ret_raw if self.ret_ann is None else fill_holes(self.ret_raw, self.ret_ann)
-
-    @ret.setter
-    def ret(self, t: Type) -> None:
-        self.ret_raw = t
-
-
-TEXT_STREAM_TYPES = {FILE, STRINGIO, TEXT_STREAM}
-
-
-def is_text_stream_type(t: Type) -> bool:
-    t = unopt(t)
-    arms = t.arms if isinstance(t, TUnion) else (t,)
-    return all(arm in TEXT_STREAM_TYPES or arm in (NONE, BOTTOM) for arm in arms)
-
-
-def supports_text_stream_identity(left: Type, right: Type) -> bool:
-    left, right = unopt(left), unopt(right)
-    def stream_type(t: Type) -> bool:
-        return all(a in TEXT_STREAM_TYPES for a in t.arms) if isinstance(t, TUnion) else t in TEXT_STREAM_TYPES
-    if stream_type(left):
-        return stream_type(right) or right in (NONE, BOTTOM)
-    return stream_type(right) and left in (NONE, BOTTOM)
-
-
-def is_const_expr(e: ast.expr) -> bool:
-    """定数だけからなる式（引数の既定値に使える）。"""
-    if isinstance(e, ast.Constant):
-        return True
-    if isinstance(e, ast.Name) and e.id.startswith("__default_"):
-        return True  # 定義時に 1 回だけ評価した既定値の変数（defaults.py）
-    if isinstance(e, ast.UnaryOp):
-        return is_const_expr(e.operand)
-    if isinstance(e, ast.BinOp):
-        return is_const_expr(e.left) and is_const_expr(e.right)
-    if isinstance(e, ast.Tuple):
-        return all(is_const_expr(x) for x in e.elts)
-    return False
 
 
 def is_typevar_decl(s: ast.stmt) -> bool:
@@ -163,21 +53,6 @@ def is_typevar_decl(s: ast.stmt) -> bool:
     f = s.value.func
     return (isinstance(f, ast.Name) and f.id == "TypeVar") or (
         isinstance(f, ast.Attribute) and f.attr == "TypeVar" and isinstance(f.value, ast.Name) and f.value.id == "typing")
-
-
-def is_main_guard(stmt: ast.stmt) -> bool:
-    """`if __name__ == "__main__":` かどうか。"""
-    if not isinstance(stmt, ast.If):
-        return False
-    t = stmt.test
-    return (
-        isinstance(t, ast.Compare)
-        and isinstance(t.left, ast.Name) and t.left.id == "__name__"
-        and len(t.ops) == 1 and isinstance(t.ops[0], ast.Eq)
-        and isinstance(t.comparators[0], ast.Constant)
-        and t.comparators[0].value == "__main__"
-        and not stmt.orelse
-    )
 
 
 def target_names(t: ast.expr) -> list[str]:
@@ -409,7 +284,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                      params: dict[str, Var]) -> None:
         if not splittable:
             return
-        wa = WebAnalysis(splittable, list(params), is_main_guard).run(body)
+        wa = WebAnalysis(splittable, list(params)).run(body)
         load_web, store_web = wa.result()
         # web（代表の代入 ID）を、変数名ごとに、定義順に並べる
         first_def: dict[int, int] = {}
@@ -1038,6 +913,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         pass
 
     def st_Assign(self, s: ast.Assign, scope: Scope) -> None:
+        hint = self.facts.generic_container_hints.get(id(s))
+        if hint is not None:
+            for target in s.targets:
+                if isinstance(target, ast.Name):
+                    v = self.var_of(target, scope, store=True)
+                    if v is not None and v.ann is None:
+                        v.ann = self.ann_to_type(hint)
         t = self.ty(s.value, scope)
         for target in s.targets:
             self.assign_target(target, t, scope, s)
@@ -1456,8 +1338,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if v is not None:
             return v.ty
         path = self.native_path(e, scope)
-        if path in CONSTS:
-            return CONSTS[path][0]
+        if path in LIBS.consts:
+            return LIBS.consts[path][0]
         if qualified_builtin(path) in self.FUNC_BUILTINS:
             return TFunc(frozenset({FuncRef(e, scope)}))
         spec = LIBS.funcs.get(path or "")
@@ -2088,8 +1970,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def ty_Attribute(self, e: ast.Attribute, scope: Scope) -> Type:
         path = self.native_path(e, scope)
-        if path in CONSTS:
-            return CONSTS[path][0]
+        if path in LIBS.consts:
+            return LIBS.consts[path][0]
         if qualified_builtin(path) in self.FUNC_BUILTINS:
             return TFunc(frozenset({FuncRef(e, scope)}))
         spec = LIBS.funcs.get(path or "")
@@ -3042,30 +2924,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.call_collection(path, e, scope)
         if path in GENERIC:
             return self.call_generic(path, e, scope)
-        spec = FUNCS.get(path)
-        if spec is None:
-            raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
-        lo, hi, kind, ret, _ = spec
-        if e.keywords or any(isinstance(a, ast.Starred) for a in e.args):
-            raise CompileError(f"{path} のキーワード引数と星付きの引数は未対応です", e.lineno)
-        if len(e.args) < lo or (hi is not None and len(e.args) > hi):
-            want = f"{lo} 個" if lo == hi else (f"{lo} 個以上" if hi is None else f"{lo}〜{hi} 個")
-            raise CompileError(f"{path} の引数は {want}です", e.lineno)
-        kinds = kind.split(",")  # 引数ごとの種類（"int,bytes" のようにコンマで区切る。1 つなら、全部の引数）
-        for i, a in enumerate(e.args):
-            kind = kinds[i] if len(kinds) > 1 else kinds[0]
-            t = self.ty(a, scope)
-            if t == BOTTOM:
-                continue
-            if kind == "int" and not is_intlike(t):
-                raise CompileError(f"{path} の引数は int です（{t} が渡されています）", e.lineno)
-            if kind == "num" and not is_numeric(t) and ("float", t) not in LIBS.unaries:
-                raise CompileError(f"{path} の引数は数値です（{t} が渡されています）", e.lineno)
-            if kind == "bytes" and t != BYTES:
-                raise CompileError(f"{path} の引数は bytes です（{t} が渡されています）", e.lineno)
-            if kind == "str" and t != STR:
-                raise CompileError(f"{path} の引数は str です（{t} が渡されています）", e.lineno)
-        return ret
+        raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
 
     def bind_args(self, fi: FuncInfo, e: ast.Call, scope: Scope, skip: int = 0) -> list[ast.expr]:
         """実引数（位置、キーワード、既定値）を、仮引数の並び（params の、skip 以降）に直す。skip は、先頭の self / cls の分。

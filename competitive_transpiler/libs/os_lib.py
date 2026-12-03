@@ -1,9 +1,9 @@
 """os: 記述子の read、write、close、pipe、fstat（実際のシステムコール）。C++ の実装は runtime/38_os_fd.h。
-os.getenv、os.environ、os.path は、stdlib.py にあります。"""
+os.getenv is handled by the native call implementation."""
 
 from __future__ import annotations
 
-from ..types import BOOL, BYTES, INT, NONE, STR, TTuple
+from ..types import BOOL, BYTES, INT, NONE, STR, TDict, TTuple
 from .memoryview_lib import MEMORYVIEW
 from .registry import BYTES_KIND, INT_KIND, LIBS, P, STR_KIND, Kind, _plain
 
@@ -23,6 +23,7 @@ LIBS.func("os.remove", [P("path", STR_KIND)], NONE, "rt::OsRemove({path})")
 LIBS.func("os.unlink", [P("path", STR_KIND)], NONE, "rt::OsRemove({path})")
 LIBS.func("os.getcwd", [], STR, "rt::OsGetcwd()")
 LIBS.const("os.devnull", STR, 'rt::Str("/dev/null")')
+LIBS.const("os.environ", TDict(STR, STR), "rt::Environ()")
 
 # os.path（存在の確認は、C++ の実装が 26_sys.h で、名前から選ばれる。getsize と join は 38_os_fd.h）
 LIBS.module("os.path", runtime=("38_os_fd",))

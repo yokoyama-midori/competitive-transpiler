@@ -24,6 +24,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -125,10 +126,11 @@ def triggers() -> dict[str, frozenset[str]]:
             for m in modules() if m.optional and m.name not in declared}
 
 
-def select(code: str) -> list[str]:
-    """生成した C++（ランタイムを除く部分）が使うファイルの名前。ORDER の順。"""
+def select(code: str, required: Iterable[str] = ()) -> list[str]:
+    """Select runtime files in ORDER, including explicit and embedded dependencies."""
     words = set(WORD_RE.findall(code))
     chosen = {name for name, names in triggers().items() if names & words}
+    chosen.update(required)
     for line in code.splitlines():
         if line.startswith(RUNTIME_MARK):
             chosen.update(line[len(RUNTIME_MARK):].split())
