@@ -27,3 +27,13 @@ print()
 print("\n".join(map(str, [1, 2, 3])))
 print(sum(map(int, "1 2 3".split())), sorted(map(int, "3 1 2".split())))
 print(list(map(str, map(int, "4 5".split()))))
+
+# starred arguments, membership tests, and truthiness
+def add3(a, b, c):
+    return a + b + c
+
+
+print(add3(*map(int, "1 2 3".split())), add3(0, *map(int, "4 5".split())))
+m2 = map(int, "1 2 3".split())
+print(2 in m2, list(m2))
+print(bool(map(int, "".split())), bool(iter([])))
