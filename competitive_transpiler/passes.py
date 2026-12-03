@@ -18,6 +18,7 @@ from .bound_methods import rewrite_bound_methods, rewrite_partials
 from .dataclass_support import desugar_dataclasses
 from .defaults import hoist_defaults
 from .genexpr_lower import lower_generator_expressions
+from .generic_container_calls import lower_generic_container_calls
 from .imports import eliminate_builtin_aliases, hoist_aliases, hoist_imports
 from .decctx import rewrite_decimal_context
 from .iowrap import rewrite_io
@@ -56,6 +57,8 @@ def builtins() -> set[str]:
 
 
 PASSES: list[Pass] = [
+    Pass("lower_generic_container_calls", lambda t, g, f: lower_generic_container_calls(t, f),
+         "なし", "組み込みコンテナの型引数付き呼び出しを通常の呼び出しにする"),
     Pass("sugar", lambda t, g, f: sugar(t),
          "なし",
          "文の条件式は if 文に、`list()` と `dict()` は `[]` と `{}` に、`set([])` は `set()` に、`zip(*x)` は `__zip_star(x)` に、`enumerate(x, start=k)` は `enumerate(x, k)` に、`__debug__` は True になっている"),

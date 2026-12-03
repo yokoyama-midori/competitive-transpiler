@@ -1038,6 +1038,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         pass
 
     def st_Assign(self, s: ast.Assign, scope: Scope) -> None:
+        hint = self.facts.generic_container_hints.get(id(s))
+        if hint is not None:
+            for target in s.targets:
+                if isinstance(target, ast.Name):
+                    v = self.var_of(target, scope, store=True)
+                    if v is not None and v.ann is None:
+                        v.ann = self.ann_to_type(hint)
         t = self.ty(s.value, scope)
         for target in s.targets:
             self.assign_target(target, t, scope, s)
