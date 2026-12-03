@@ -894,7 +894,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if len(stars) > 1:
                 raise CompileError("星付きの代入先は 1 つだけ使えます", target.lineno)
             if stars:
-                if t != BOTTOM and not isinstance(t, TList):
+                if t != BOTTOM and not isinstance(t, (TList, TIter)):
                     raise CompileError(f"星付きの代入は list の展開のみ対応しています（{t}）", target.lineno)
                 elem = BOTTOM if t == BOTTOM else t.elem  # type: ignore[union-attr]
                 for i, e in enumerate(target.elts):
@@ -908,7 +908,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     raise CompileError(f"タプルの展開の個数が合いません（{n} 個に {len(t.elems)} 個）", target.lineno)
                 for e, et in zip(target.elts, t.elems):
                     self.assign_target(e, et, scope, node)
-            elif isinstance(t, (TList, TVTuple)):
+            elif isinstance(t, (TList, TVTuple, TIter)):
                 for e in target.elts:
                     self.assign_target(e, t.elem, scope, node)
             elif t == BOTTOM:
@@ -3738,7 +3738,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         elems = self.iter_elems(e.args[1:], scope, "map", e)
         if elems is None:
             return BOTTOM
-        return TList(self.fn_ret(e.args[0], elems, scope, e))
+        return TIter(self.fn_ret(e.args[0], elems, scope, e))
 
     def class_reference_type(self, t: Type, node: ast.AST) -> Type:
         t = unopt(t)
@@ -3853,7 +3853,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         f = e.args[0]
         if not (isinstance(f, ast.Constant) and f.value is None):
             self.fn_ret(f, elems, scope, e)
-        return TList(elems[0])
+        return TIter(elems[0])
 
     def bi_enumerate(self, e: ast.Call, scope: Scope) -> Type:
         """for 文の直下以外の enumerate は、(index, 要素) のタプルの list として扱う。"""

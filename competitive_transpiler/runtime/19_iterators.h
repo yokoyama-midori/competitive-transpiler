@@ -145,6 +145,47 @@ Iter<T> IterOf(const List<T>& list) {
                                                      list.vec().end()));
 }
 
+// map(f, list) and filter(f, list): the mapped items are computed eagerly;
+// the result is a one-shot iterator over them.
+template <typename T, typename F>
+auto MapIter(const List<T>& list, F f) {
+  using R = std::decay_t<decltype(f(std::declval<T>()))>;
+  std::vector<typename Iter<R>::Slot> items;
+  items.reserve(list.vec().size());
+  for (const auto& v : list.vec()) items.push_back(f(v));
+  return Iter<R>(std::move(items));
+}
+
+// map(f, a, b, ...): stops at the shortest list.
+template <typename F, typename T, typename... Ts>
+auto MapIterN(F f, const List<T>& first, const List<Ts>&... rest) {
+  const size_t n = std::min<size_t>({first.vec().size(), rest.vec().size()...});
+  using R = std::decay_t<decltype(f(first.vec()[0], rest.vec()[0]...))>;
+  std::vector<typename Iter<R>::Slot> items;
+  items.reserve(n);
+  for (size_t i = 0; i < n; ++i)
+    items.push_back(f(first.vec()[i], rest.vec()[i]...));
+  return Iter<R>(std::move(items));
+}
+
+template <typename T, typename F>
+Iter<T> FilterIter(const List<T>& list, F pred) {
+  std::vector<typename Iter<T>::Slot> items;
+  for (const auto& x : list.vec()) {
+    if (Truth(pred(x))) items.push_back(x);
+  }
+  return Iter<T>(std::move(items));
+}
+
+template <typename T>
+Iter<T> FilterTruthyIter(const List<T>& list) {
+  std::vector<typename Iter<T>::Slot> items;
+  for (const auto& x : list.vec()) {
+    if (Truth(x)) items.push_back(x);
+  }
+  return Iter<T>(std::move(items));
+}
+
 template <typename T>
 bool HasNext(const Iter<T>& it) {
   return it.HasNext();

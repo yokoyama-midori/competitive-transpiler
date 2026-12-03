@@ -805,6 +805,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(vt, TOpt):
                 value = self.unwrap(value, "TypeError", "cannot unpack non-iterable NoneType object")
                 vt = unopt(vt)
+            if isinstance(vt, TIter):
+                # タプルへの展開は、イテレータを最後まで取り出す（list にしてから、いつもの展開にする）
+                value = f"rt::AsList({value})"
+                vt = TList(vt.elem)
             if isinstance(vt, TClass) and self.inf.classes[vt.name].nt_fields is not None:  # 名前つきタプルの展開
                 ci = self.inf.classes[vt.name]
                 tmp = self.new_tmp("u")
@@ -3082,13 +3086,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             srcs = [self.as_list_code(cgv(x), self.type_v(x)) for x in a[1:]]
             fn = self.callable_code(a[0], len(srcs))
             if len(srcs) == 1:
-                return self.ordered(list(a[1:]), srcs, lambda c: f"rt::Map({c[0]}, {fn})")
-            return self.ordered(list(a[1:]), srcs, lambda c: f"rt::MapN({fn}, {', '.join(c)})")
+                return self.ordered(list(a[1:]), srcs, lambda c: f"rt::MapIter({c[0]}, {fn})")
+            return self.ordered(list(a[1:]), srcs, lambda c: f"rt::MapIterN({fn}, {', '.join(c)})")
         if name == "filter":
             src = self.as_list_code(cgv(a[1]), self.type_v(a[1]))
             if isinstance(a[0], ast.Constant):
-                return f"rt::FilterTruthy({src})"
-            return f"rt::Filter({src}, {self.callable_code(a[0], 1)})"
+                return f"rt::FilterTruthyIter({src})"
+            return f"rt::FilterIter({src}, {self.callable_code(a[0], 1)})"
         raise CompileError(f"組み込み関数 {name} は未対応です", e.lineno)
 
     @staticmethod
