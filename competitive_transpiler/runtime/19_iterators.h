@@ -145,6 +145,12 @@ Iter<T> IterOf(const List<T>& list) {
                                                      list.vec().end()));
 }
 
+// An iterator is always truthy, even when exhausted (as in CPython).
+template <typename T>
+bool Truth(const Iter<T>&) {
+  return true;
+}
+
 // map(f, list) and filter(f, list): the mapped items are computed eagerly;
 // the result is a one-shot iterator over them.
 template <typename T, typename F>
