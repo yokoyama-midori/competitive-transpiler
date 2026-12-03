@@ -1,9 +1,16 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "competitive-transpiler"
 version = "0.0.1"
-description = "Python から C++ へのトランスパイラ"
+description = "A Python-to-C++17 transpiler for competitive programming"
 requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
 competitive-transpiler = "competitive_transpiler.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["competitive_transpiler"]
