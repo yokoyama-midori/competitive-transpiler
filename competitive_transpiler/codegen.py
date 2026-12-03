@@ -395,9 +395,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         files = list(LIBS.runtime_for(self.inf.used_libs))  # libs のライブラリが宣言したランタイムのファイル
         if self.int_overflow == "promote":
             files += ["00b_bigint", "00c_int_promote"]  # 多倍長整数と、その演算
+        names = select(code, required=files)
         if files:
-            code += f"{RUNTIME_MARK} {' '.join(files)}\n"  # select は、この行から読む（PCH とテストが、完成した C++ から選ぶため）
-        names = select(code)  # ユーザーのコードが使う機能だけを出力する（runtime/ORDER）
+            # Preserve dependency metadata for consumers of generated C++ (such as PCH builds).
+            code += f"{RUNTIME_MARK} {' '.join(files)}\n"
         # embed_runtime=False は、テストのビルドを速くするためのもの（プリコンパイル済みヘッダーを使う）
         rt = runtime_text(names) if self.embed_runtime else f'#include "{include_name(names)}"'
         return code.replace(RUNTIME_PLACEHOLDER, rt, 1)
