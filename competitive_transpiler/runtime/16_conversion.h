@@ -66,6 +66,13 @@ inline bool ReadDigits(const Str& s, size_t* pos, Str* out) {
 }
 
 inline Int ToInt(const Str& original) {
+#ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
+  int64_t fast_value;
+  const char* begin = original.data();
+  const char* end = begin + original.size();
+  const auto parsed = std::from_chars(begin, end, fast_value);
+  if (parsed.ec == std::errc{} && parsed.ptr == end) return fast_value;
+#endif
   const Str s = Strip(original);
   size_t i = 0;
   bool negative = false;

@@ -858,6 +858,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(vt, TOpt):
                 value = self.unwrap(value, "TypeError", "cannot unpack non-iterable NoneType object")
                 vt = unopt(vt)
+            if isinstance(vt, TIter) and not any(isinstance(el, ast.Starred) for el in target.elts):
+                tmp = self.new_tmp("u")
+                self.em.emit(f"auto {tmp} = rt::UnpackIter<{len(target.elts)}>({value});")
+                for k, el in enumerate(target.elts):
+                    self.assign_value(el, f"std::get<{k}>({tmp})", vt.elem, node, raw=True)
+                return
             if isinstance(vt, TIter):
                 # Unpacking consumes the whole iterator; materialize it as a
                 # list and use the usual list unpacking.

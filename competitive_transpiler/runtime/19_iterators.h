@@ -49,7 +49,21 @@ class Iter {
     return it;
   }
 
+  template <typename F>
+  static Iter FromPull(F pull) {
+    Iter it;
+    it.state_->pull = std::move(pull);
+    return it;
+  }
+
   bool HasNext() const {
+    if (state_->pull) {
+      if (!state_->pending && !state_->finished) {
+        state_->pending = state_->pull();
+        if (!state_->pending) state_->finished = true;
+      }
+      return state_->pending.has_value();
+    }
     if (state_->co) {
       if (!state_->pending && !state_->co->finished()) state_->co->Resume();
       return state_->pending.has_value();
@@ -58,7 +72,7 @@ class Iter {
   }
   Slot Next() const {
     if (!HasNext()) Fatal("StopIteration", "");
-    if (state_->co) {
+    if (state_->co || state_->pull) {
       Slot value = std::move(*state_->pending);
       state_->pending.reset();
       return value;
@@ -67,7 +81,7 @@ class Iter {
   }
   // The rest of the items; the iterator is exhausted afterwards.
   std::vector<Slot> TakeRest() const {
-    if (state_->co) {
+    if (state_->co || state_->pull) {
       std::vector<Slot> rest;
       while (HasNext()) rest.push_back(Next());
       return rest;
@@ -85,7 +99,9 @@ class Iter {
     std::vector<Slot> items;
     size_t pos = 0;
     std::unique_ptr<Coroutine> co;
+    std::function<std::optional<Slot>()> pull;
     std::optional<Slot> pending;
+    bool finished = false;
   };
   std::shared_ptr<State> state_;
 };
@@ -99,33 +115,34 @@ Iter<T> Generate(F body) {
 // argument order.
 template <typename... Ts>
 Iter<std::tuple<Ts...>> ZipIter(const Iter<Ts>&... iters) {
-  return Generate<std::tuple<Ts...>>([=](auto& yielder) mutable {
-    while (true) {
-      bool ok = true;
-      auto take = [&ok](const auto& it) {
-        using Item = decltype(it.Next());
-        if (!ok || !it.HasNext()) {
-          ok = false;
-          return Item();
-        }
-        return it.Next();
-      };
-      std::tuple<Ts...> row{take(iters)...};
-      if (!ok) return;
-      yielder(row);
-    }
+  using Result = std::tuple<Ts...>;
+  return Iter<Result>::FromPull([=]() mutable -> std::optional<Result> {
+    bool ok = true;
+    auto take = [&ok](const auto& it) {
+      using Item = decltype(it.Next());
+      if (!ok || !it.HasNext()) {
+        ok = false;
+        return Item();
+      }
+      return it.Next();
+    };
+    Result row{take(iters)...};
+    if (!ok) return std::nullopt;
+    return row;
   });
 }
 
 template <typename T>
 Iter<std::tuple<Int, T>> EnumerateIter(const Iter<T>& it, Idx start) {
-  return Generate<std::tuple<Int, T>>([=](auto& yielder) mutable {
-    int64_t index = start;
-    while (it.HasNext()) {
-      yielder(std::tuple<Int, T>(Int(index), T(it.Next())));
-      index++;
-    }
-  });
+  using Result = std::tuple<Int, T>;
+  return Iter<Result>::FromPull(
+      [it,
+       index = static_cast<int64_t>(start)]() mutable -> std::optional<Result> {
+        if (!it.HasNext()) return std::nullopt;
+        Result row(Int(index), T(it.Next()));
+        index++;
+        return row;
+      });
 }
 
 // yield from <generator> / yield from <list>
@@ -151,27 +168,50 @@ bool Truth(const Iter<T>&) {
   return true;
 }
 
-// map(f, list) and filter(f, list): the mapped items are computed eagerly;
-// the result is a one-shot iterator over them.
 template <typename T, typename F>
 auto MapIter(const List<T>& list, F f) {
   using R = std::decay_t<decltype(f(std::declval<T>()))>;
-  std::vector<typename Iter<R>::Slot> items;
-  items.reserve(list.vec().size());
-  for (const auto& v : list.vec()) items.push_back(f(v));
-  return Iter<R>(std::move(items));
+  using Slot = typename Iter<R>::Slot;
+  return Iter<R>::FromPull(
+      [list, f, index = size_t{0}]() mutable -> std::optional<Slot> {
+        if (index >= list.vec().size()) return std::nullopt;
+        auto value = list.vec()[index++];
+        return static_cast<Slot>(f(value));
+      });
 }
 
 // map(f, a, b, ...): stops at the shortest list.
 template <typename F, typename T, typename... Ts>
 auto MapIterN(F f, const List<T>& first, const List<Ts>&... rest) {
-  const size_t n = std::min<size_t>({first.vec().size(), rest.vec().size()...});
   using R = std::decay_t<decltype(f(first.vec()[0], rest.vec()[0]...))>;
-  std::vector<typename Iter<R>::Slot> items;
-  items.reserve(n);
-  for (size_t i = 0; i < n; ++i)
-    items.push_back(f(first.vec()[i], rest.vec()[i]...));
-  return Iter<R>(std::move(items));
+  using Slot = typename Iter<R>::Slot;
+  return Iter<R>::FromPull(
+      [f, first, rest..., index = size_t{0}]() mutable -> std::optional<Slot> {
+        if (index >=
+            std::min<size_t>({first.vec().size(), rest.vec().size()...}))
+          return std::nullopt;
+        size_t i = index++;
+        return static_cast<Slot>(f(first.vec()[i], rest.vec()[i]...));
+      });
+}
+
+template <size_t N, typename T>
+std::array<typename Iter<T>::Slot, N> UnpackIter(const Iter<T>& it) {
+  std::array<typename Iter<T>::Slot, N> result{};
+  for (size_t i = 0; i < N; ++i) {
+    if (!it.HasNext()) {
+      Fatal("ValueError", "not enough values to unpack (expected " +
+                              std::to_string(N) + ", got " + std::to_string(i) +
+                              ")");
+    }
+    result[i] = it.Next();
+  }
+  if (it.HasNext()) {
+    it.Next();
+    Fatal("ValueError",
+          "too many values to unpack (expected " + std::to_string(N) + ")");
+  }
+  return result;
 }
 
 template <typename T, typename F>
