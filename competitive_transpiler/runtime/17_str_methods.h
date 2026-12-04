@@ -15,13 +15,14 @@ inline List<Str> Split(const Str& s) {
   List<Str> result;
   size_t i = 0;
   const size_t n = s.size();
+  while (i < n && IsSpace(s[i])) ++i;
+  if (i < n) result.vec().reserve(2);
   while (i < n) {
-    while (i < n && IsSpace(s[i])) ++i;
-    if (i >= n) break;
     size_t j = i;
     while (j < n && !IsSpace(s[j])) ++j;
     result.vec().push_back(s.substr(i, j - i));
     i = j;
+    while (i < n && IsSpace(s[i])) ++i;
   }
   return result;
 }
