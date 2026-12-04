@@ -643,6 +643,28 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 and isinstance(parameter.ty, (TList, TDict, TSet))
                 and all(parameter.name not in bound_names(stmt, imports=True) for stmt in fi.node.body))
 
+    def repeated_int_list_reads(self, target: ast.Subscript, value: ast.expr) -> list[ast.Subscript]:
+        if (not isinstance(target.value, ast.Name) or not isinstance(target.slice, (ast.Name, ast.Constant))
+                or not isinstance(self.type_v(target.value), TList)):
+            return []
+        reads = []
+        for node in ast.walk(value):
+            if isinstance(node, ast.expr) and not isinstance(node, (ast.Name, ast.Constant, ast.Subscript, ast.BinOp, ast.UnaryOp)):
+                return []
+            if isinstance(node, ast.Subscript):
+                if (not isinstance(node.value, ast.Name) or node.value.id != target.value.id
+                        or ast.dump(node.slice, include_attributes=False) != ast.dump(target.slice, include_attributes=False)
+                        or self.type_of(node) != INT):
+                    return []
+                reads.append(node)
+            if isinstance(node, (ast.BinOp, ast.UnaryOp)) and self.type_of(node) not in (INT, BOOL):
+                return []
+            if isinstance(node, ast.Name) and node.id != target.value.id and self.type_of(node) not in (INT, BOOL):
+                return []
+            if isinstance(node, ast.Constant) and not isinstance(node.value, (int, bool)):
+                return []
+        return reads
+
     def st_AugAssign(self, s: ast.AugAssign) -> None:
         if id(s) in self.inf.aug_extend:  # list += 反復できる値
             self.stmt(self.inf.aug_extend[id(s)])
@@ -665,11 +687,25 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"{bind} {b} = {self.sub_base(t.value)};")
             self.em.emit(f"auto {i} = {self.index_code(t.slice, bt)};")
             load = f"rt::MemoryViewAt({b}, {i})" if bt == MEMORYVIEW else f"rt::At({b}, {i})"
-            right = self.cg(s.value, exp)
+            reads = self.repeated_int_list_reads(t, s.value) if lt0 == INT and rt0 in (INT, BOOL) else []
+            if reads:
+                old = self.new_tmp("old")
+                self.em.emit(f"rt::Int {old} = {load};")
+                previous = self.expr_overrides.copy()
+                self.expr_overrides.update({id(node): old for node in reads})
+                try:
+                    right = self.cg(s.value, exp)
+                finally:
+                    self.expr_overrides = previous
+                rhs = self.new_tmp("rhs")
+                self.em.emit(f"rt::Int {rhs} = {right};")
+                load, right = old, rhs
+            else:
+                right = self.cg(s.value, exp)
             if isinstance(lt, TList) and isinstance(s.op, ast.Add):
                 self.em.emit(f"rt::Extend({load}, {right});")
             else:
-                if lt0 == INT and rt0 in (INT, BOOL):
+                if not reads and lt0 == INT and rt0 in (INT, BOOL):
                     old, rhs = self.new_tmp("old"), self.new_tmp("rhs")
                     self.em.emit(f"rt::Int {old} = {load};")
                     self.em.emit(f"rt::Int {rhs} = {right};")
