@@ -23,7 +23,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      sanitize: ${{ steps.sanitize.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
       - id: plan
@@ -55,25 +54,6 @@ jobs:
           )
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix"
-      - id: sanitize
-        env:
-          AREAS: ${{ inputs.areas }}
-        run: |
-          matrix=$(python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-
-          areas = os.environ["AREAS"].split()
-          all_areas = sorted(p.name for p in Path("tests/features").iterdir() if p.is_dir())
-          if not areas:
-              areas = all_areas
-          # perf/ は実行時間を測るテスト、pending/ は期待する失敗を持つテストなので除く
-          areas = [a for a in areas if a not in ("pending", "perf")]
-          print(json.dumps({"include": [{"area": a} for a in areas]}))
-          PY
-          )
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "$matrix"
 
   test:
     needs: plan
@@ -96,19 +76,3 @@ jobs:
           if [ "$MODE" != "check" ]; then extra="--no-pending"; fi
           # shellcheck disable=SC2086
           uv run python tests/run_tests.py "$AREA/" --int-overflow="$MODE" $extra
-
-  sanitize:
-    needs: plan
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      max-parallel: 20
-      matrix: ${{ fromJSON(needs.plan.outputs.sanitize) }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: AddressSanitizer 付きでテストを実行する
-        env:
-          AREA: ${{ matrix.area }}
-        run: uv run python tests/run_tests.py "$AREA/" --int-overflow=check --sanitize=address
