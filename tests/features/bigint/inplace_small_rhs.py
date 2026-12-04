@@ -1,3 +1,4 @@
+# 変換のオプション: --int-overflow=promote
 def check(a, b):
     original = a
     a += b
