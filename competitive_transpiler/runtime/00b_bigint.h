@@ -1716,8 +1716,9 @@ class Int {
     return Int(a.big(t1) ^ b.big(t2));
   }
   void AssignBitOp(const Int& other, char op) {
-    if (small() || rep()->refc != 1 || (!other.small() && rep() == other.rep()) ||
-        rep()->v.neg || other.sign() < 0) {
+    if (small() || rep()->refc != 1 ||
+        (!other.small() && rep() == other.rep()) || rep()->v.neg ||
+        other.sign() < 0) {
       if (op == '&') {
         *this = *this & other;
       } else if (op == '|') {
@@ -1750,7 +1751,8 @@ class Int {
     }
   }
   void AssignArithmetic(const Int& other, char op) {
-    if (small() || rep()->refc != 1 || (!other.small() && rep() == other.rep())) {
+    if (small() || rep()->refc != 1 ||
+        (!other.small() && rep() == other.rep())) {
       if (op == '+') {
         *this = *this + other;
       } else if (op == '-') {
@@ -1759,6 +1761,35 @@ class Int {
         *this = *this * other;
       }
       return;
+    }
+    if (other.small()) {
+      i128 a, result;
+      if (get128(a)) {
+        const i128 b = other.sv();
+        const bool overflow = op == '+' ? __builtin_add_overflow(a, b, &result)
+                              : op == '-'
+                                  ? __builtin_sub_overflow(a, b, &result)
+                                  : __builtin_mul_overflow(a, b, &result);
+        if (!overflow) {
+          if (result >= -(i128(1) << 62) && result < (i128(1) << 62)) {
+            *this = Int(static_cast<i64>(result));
+          } else {
+            const bool neg = result < 0;
+            u128 magnitude = neg ? u128(0) - static_cast<u128>(result)
+                                 : static_cast<u128>(result);
+            Mag& limbs = rep()->v.mag;
+            size_t index = 0;
+            while (magnitude) {
+              if (index == limbs.size()) limbs.push_back(0);
+              limbs[index++] = static_cast<u32>(magnitude);
+              magnitude >>= 32;
+            }
+            limbs.resize(index);
+            rep()->v.neg = neg;
+          }
+          return;
+        }
+      }
     }
     BigInt temporary;
     const BigInt& rhs = other.big(temporary);
@@ -1789,7 +1820,8 @@ class Int {
         left.resize(n, 0);
         u64 carry = 0;
         for (size_t i = 0; i < n; ++i) {
-          carry += static_cast<u64>(left[i]) + (i < right.size() ? right[i] : 0);
+          carry +=
+              static_cast<u64>(left[i]) + (i < right.size() ? right[i] : 0);
           left[i] = static_cast<u32>(carry);
           carry >>= 32;
         }
