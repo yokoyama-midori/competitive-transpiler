@@ -47,6 +47,34 @@ def load_make_verify_json():
     return module
 
 
+def classify_result(path: Path) -> dict[str, str] | None:
+    """Return each problem's outcome from competitive-verifier's result.json.
+
+    The outcome is "AC", "TLE", or "NG". "TLE" means that every failing testcase
+    timed out. Returns None when result.json cannot be read.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    outcomes: dict[str, str] = {}
+    for filename, entry in data.get("files", {}).items():
+        name = Path(filename).stem
+        cases: list[str] = []
+        failed = False
+        for verification in entry.get("verifications", []):
+            testcases = verification.get("testcases") or []
+            if not testcases and verification.get("status") != "success":
+                failed = True
+            for case in testcases:
+                status = case.get("status", "")
+                cases.append(status)
+                if status not in ("AC", "TLE"):
+                    failed = True
+        outcomes[name] = "NG" if failed else ("TLE" if "TLE" in cases else "AC")
+    return outcomes
+
+
 def fmt_seconds(sec: float) -> str:
     sec = int(sec)
     return f"{sec // 60} 分 {sec % 60:02d} 秒" if sec >= 60 else f"{sec} 秒"
@@ -144,6 +172,10 @@ def main(names: list[str]) -> int:
                 details[current] = {"name": current, "status": "NG", "result": results[current], "slowest": slowest, "seconds": time.time() - t_current}
                 say(f"[{index}/{total}] {current}: 失敗: {results[current]}、{slowest}（{fmt_seconds(time.time() - t_current)}）")
     code = proc.wait()
+    outcomes = classify_result(WORK / "result.json")
+    if outcomes is not None:
+        for name, detail in details.items():
+            detail["status"] = outcomes.get(name, detail["status"])
     summary_path = Path(os.environ.get("LC_SUMMARY", str(WORK / "summary.json")))
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(list(details.values()), ensure_ascii=False, indent=1), encoding="utf-8")
@@ -159,11 +191,23 @@ def main(names: list[str]) -> int:
             print("    " + ANSI.sub("", ln), flush=True)
         return 1
 
-    ok = [n for n, r in results.items() if r.startswith("AC")]
-    ng = [n for n, r in results.items() if not r.startswith("AC")]
-    say(f"終了: {total} 問中 AC {len(ok)}、失敗 {len(ng)}（所要 {fmt_seconds(time.time() - started)}、終了コード {code}）")
+    ok = [n for n, d in details.items() if d["status"] == "AC"]
+    tle = [n for n, d in details.items() if d["status"] == "TLE"]
+    ng = [n for n, d in details.items() if d["status"] not in ("AC", "TLE")]
+    say(f"終了: {total} 問中 AC {len(ok)}、時間切れ {len(tle)}、失敗 {len(ng)}（所要 {fmt_seconds(time.time() - started)}、終了コード {code}）")
+    for n in tle:
+        say(f"  時間切れ: {n}: {results[n]}")
     for n in ng:
         say(f"  失敗: {n}: {results[n]}")
+    if outcomes is None:
+        say(f"エラー: {WORK / 'result.json'} を読めないため、検証の結果を確認できません")
+        return 1
+    if ng:
+        return 1
+    if code != 0 and not tle:
+        # The verifier failed without recording a WA, RE, MLE, or TLE testcase.
+        say(f"エラー: competitive-verifier が終了コード {code} で終了しました")
+        return 1
     return 0
 
 
