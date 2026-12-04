@@ -96,6 +96,8 @@ uv run python tests/librarychecker/run_verify.py [problem ...]
 
 `run_verify.py` writes `build/lc/verify_files.json`, `build/lc/result.json`, per-run logs under `build/lc/verbose/`, and a summary to `build/lc/summary.json`. The CI workflow pins the `competitive-verifier` version; keep the command above in sync with `.github/workflows/librarychecker.yml`.
 
+The verification job fails on a WA, RE, or MLE verdict. A TLE is reported in the summary but does not fail the job.
+
 ## Repository Layout
 
 - `competitive_transpiler/`: Transpiler front-end, passes, type inference, C++ code generator, and `runtime/` C++17 headers.
