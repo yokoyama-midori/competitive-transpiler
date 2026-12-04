@@ -16,9 +16,16 @@ inline List<Str> Split(const Str& s) {
   size_t i = 0;
   const size_t n = s.size();
   while (i < n && IsSpace(s[i])) ++i;
-  if (i < n) result.vec().reserve(2);
+  if (i == n) return result;
+  size_t j = i;
+  while (j < n && !IsSpace(s[j])) ++j;
+  size_t next = j;
+  while (next < n && IsSpace(s[next])) ++next;
+  if (next < n) result.vec().reserve(2);
+  result.vec().push_back(s.substr(i, j - i));
+  i = next;
   while (i < n) {
-    size_t j = i;
+    j = i;
     while (j < n && !IsSpace(s[j])) ++j;
     result.vec().push_back(s.substr(i, j - i));
     i = j;
