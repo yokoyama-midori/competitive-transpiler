@@ -112,7 +112,8 @@ inline int64_t OsWrite(Idx fd, const MemoryView& view) {
   const auto& s = RequireMemoryView(view);
   if (s.length != 1 && s.stride != 1)
     Fatal("BufferError", "memoryview: underlying buffer is not C-contiguous");
-  return OsWriteBuffer(fd, s.data->data() + s.offset, static_cast<size_t>(s.length));
+  return OsWriteBuffer(fd, s.data->data() + s.offset,
+                       static_cast<size_t>(s.length));
 }
 
 inline StatResult OsFstat(Idx fd) {

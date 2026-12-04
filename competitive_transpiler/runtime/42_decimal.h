@@ -724,7 +724,8 @@ inline int DecCmp(const Decimal& a, const Decimal& b) {
   return a.neg ? -magnitude : magnitude;
 }
 
-template <typename T, std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
+template <typename T,
+          std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
 bool UnionCrossEq(const Decimal& a, const T& b) {
   if constexpr (std::is_floating_point_v<T>) {
     return std::isfinite(b) && DecCmp(a, DecFromDouble(b)) == 0;
@@ -734,15 +735,22 @@ bool UnionCrossEq(const Decimal& a, const T& b) {
     return DecCmp(a, Decimal(b)) == 0;
   }
 }
-template <typename T, std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
-bool UnionCrossEq(const T& a, const Decimal& b) { return UnionCrossEq(b, a); }
+template <typename T,
+          std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
+bool UnionCrossEq(const T& a, const Decimal& b) {
+  return UnionCrossEq(b, a);
+}
 
 #ifdef COMPETITIVE_TRANSPILER_RUNTIME_30_FRACTION_H_
 inline bool UnionCrossEq(const Decimal& a, const Fraction& b) {
-  const DecBig product = DecMulBig(DecFromDigits(a.digits), DecFromU64(static_cast<uint64_t>(b.den)));
-  return DecCmp(Decimal(a.neg, DecToDigits(product), a.exp), Decimal(b.num)) == 0;
+  const DecBig product = DecMulBig(DecFromDigits(a.digits),
+                                   DecFromU64(static_cast<uint64_t>(b.den)));
+  return DecCmp(Decimal(a.neg, DecToDigits(product), a.exp), Decimal(b.num)) ==
+         0;
 }
-inline bool UnionCrossEq(const Fraction& a, const Decimal& b) { return UnionCrossEq(b, a); }
+inline bool UnionCrossEq(const Fraction& a, const Decimal& b) {
+  return UnionCrossEq(b, a);
+}
 #endif
 
 inline bool operator==(const Decimal& a, const Decimal& b) {

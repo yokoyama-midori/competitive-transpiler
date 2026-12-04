@@ -305,8 +305,9 @@ List<T> IterList(const List<T>& list) {
 template <typename X>
 auto IterList(const X& x) {
   if constexpr (IsNum<X>) {
-    const char* type = std::is_same_v<X, bool> ? "bool" :
-                       std::is_floating_point_v<X> ? "float" : "int";
+    const char* type = std::is_same_v<X, bool>       ? "bool"
+                       : std::is_floating_point_v<X> ? "float"
+                                                     : "int";
     Fatal("TypeError", Str("'") + type + "' object is not iterable");
     return List<X>();
   } else {

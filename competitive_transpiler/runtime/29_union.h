@@ -34,19 +34,23 @@ class UnionValue {
 
 template <typename... Ts>
 TextStream TextStreamOf(const UnionValue<Ts...>& u) {
-  return std::visit([](const auto& x) -> TextStream { return TextStreamOf(x); }, u.v);
+  return std::visit([](const auto& x) -> TextStream { return TextStreamOf(x); },
+                    u.v);
 }
 
 template <typename T, typename = void>
 struct HasTextStreamIdentity : std::false_type {};
 template <typename T>
-struct HasTextStreamIdentity<T, std::void_t<decltype(TextStreamIdentity(std::declval<const T&>()))>>
+struct HasTextStreamIdentity<
+    T, std::void_t<decltype(TextStreamIdentity(std::declval<const T&>()))>>
     : std::true_type {};
 
 template <typename T>
-struct HasTextStreamIdentity<std::optional<T>, void> : HasTextStreamIdentity<T> {};
+struct HasTextStreamIdentity<std::optional<T>, void>
+    : HasTextStreamIdentity<T> {};
 
-template <typename... Ts, std::enable_if_t<(HasTextStreamIdentity<Ts>::value && ...), int> = 0>
+template <typename... Ts,
+          std::enable_if_t<(HasTextStreamIdentity<Ts>::value && ...), int> = 0>
 const void* TextStreamIdentity(const UnionValue<Ts...>& u) {
   return std::visit([](const auto& x) { return TextStreamIdentity(x); }, u.v);
 }
@@ -95,12 +99,15 @@ bool TupleAnyEq(const A& a, const B& b) {
 
 // Library types can provide overloads for comparisons with other types.
 template <typename A, typename B>
-bool UnionCrossEq(const A&, const B&) { return false; }
+bool UnionCrossEq(const A&, const B&) {
+  return false;
+}
 
 // Numbers and tuple elements compare by value, even when their types differ.
 template <typename A, typename B>
 bool AnyEq(const A& a, const B& b) {
-  if constexpr (HasTextStreamIdentity<A>::value && HasTextStreamIdentity<B>::value) {
+  if constexpr (HasTextStreamIdentity<A>::value &&
+                HasTextStreamIdentity<B>::value) {
     return TextStreamIdentity(a) == TextStreamIdentity(b);
   } else if constexpr ((IsNum<A> || std::is_same_v<A, Bool8>) &&
                        (IsNum<B> || std::is_same_v<B, Bool8>)) {
@@ -286,7 +293,8 @@ auto UnionAdopt(X&& x) {
   if constexpr (std::is_same_v<D, U> || std::is_same_v<D, std::optional<U>>) {
     return D(std::forward<X>(x));
   } else if constexpr (IsUnionValue<D>::value) {
-    return std::visit([](const auto& arm) -> U { return UnionAdopt<U>(arm); }, x.v);
+    return std::visit([](const auto& arm) -> U { return UnionAdopt<U>(arm); },
+                      x.v);
   } else {
     using Plain = std::conditional_t<std::is_same_v<D, Bool8>, bool, D>;
     return U::template Of<UnionIndexOf<Plain, typename U::V>()>(
@@ -327,7 +335,8 @@ VTuple<T> ToVTupleUnion(const std::tuple<Ts...>& t) {
   std::vector<typename VTuple<T>::Slot> items;
   items.reserve(sizeof...(Ts));
   std::apply(
-      [&](const auto&... xs) { (items.push_back(ElemConvert<T>(xs)), ...); }, t);
+      [&](const auto&... xs) { (items.push_back(ElemConvert<T>(xs)), ...); },
+      t);
   return VTuple<T>(std::move(items));
 }
 

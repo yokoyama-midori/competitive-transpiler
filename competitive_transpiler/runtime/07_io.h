@@ -34,43 +34,47 @@ inline const TextStream& OriginalStdin() {
   static const auto stream = [] {
     auto closed = std::make_shared<bool>(false);
     return TextStream(std::make_shared<TextStreamOps>(
-      TextStreamOps{[](StreamSize size) {
-                      if (size.value_or(-1) < 0) {
-                        return Str(std::istreambuf_iterator<char>(std::cin),
-                                   std::istreambuf_iterator<char>());
-                      }
-                      Str result;
-                      for (int64_t i = 0; i < *size; ++i) {
-                        const auto ch = std::cin.get();
-                        if (ch == std::char_traits<char>::eof()) break;
-                        result.push_back(static_cast<char>(ch));
-                      }
-                      return result;
-                    },
-                    [](StreamSize size) {
-                      Str line;
-                      if (size.value_or(-1) < 0) {
-                        if (!std::getline(std::cin, line)) return line;
-                        if (!std::cin.eof()) line.push_back('\n');
-                      } else {
-                        while (line.size() < static_cast<size_t>(*size)) {
+        TextStreamOps{[](StreamSize size) {
+                        if (size.value_or(-1) < 0) {
+                          return Str(std::istreambuf_iterator<char>(std::cin),
+                                     std::istreambuf_iterator<char>());
+                        }
+                        Str result;
+                        for (int64_t i = 0; i < *size; ++i) {
                           const auto ch = std::cin.get();
                           if (ch == std::char_traits<char>::eof()) break;
-                          line.push_back(static_cast<char>(ch));
-                          if (ch == '\n') break;
+                          result.push_back(static_cast<char>(ch));
                         }
-                      }
-                      return line;
-                    },
-                    {},
-                    [] {}, {}, nullptr, [] { return int64_t{0}; },
-                    [closed] {
-                      if (!*closed) {
-                        *closed = true;
-                        ::close(0);
-                      }
-                    },
-                    [closed] { return *closed; }, true}));
+                        return result;
+                      },
+                      [](StreamSize size) {
+                        Str line;
+                        if (size.value_or(-1) < 0) {
+                          if (!std::getline(std::cin, line)) return line;
+                          if (!std::cin.eof()) line.push_back('\n');
+                        } else {
+                          while (line.size() < static_cast<size_t>(*size)) {
+                            const auto ch = std::cin.get();
+                            if (ch == std::char_traits<char>::eof()) break;
+                            line.push_back(static_cast<char>(ch));
+                            if (ch == '\n') break;
+                          }
+                        }
+                        return line;
+                      },
+                      {},
+                      [] {},
+                      {},
+                      nullptr,
+                      [] { return int64_t{0}; },
+                      [closed] {
+                        if (!*closed) {
+                          *closed = true;
+                          ::close(0);
+                        }
+                      },
+                      [closed] { return *closed; },
+                      true}));
   }();
   return stream;
 }
@@ -85,7 +89,9 @@ inline TextStream OriginalOutput(FILE* file) {
                       std::fwrite(text.data(), 1, text.size(), file);
                       return static_cast<int64_t>(text.size());
                     },
-                    [file] { std::fflush(file); }, {}, nullptr,
+                    [file] { std::fflush(file); },
+                    {},
+                    nullptr,
                     [file] { return static_cast<int64_t>(::fileno(file)); },
                     [file, closed] {
                       if (!*closed) {
@@ -94,7 +100,8 @@ inline TextStream OriginalOutput(FILE* file) {
                         ::close(::fileno(file));
                       }
                     },
-                    [closed] { return *closed; }, true});
+                    [closed] { return *closed; },
+                    true});
 }
 
 inline const TextStream& OriginalStdout() {

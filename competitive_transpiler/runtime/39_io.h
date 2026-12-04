@@ -138,9 +138,7 @@ class MemoryStream {
   bool Writable() const { return Open(), true; }
   bool Seekable() const { return Open(), true; }
   bool Isatty() const { return Open(), false; }
-  int64_t Fileno() const {
-    Fatal("UnsupportedOperation", "fileno");
-  }
+  int64_t Fileno() const { Fatal("UnsupportedOperation", "fileno"); }
 
  private:
   struct State {

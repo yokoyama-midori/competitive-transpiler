@@ -198,8 +198,10 @@ inline TextStream TextStreamOf(const File& file) {
       [file](const Str& text) { return FileWrite(file, text); },
       [file] { FileFlush(file); },
       {},
-      TextStreamIdentity(file), [file] { return FileFileno(file); },
-      [file] { FileClose(file); }, [file] { return file->closed; }});
+      TextStreamIdentity(file),
+      [file] { return FileFileno(file); },
+      [file] { FileClose(file); },
+      [file] { return file->closed; }});
 }
 
 }  // namespace pyrt

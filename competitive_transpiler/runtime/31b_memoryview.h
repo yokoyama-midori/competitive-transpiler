@@ -48,13 +48,15 @@ inline int64_t MemoryViewAt(const MemoryView& view, Idx index) {
   const auto& s = RequireMemoryView(view);
   int64_t i = index;
   if (i < 0) i += s.length;
-  if (i < 0 || i >= s.length) Fatal("IndexError", "index out of bounds on dimension 1");
-  return static_cast<unsigned char>((*s.data)[static_cast<size_t>(s.offset + i * s.stride)]);
+  if (i < 0 || i >= s.length)
+    Fatal("IndexError", "index out of bounds on dimension 1");
+  return static_cast<unsigned char>(
+      (*s.data)[static_cast<size_t>(s.offset + i * s.stride)]);
 }
 inline MemoryView MemoryViewSlice(const MemoryView& view,
-                                   std::optional<int64_t> lower,
-                                   std::optional<int64_t> upper,
-                                   std::optional<int64_t> step) {
+                                  std::optional<int64_t> lower,
+                                  std::optional<int64_t> upper,
+                                  std::optional<int64_t> step) {
   const auto& s = RequireMemoryView(view);
   const auto bounds = SliceIndices(s.length, lower, upper, step);
   MemoryView out;
@@ -62,7 +64,7 @@ inline MemoryView MemoryViewSlice(const MemoryView& view,
   out.state->length = bounds.length;
   if (bounds.length > 0) out.state->offset = s.offset + bounds.start * s.stride;
   const __int128 stride = static_cast<__int128>(s.stride) * bounds.step;
-  out.state->stride = stride > INT64_MAX ? INT64_MAX
+  out.state->stride = stride > INT64_MAX   ? INT64_MAX
                       : stride < INT64_MIN ? INT64_MIN
                                            : static_cast<int64_t>(stride);
   return out;
@@ -79,7 +81,8 @@ inline List<Int> MemoryViewList(const MemoryView& view) {
   const auto& s = RequireMemoryView(view);
   List<Int> out;
   out.vec().reserve(static_cast<size_t>(s.length));
-  for (int64_t i = 0; i < s.length; ++i) out.vec().push_back(MemoryViewAt(view, i));
+  for (int64_t i = 0; i < s.length; ++i)
+    out.vec().push_back(MemoryViewAt(view, i));
   return out;
 }
 inline List<Int> AsList(const MemoryView& view) { return MemoryViewList(view); }
@@ -87,10 +90,21 @@ inline void MemoryViewRelease(const MemoryView& view) {
   view.state->released = true;
   view.state->data.reset();
 }
-inline bool MemoryViewReadonly(const MemoryView& view) { RequireMemoryView(view); return true; }
-inline int64_t MemoryViewItemSize(const MemoryView& view) { RequireMemoryView(view); return 1; }
-inline Str MemoryViewFormat(const MemoryView& view) { RequireMemoryView(view); return "B"; }
-inline Str MemoryViewHex(const MemoryView& view) { return BytesHex(MemoryViewBytes(view)); }
+inline bool MemoryViewReadonly(const MemoryView& view) {
+  RequireMemoryView(view);
+  return true;
+}
+inline int64_t MemoryViewItemSize(const MemoryView& view) {
+  RequireMemoryView(view);
+  return 1;
+}
+inline Str MemoryViewFormat(const MemoryView& view) {
+  RequireMemoryView(view);
+  return "B";
+}
+inline Str MemoryViewHex(const MemoryView& view) {
+  return BytesHex(MemoryViewBytes(view));
+}
 
 }  // namespace pyrt
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_31B_MEMORYVIEW_H_
