@@ -59,7 +59,7 @@
   .switch::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
   .switch:checked { background: var(--accent); border-color: var(--accent); }
   .switch:checked::before { transform: translateX(14px); background: var(--accent-fg); }
-  select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
+  select, button, a.icon-button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
   button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   button:enabled { cursor: pointer; }
   button:enabled:hover { filter: brightness(.93); }
@@ -83,10 +83,14 @@
   .pane-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 12px; border-bottom: 1px solid var(--border); }
   .pane-actions { display: flex; gap: 6px; }
   .pane-actions button { font-size: 13px; padding: 4px 8px; }
-  button.icon-button {
+  .toolbar-actions { display: flex; align-items: center; gap: 6px; }
+  button.icon-button, a.icon-button {
     position: relative; display: inline-grid; place-items: center;
-    width: 32px; height: 32px; padding: 0;
+    width: 32px; height: 32px; padding: 0; text-decoration: none;
   }
+  a.icon-button:hover { filter: brightness(.93); }
+  :root[data-theme="dark"] a.icon-button:hover { filter: brightness(1.25); }
+  a.icon-button:active { filter: brightness(.83); transform: translateY(1px); }
   .icon-button svg { width: 17px; height: 17px; }
   .icon-button::after {
     content: attr(data-tooltip); position: absolute; top: calc(100% + 5px); left: 50%;
@@ -168,6 +172,12 @@
 <main>
   <header class="toolbar">
     <h1>Competitive Transpiler</h1>
+    <div class="toolbar-actions">
+    <a href="https://github.com/yokoyama-midori/competitive-transpiler" class="icon-button" aria-label="GitHub repository" data-tooltip="GitHub repository">
+      <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-1.9c-3.14.68-3.8-1.33-3.8-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.68.08-.68 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.64 1.22 3.28.93.1-.72.4-1.22.72-1.5-2.51-.29-5.15-1.25-5.15-5.57 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.15a10.77 10.77 0 0 1 5.64 0c2.14-1.45 3.1-1.15 3.1-1.15.61 1.55.23 2.7.11 2.98.72.79 1.15 1.8 1.15 3.02 0 4.33-2.64 5.28-5.16 5.56.41.36.77 1.04.77 2.09v3.1c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z" />
+      </svg>
+    </a>
     <button type="button" popovertarget="settings" class="icon-button" aria-label="Settings" data-tooltip="Settings">
       <svg aria-hidden="true" class="icon-settings" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
@@ -198,6 +208,7 @@
           </select>
         </label>
       </section>
+    </div>
     </div>
   </header>
 
@@ -285,7 +296,7 @@ import { Compartment, EditorState } from "https://esm.sh/@codemirror/state@6.7.6
 import { drawSelection, EditorView, keymap, lineNumbers } from "https://esm.sh/@codemirror/view@6.44.2?target=es2022";
 import {
   cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, indentWithTab,
-  selectDocEnd, selectDocStart,
+  selectAll, selectDocEnd, selectDocStart,
 } from "https://esm.sh/@codemirror/commands@6.11.2?target=es2022";
 import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from "https://esm.sh/@codemirror/language@6.13.1?target=es2022";
 import { getSearchQuery, search, searchKeymap, searchPanelOpen } from "https://esm.sh/@codemirror/search@6.7.2?target=es2022";
@@ -425,6 +436,7 @@ const outputEditor = new EditorView({
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
     EditorView.contentAttributes.of({tabindex: "0"}),
+    keymap.of([{key: "Mod-a", run: selectAll}]),
     drawSelection(),
   ],
 });
