@@ -858,6 +858,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(vt, TOpt):
                 value = self.unwrap(value, "TypeError", "cannot unpack non-iterable NoneType object")
                 vt = unopt(vt)
+            if (not raw and isinstance(vt, TIter) and isinstance(node, ast.Assign)
+                    and len(node.targets) == 1 and node.targets[0] is target
+                    and not any(isinstance(el, ast.Starred) for el in target.elts)
+                    and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == "map" and self.inf.var_of(node.value.func, self.scope) is None
+                    and len(node.value.args) == 2 and not node.value.keywords
+                    and isinstance(self.type_of(node.value.args[1]), TList)):
+                fn = self.new_tmp("fn")
+                src = self.new_tmp("src")
+                tmp = self.new_tmp("u")
+                func_code = self.callable_code(node.value.args[0], 1)
+                src_code = self.cg(node.value.args[1])
+                self.em.emit(f"auto {tmp} = ([&]() {{ auto {fn} = {func_code}; auto {src} = {src_code}; "
+                             f"return rt::UnpackMap<{len(target.elts)}>({src}, {fn}); }})();")
+                for k, el in enumerate(target.elts):
+                    self.assign_value(el, f"std::get<{k}>({tmp})", vt.elem, node, raw=True)
+                return
             if isinstance(vt, TIter) and not any(isinstance(el, ast.Starred) for el in target.elts):
                 tmp = self.new_tmp("u")
                 self.em.emit(f"auto {tmp} = rt::UnpackIter<{len(target.elts)}>({value});")
@@ -3143,11 +3160,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "all":
             return f"rt::All({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "map":
-            srcs = [self.as_list_code(cgv(x), self.type_v(x)) for x in a[1:]]
+            has_iter = any(isinstance(unopt(self.type_v(x)), TIter) for x in a[1:])
+            srcs = [cgv(x) if isinstance(unopt(self.type_v(x)), TIter)
+                    else self.as_list_code(cgv(x), self.type_v(x)) for x in a[1:]]
             fn = self.callable_code(a[0], len(srcs))
             if len(srcs) == 1:
-                return self.ordered(list(a[1:]), srcs, lambda c: f"rt::MapIter({c[0]}, {fn})")
-            return self.ordered(list(a[1:]), srcs, lambda c: f"rt::MapIterN({fn}, {', '.join(c)})")
+                return self.ordered(list(a), [fn, *srcs], lambda c: f"rt::MapIter({c[1]}, {c[0]})")
+            if has_iter:
+                return self.ordered(list(a), [fn, *srcs],
+                                    lambda c: f"rt::MapIterN({c[0]}, {', '.join(f'rt::MapInput({x})' for x in c[1:])})")
+            return self.ordered(list(a), [fn, *srcs], lambda c: f"rt::MapIterN({c[0]}, {', '.join(c[1:])})")
         if name == "filter":
             src = self.as_list_code(cgv(a[1]), self.type_v(a[1]))
             if isinstance(a[0], ast.Constant):

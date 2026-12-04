@@ -12,7 +12,7 @@ import string
 
 from .errors import CompileError
 from .libs import LIBS
-from .types import BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TList, TOpt, TTuple, TUnion, TVTuple, Type, is_intlike, scalar_arms, unopt
+from .types import BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TIter, TList, TOpt, TTuple, TUnion, TVTuple, Type, is_intlike, scalar_arms, unopt
 
 # 引数の種類: s = str、i = int、oi = int か None、ns = str か None、S = str か str の tuple、b = bool
 STR_LIST = TList(STR)
@@ -308,6 +308,8 @@ class StrGen:
             if isinstance(raw, TOpt):
                 code = self.unwrap(code, "TypeError", "can only join an iterable")
             lv = self.inf.as_list_type(unopt(raw))
+            if isinstance(unopt(raw), TIter) and lv is not None and lv.elem == STR:
+                return self.ordered([f.value, src], [recv, code], lambda c: f"rt::JoinIter({c[0]}, {c[1]})")
             code = self.as_list_code(code, raw)
             if lv is not None and isinstance(lv.elem, TOpt):
                 code = f"rt::UnwrapList({code})"  # 要素が Optional の list は、値の list にする（None なら TypeError）

@@ -180,6 +180,38 @@ auto MapIter(const List<T>& list, F f) {
       });
 }
 
+template <typename T>
+Iter<T> MapInput(const Iter<T>& it) {
+  return it;
+}
+
+template <typename T>
+Iter<T> MapInput(const List<T>& list) {
+  using Slot = typename Iter<T>::Slot;
+  return Iter<T>::FromPull(
+      [list, index = size_t{0}]() mutable -> std::optional<Slot> {
+        if (index >= list.vec().size()) return std::nullopt;
+        return list.vec()[index++];
+      });
+}
+
+template <typename T, typename F>
+auto MapIter(const Iter<T>& it, F f) {
+  using R = std::decay_t<decltype(f(std::declval<T>()))>;
+  using Slot = typename Iter<R>::Slot;
+  return Iter<R>::FromPull([it, f]() mutable -> std::optional<Slot> {
+    if (!it.HasNext()) return std::nullopt;
+    return static_cast<Slot>(f(it.Next()));
+  });
+}
+
+template <typename F, typename... Ts>
+auto MapIterN(F f, const Iter<Ts>&... iters) {
+  return MapIter(ZipIter(iters...), [f](const std::tuple<Ts...>& values) {
+    return std::apply(f, values);
+  });
+}
+
 // map(f, a, b, ...): stops at the shortest list.
 template <typename F, typename T, typename... Ts>
 auto MapIterN(F f, const List<T>& first, const List<Ts>&... rest) {
@@ -208,6 +240,30 @@ std::array<typename Iter<T>::Slot, N> UnpackIter(const Iter<T>& it) {
   }
   if (it.HasNext()) {
     it.Next();
+    Fatal("ValueError",
+          "too many values to unpack (expected " + std::to_string(N) + ")");
+  }
+  return result;
+}
+
+template <size_t N, typename T, typename F>
+auto UnpackMap(const List<T>& list, F f) {
+  using R = std::decay_t<decltype(f(std::declval<T>()))>;
+  using Slot = typename Storage<R>::Type;
+  std::array<Slot, N> result{};
+  size_t index = 0;
+  for (; index < N; ++index) {
+    if (index >= list.vec().size()) {
+      Fatal("ValueError", "not enough values to unpack (expected " +
+                              std::to_string(N) + ", got " +
+                              std::to_string(index) + ")");
+    }
+    auto value = list.vec()[index];
+    result[index] = static_cast<Slot>(f(value));
+  }
+  if (index < list.vec().size()) {
+    auto value = list.vec()[index];
+    (void)f(value);
     Fatal("ValueError",
           "too many values to unpack (expected " + std::to_string(N) + ")");
   }
@@ -249,6 +305,18 @@ bool In(const U& x, const Iter<T>& it) {
 template <typename T>
 typename Iter<T>::Slot Next(const Iter<T>& it) {
   return it.Next();
+}
+
+inline Str JoinIter(const Str& sep, const Iter<Str>& it) {
+  Str result;
+  bool first = true;
+  while (it.HasNext()) {
+    Str part = it.Next();
+    if (!first) result += sep;
+    first = false;
+    result += part;
+  }
+  return result;
 }
 
 template <typename T, typename U>
