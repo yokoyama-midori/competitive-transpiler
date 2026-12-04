@@ -3164,12 +3164,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             srcs = [cgv(x) if isinstance(unopt(self.type_v(x)), TIter)
                     else self.as_list_code(cgv(x), self.type_v(x)) for x in a[1:]]
             fn = self.callable_code(a[0], len(srcs))
-            if len(srcs) == 1:
-                return self.ordered(list(a), [fn, *srcs], lambda c: f"rt::MapIter({c[1]}, {c[0]})")
-            if has_iter:
-                return self.ordered(list(a), [fn, *srcs],
-                                    lambda c: f"rt::MapIterN({c[0]}, {', '.join(f'rt::MapInput({x})' for x in c[1:])})")
-            return self.ordered(list(a), [fn, *srcs], lambda c: f"rt::MapIterN({c[0]}, {', '.join(c[1:])})")
+            def build_map(c: list[str]) -> str:
+                if len(srcs) == 1:
+                    return f"rt::MapIter({c[1]}, {c[0]})"
+                args = [f"rt::MapInput({x})" for x in c[1:]] if has_iter else c[1:]
+                return f"rt::MapIterN({c[0]}, {', '.join(args)})"
+            if need_order(list(a), self.inf.expr_types):
+                names = [self.new_tmp("map") for _ in a]
+                decls = " ".join(f"auto {n} = {c};" for n, c in zip(names, [fn, *srcs]))
+                return f"([&]() {{ {decls} return {build_map(names)}; }})()"
+            return build_map([fn, *srcs])
         if name == "filter":
             src = self.as_list_code(cgv(a[1]), self.type_v(a[1]))
             if isinstance(a[0], ast.Constant):
