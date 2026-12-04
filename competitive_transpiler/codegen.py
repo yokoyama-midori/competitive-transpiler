@@ -3039,7 +3039,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(self.type_v(a[0]), TList):
                 # 新しく作る式（ジェネレータ式、内包表記）には、代入先の型を渡す（要素の list の要素の型が、代入先で広がるとき、最初から、その型で作る）
                 exp = expected if isinstance(expected, TList) and isinstance(a[0], (ast.GeneratorExp, ast.ListComp)) else None
-                code = f"rt::ListOf({cgv(a[0], exp)})"
+                fresh_range = (isinstance(a[0], ast.Call) and isinstance(a[0].func, ast.Name)
+                               and a[0].func.id == "range" and 1 <= len(a[0].args) <= 3
+                               and not a[0].keywords and not any(isinstance(x, ast.Starred) for x in a[0].args))
+                source = cgv(a[0], exp)
+                code = source if fresh_range else f"rt::ListOf({source})"
                 src_elem = self.inf.as_list_type(unopt(self.type_v(a[0]))).elem  # type: ignore[union-attr]
                 if exp is None and isinstance(expected, TList) and is_complete(expected) and expected.elem != src_elem and (
                         isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
