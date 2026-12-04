@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-light-theme="light" data-dark-theme="dark_dimmed">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,17 +9,24 @@
   try { savedTheme = localStorage.getItem("competitive_transpiler.theme"); } catch {}
   document.documentElement.dataset.theme =
     savedTheme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.colorMode = document.documentElement.dataset.theme;
 </script>
+<link rel="stylesheet" href="primer/light.css">
+<link rel="stylesheet" href="primer/dark-dimmed.css">
 <style>
   :root {
-    --bg: #fafafa; --fg: #1d1d1f; --muted: #6b6b70; --panel: #ffffff; --border: #d4d4d8;
-    --accent: #2563eb; --accent-fg: #ffffff; --warn: #ad7600; --err: #b91c1c;
+    --bg: var(--bgColor-default); --fg: var(--fgColor-default); --muted: var(--fgColor-muted);
+    --panel: var(--control-bgColor-rest); --border: var(--borderColor-default);
+    --pane-header: var(--bgColor-muted); --editor-bg: var(--bgColor-default); --gutter-bg: var(--bgColor-muted);
+    --settings-bg: var(--control-bgColor-hover); --button-hover: var(--button-default-bgColor-hover);
+    --toggle-off: #b7bfc8;
+    --tooltip-bg: var(--borderColor-default); --tooltip-fg: var(--fgColor-default);
+    --accent: var(--fgColor-accent); --accent-fg: var(--fgColor-onEmphasis); --warn: var(--fgColor-attention); --err: var(--fgColor-danger);
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #27292f; --fg: #ececf1; --muted: #b4b7c2; --panel: #393c45; --border: #4a4d57;
-    --pane-header: #33353e; --editor-bg: #2f3138; --gutter-bg: #2a2c33;
-    --accent: #5b8def; --accent-fg: #0b0b0d; --warn: #fcd34d; --err: #fca5a5;
+    --warn: var(--color-ansi-yellow-bright);
+    --toggle-off: #545d68;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
@@ -27,13 +34,14 @@
   .toolbar {
     position: relative; z-index: 2;
     display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; min-height: 52px; padding: 6px 12px; border-bottom: 1px solid var(--border);
+    gap: 12px; min-height: 52px; padding: 6px 12px;
   }
+  .toolbar { background: var(--bgColor-inset); }
   h1 { font-size: 18px; margin: 0; }
   #settings {
-    inset: 52px 12px auto auto; margin: 0; width: min(360px, calc(100% - 24px));
+    inset: 47px 12px auto auto; margin: 0; width: min(360px, calc(100% - 24px));
     padding: 14px; border: 1px solid var(--border); border-radius: 8px;
-    background: var(--panel); color: var(--fg); box-shadow: 0 4px 16px #0003;
+    background: var(--settings-bg); color: var(--fg); box-shadow: 0 4px 16px #0003;
   }
   .settings-section { display: grid; gap: 12px; }
   .settings-section + .settings-section { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 14px; }
@@ -41,24 +49,14 @@
   .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .select-setting { display: grid; }
   .select-setting select { width: 100%; }
-  .theme-segments {
-    display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border);
-    border-radius: 7px; background: var(--bg);
-  }
-  .theme-segments label { position: relative; cursor: pointer; }
-  .theme-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .theme-segments label > span { padding: 3px 8px; border: 1px solid transparent; border-radius: 4px; white-space: nowrap; }
-  .theme-segments input:checked + span { background: var(--panel); border-color: var(--border); }
-  .theme-segments input:focus-visible + span { outline: 2px solid var(--accent); }
-  .theme-segments label:hover > span { border-color: var(--accent); }
   label { display: inline-flex; align-items: center; gap: 6px; }
-  .switch {
-    appearance: none; width: 32px; height: 18px; margin: 0; padding: 2px;
-    border: 1px solid var(--muted); border-radius: 999px; background: var(--panel); cursor: pointer;
-  }
-  .switch::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
-  .switch:checked { background: var(--accent); border-color: var(--accent); }
-  .switch:checked::before { transform: translateX(14px); background: var(--accent-fg); }
+  .switch { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  .switch-track { position: relative; display: block; width: 44px; height: 24px; border: 1px solid transparent; border-radius: 999px; background: var(--toggle-off); cursor: pointer; transition: background .25s; }
+  .switch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--controlKnob-bgColor-rest); box-shadow: 0 1px 4px #0003; transition: transform .25s; }
+  .switch:checked + .switch-track { background: var(--control-checked-bgColor-rest); }
+  .switch:checked + .switch-track::after { transform: translateX(20px); background: var(--controlKnob-bgColor-checked); }
+  .switch:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 3px; }
+  @media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }
   select, button, a.icon-button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
   button:enabled { cursor: pointer; }
   button:enabled:hover { filter: brightness(.93); }
@@ -68,22 +66,21 @@
   button, a.icon-button { background: transparent; border-color: transparent; }
   button:enabled:hover, a.icon-button:hover,
   :root[data-theme="dark"] button:enabled:hover,
-  :root[data-theme="dark"] a.icon-button:hover { background: var(--border); filter: none; }
+  :root[data-theme="dark"] a.icon-button:hover { background: var(--button-hover); filter: none; }
   .panes {
     --split: 50%;
     flex: 1;
     display: grid;
-    grid-template-columns: minmax(0, calc(var(--split) - 6px)) 12px minmax(0, 1fr);
+    grid-template-columns: minmax(0, calc(var(--split) - 1px)) 2px minmax(0, 1fr);
   }
-  .divider { cursor: col-resize; touch-action: none; display: grid; place-items: center; }
-  .divider::after { content: ""; width: 2px; height: 36px; background: var(--border); }
-  .divider:hover::after, .divider:focus-visible::after { background: var(--accent); }
+  .divider { position: relative; z-index: 2; width: 12px; margin-left: -5px; cursor: col-resize; touch-action: none; display: grid; place-items: start center; }
   @media (max-width: 800px) {
     .panes { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .divider { display: none; }
   }
   .pane { display: flex; flex-direction: column; min-width: 0; }
-  .pane-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+  .pane-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 12px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .pane-header:has(.icon-button:is(:hover, :focus-visible)) { z-index: 2; }
   .pane-actions { display: flex; gap: 6px; }
   .pane-actions button { font-size: 13px; padding: 4px 8px; }
   .toolbar-actions { display: flex; align-items: center; gap: 6px; }
@@ -93,23 +90,33 @@
   }
   a.icon-button:active { filter: brightness(.83); transform: translateY(1px); }
   .icon-button svg { width: 17px; height: 17px; }
+  .toolbar-actions .icon-button svg { width: 20px; height: 20px; }
+  #themeToggle .icon-sun, :root[data-theme="dark"] #themeToggle .icon-moon { display: none; }
+  :root[data-theme="dark"] #themeToggle .icon-sun { display: block; }
   .icon-button::after {
     content: attr(data-tooltip); position: absolute; top: calc(100% + 5px); left: 50%;
     width: max-content; transform: translateX(-50%);
-    z-index: 2; padding: 4px 7px; border: 1px solid var(--border); border-radius: 4px;
-    background: var(--panel); color: var(--fg); font-size: 12px; white-space: nowrap;
-    visibility: hidden; pointer-events: none;
+    z-index: 2; padding: 4px 7px; border: 0; border-radius: 4px;
+    background: var(--tooltip-bg); color: var(--tooltip-fg); font-size: 12px; white-space: nowrap;
+    visibility: hidden; pointer-events: none; transition: visibility 0s;
   }
   /* The rightmost buttons have 12px of padding and a 16px half-width. */
   #copy::after, [popovertarget="settings"]::after {
     transform: translateX(min(-50%, calc(24px - 100%)));
   }
-  .icon-button:hover::after, .icon-button:focus-visible::after, #copy[data-copied]::after { visibility: visible; }
+  .icon-button:hover::after { visibility: visible; transition-delay: .5s; }
+  .icon-button:focus-visible::after, #copy[data-copied]::after { visibility: visible; transition-delay: 0s; }
+  .toolbar-actions:has(#settings:popover-open) > .icon-button:not([popovertarget])::after { visibility: hidden; }
+  #toolbarTooltip {
+    position: fixed; inset: auto; margin: 0; padding: 4px 7px; border: 0; border-radius: 4px;
+    background: var(--tooltip-bg); color: var(--tooltip-fg); font: 12px/1.5 system-ui, sans-serif;
+    white-space: nowrap; pointer-events: none; transform: translateX(-50%);
+  }
   [popovertarget="settings"]:has(+ #settings:popover-open)::after { visibility: hidden; }
   #copy .icon-check, #copy[data-copied] .icon-copy { display: none; }
   #copy[data-copied] .icon-check { display: block; }
   #copy[data-copied] { color: var(--accent); }
-  .pane h2 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 600; }
+  .pane h2 { font-size: 14px; margin: 0; color: var(--fg); font-weight: 600; }
   .editor { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 280px; }
   @media (min-width: 801px) {
     main { height: 100vh; height: 100dvh; }
@@ -141,15 +148,14 @@
     padding: 3px 6px; margin: 2px 4px 2px 0;
   }
   .editor .cm-search .cm-button { background: transparent; border-color: transparent; }
-  .editor .cm-search .cm-button:hover { background: var(--border); }
+  .editor .cm-search .cm-button:hover { background: var(--button-hover); }
   .editor .cm-search label { margin: 2px 8px 2px 0; white-space: nowrap; }
   .editor .cm-search label input { margin: 0; }
   .editor .cm-search .search-count { display: inline-block; margin: 2px 8px 2px 0; color: var(--muted); white-space: nowrap; }
   .editor .cm-search button[name="close"] { top: 8px; right: 12px; color: var(--fg); }
-  :root[data-theme="dark"] .pane-header { background: var(--pane-header); }
-  :root[data-theme="dark"] .editor .cm-editor { background: var(--editor-bg); }
-  :root[data-theme="dark"] .editor .cm-gutters { background: var(--gutter-bg); border-right: 1px solid var(--border); }
-  #status { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pane-header { background: var(--pane-header); }
+  .editor .cm-gutters { border-right: 1px solid var(--border); }
+  #status { flex: 1; min-width: 0; color: var(--fg); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #diagnosticsToggle:not([hidden]) { display: flex; align-items: center; gap: 8px; }
   .diagnostic-count:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
   .diagnostic-count svg { width: 16px; height: 16px; }
@@ -176,6 +182,22 @@
   <header class="toolbar">
     <h1>Competitive Transpiler</h1>
     <div class="toolbar-actions">
+    <button type="button" id="themeToggle" class="icon-button" aria-label="Switch to dark mode" data-tooltip="Switch to dark mode">
+      <svg aria-hidden="true" class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+      </svg>
+      <svg aria-hidden="true" class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2" />
+        <path d="M12 20v2" />
+        <path d="m4.93 4.93 1.41 1.41" />
+        <path d="m17.66 17.66 1.41 1.41" />
+        <path d="M2 12h2" />
+        <path d="M20 12h2" />
+        <path d="m6.34 17.66-1.41 1.41" />
+        <path d="m19.07 4.93-1.41 1.41" />
+      </svg>
+    </button>
     <a href="https://github.com/yokoyama-midori/competitive-transpiler" class="icon-button" aria-label="GitHub repository" data-tooltip="GitHub repository">
       <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
         <path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943" />
@@ -183,26 +205,16 @@
     </a>
     <button type="button" popovertarget="settings" class="icon-button" aria-label="Settings" data-tooltip="Settings">
       <svg aria-hidden="true" class="icon-settings" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
         <circle cx="12" cy="12" r="3" />
       </svg>
     </button>
     <div id="settings" popover aria-label="Settings">
-      <section class="settings-section" aria-labelledby="appearanceTitle">
-        <h2 id="appearanceTitle">Appearance</h2>
-        <div class="setting-row">
-          <span id="themeLabel">Theme</span>
-          <div class="theme-segments" id="themeOptions" role="radiogroup" aria-labelledby="themeLabel">
-            <label><input type="radio" name="theme" id="lightMode" value="light"><span><span aria-hidden="true">☀</span> Light</span></label>
-            <label><input type="radio" name="theme" id="darkMode" value="dark"><span><span aria-hidden="true">☾</span> Dark</span></label>
-          </div>
-        </div>
-      </section>
       <section class="settings-section" aria-labelledby="conversionTitle">
         <h2 id="conversionTitle">Conversion</h2>
-        <label class="setting-row">Auto-convert <input type="checkbox" role="switch" class="switch" id="auto" checked></label>
-        <label class="setting-row">Include Python source <input type="checkbox" role="switch" class="switch" id="includeSource" checked></label>
-        <label class="setting-row">Bounds checking <input type="checkbox" role="switch" class="switch" id="boundsCheck"></label>
+        <label class="setting-row">Auto-convert <span><input type="checkbox" role="switch" class="switch" id="auto" checked><span class="switch-track" aria-hidden="true"></span></span></label>
+        <label class="setting-row">Include Python source <span><input type="checkbox" role="switch" class="switch" id="includeSource" checked><span class="switch-track" aria-hidden="true"></span></span></label>
+        <label class="setting-row">Bounds checking <span><input type="checkbox" role="switch" class="switch" id="boundsCheck"><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="select-setting">Integer overflow
           <select id="intOverflow">
             <option value="check">Raise an error (signed 64-bit)</option>
@@ -212,6 +224,7 @@
         </label>
       </section>
     </div>
+    <div id="toolbarTooltip" popover="manual" aria-hidden="true"></div>
     </div>
   </header>
 
@@ -221,8 +234,9 @@
         <h2 id="srcTitle">Python</h2>
         <div class="pane-actions">
           <button id="convert" class="icon-button" aria-label="Convert" data-tooltip="Convert (Ctrl+Enter)" disabled>
+            <!-- Lucide play icon; see lucide-license.txt. -->
             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="6 3 20 12 6 21 6 3" />
+              <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />
             </svg>
           </button>
         </div>
@@ -258,9 +272,9 @@
           </button>
           <button id="download" disabled class="icon-button" aria-label="Download" data-tooltip="Download">
             <svg aria-hidden="true" class="icon-download" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 15V3" />
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" x2="12" y1="15" y2="3" />
+              <path d="m7 10 5 5 5-5" />
             </svg>
           </button>
           <button id="copy" disabled class="icon-button" aria-label="Copy" data-tooltip="Copy">
@@ -306,12 +320,39 @@ import {
   selectAll, selectDocEnd, selectDocStart,
 } from "https://esm.sh/@codemirror/commands@6.11.2?target=es2022";
 import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from "https://esm.sh/@codemirror/language@6.13.1?target=es2022";
+import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3?target=es2022";
 import { getSearchQuery, search, searchKeymap, searchPanelOpen } from "https://esm.sh/@codemirror/search@6.7.2?target=es2022";
 import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1?target=es2022";
 import { cpp } from "https://esm.sh/@codemirror/lang-cpp@6.0.3?target=es2022";
-import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3?target=es2022";
 
 const $ = (id) => document.getElementById(id);
+const settings = $("settings");
+const toolbarTooltip = $("toolbarTooltip");
+let toolbarTooltipTimer;
+function hideToolbarTooltip() {
+  clearTimeout(toolbarTooltipTimer);
+  if (toolbarTooltip.matches(":popover-open")) toolbarTooltip.hidePopover();
+}
+function showToolbarTooltip(button, delay) {
+  hideToolbarTooltip();
+  if (!settings.matches(":popover-open")) return;
+  toolbarTooltipTimer = setTimeout(() => {
+    if (!settings.matches(":popover-open")) return;
+    const bounds = button.getBoundingClientRect();
+    toolbarTooltip.textContent = button.dataset.tooltip;
+    toolbarTooltip.style.left = `${bounds.left + bounds.width / 2}px`;
+    toolbarTooltip.style.top = `${bounds.bottom + 5}px`;
+    toolbarTooltip.showPopover();
+  }, delay);
+}
+for (const button of document.querySelectorAll(".toolbar-actions > .icon-button:not([popovertarget])")) {
+  button.addEventListener("mouseenter", () => showToolbarTooltip(button, 500));
+  button.addEventListener("mouseleave", hideToolbarTooltip);
+  button.addEventListener("focus", () => showToolbarTooltip(button, 0));
+  button.addEventListener("blur", hideToolbarTooltip);
+  button.addEventListener("click", hideToolbarTooltip);
+}
+settings.addEventListener("toggle", hideToolbarTooltip);
 const divider = $("divider");
 const panes = divider.parentElement;
 let split = 50;
@@ -363,10 +404,13 @@ function save(key, value) { try { localStorage.setItem(key, value); } catch (e) 
 const colorScheme = matchMedia("(prefers-color-scheme: dark)");
 const editorTheme = new Compartment();
 const lightTheme = syntaxHighlighting(defaultHighlightStyle);
-const darkMode = $("darkMode");
-const lightMode = $("lightMode");
-(document.documentElement.dataset.theme === "dark" ? darkMode : lightMode).checked = true;
-function currentTheme() { return darkMode.checked ? oneDark : lightTheme; }
+function currentTheme() { return document.documentElement.dataset.theme === "dark" ? oneDark : lightTheme; }
+function updateThemeButton() {
+  const label = document.documentElement.dataset.theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  $("themeToggle").setAttribute("aria-label", label);
+  $("themeToggle").dataset.tooltip = label;
+}
+updateThemeButton();
 
 const documentNavigation = keymap.of([
   {key: "Ctrl-Home", run: cursorDocStart, shift: selectDocStart},
@@ -448,16 +492,17 @@ const outputEditor = new EditorView({
   ],
 });
 function applyTheme(dark) {
-  (dark ? darkMode : lightMode).checked = true;
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.colorMode = document.documentElement.dataset.theme;
+  updateThemeButton();
   for (const editor of [sourceEditor, outputEditor]) {
     editor.dispatch({effects: editorTheme.reconfigure(currentTheme())});
   }
 }
-$("themeOptions").addEventListener("change", () => {
-  savedTheme = darkMode.checked ? "dark" : "light";
+$("themeToggle").addEventListener("click", () => {
+  savedTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   save("competitive_transpiler.theme", savedTheme);
-  applyTheme(darkMode.checked);
+  applyTheme(savedTheme === "dark");
 });
 colorScheme.addEventListener("change", () => {
   if (!savedTheme) applyTheme(colorScheme.matches);
