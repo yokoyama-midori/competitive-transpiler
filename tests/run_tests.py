@@ -38,6 +38,7 @@ perf/ のテストは、実行時間を測るので、ほかのテストが終�
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -69,6 +70,7 @@ PCH_POOL: PchPool | None = None  # main が作る（使う機能の組ごとに�
 INT_OVERFLOW = "check"  # --int-overflow: 変換器に渡す、整数の桁あふれの扱い
 BOUNDS_CHECK = "check"  # --bounds-check: 変換器に渡す、添字の範囲の検査
 EMBED_ALL = False  # --embed: すべてのテストを、埋め込み版でビルドする
+SANITIZE = "none"  # --sanitize: g++ のサニタイザー
 
 # ---- 結果キャッシュ
 CACHE_DIR = ROOT / ".cache" / "run_tests"
@@ -175,7 +177,7 @@ class Job:
         # perf/ と --embed のときは、提出物と同じ「ランタイムを埋め込んだ単一ファイル」でビルドする。
         # それ以外は、ランタイムをプリコンパイル済みヘッダーで読み込み、ビルドを速くする。
         self.int_overflow = int_overflow_of(path)  # --int-overflow（テストの先頭のコメントで、テストごとに指定できる）
-        self.use_pch = not EMBED_ALL and not self.perf and self.int_overflow != "promote"
+        self.use_pch = not EMBED_ALL and not self.perf and self.int_overflow != "promote" and SANITIZE == "none"
         self.stdin_path = path.with_suffix(".in")
         self.cpp = ""
         self.key: str | None = None
@@ -410,6 +412,8 @@ def main() -> int:
     ap.add_argument("--no-pending", action="store_true",
                     help="pending/ のテストを除く（pending/ は、check での期待する失敗を持つので、promote などでは、除く）")
     ap.add_argument("--timing", action="store_true", help="段階（変換、g++、実行）ごとの所要時間を表示する")
+    ap.add_argument("--sanitize", choices=("none", "address", "undefined"), default="none",
+                    help="g++ のサニタイザー（address のとき、PCH を使わず、実行の上限を延ばす）")
     args = ap.parse_args()
 
     files = sorted(FEATURES.rglob("*.py"))
@@ -423,11 +427,17 @@ def main() -> int:
 
     if args.ref_only:
         return ref_only(files, args.v)
-    global CACHE, EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST
+    global CACHE, EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
     EMBED_ALL = args.embed
     FAIL_FAST = not args.keep_going
     INT_OVERFLOW = args.int_overflow
     BOUNDS_CHECK = args.bounds_check
+    SANITIZE = args.sanitize
+    if SANITIZE != "none":
+        CXX.extend([f"-fsanitize={SANITIZE}", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-g"])
+        RUN_TIMEOUT = max(RUN_TIMEOUT, 60)
+        if SANITIZE == "address":
+            os.environ["ASAN_OPTIONS"] = "detect_leaks=0"
     if not args.no_cache:
         CACHE = ResultCache(CACHE_DIR, compute_fingerprint())
         CACHE.prune()

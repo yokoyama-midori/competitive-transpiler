@@ -66,7 +66,10 @@ g++ -std=c++17 -O2 output.cpp -o a.out
 uv run python tests/run_tests.py [name ...] [-j N] [-v] [--no-cache] [--ref-only]
 ```
 
-Run `uv run python tests/run_tests.py --help` for all options, including `--keep-going`, `--embed`, `--int-overflow`, `--bounds-check`, `--no-pending`, and `--timing`.
+Run `uv run python tests/run_tests.py --help` for all options, including `--keep-going`, `--embed`, `--int-overflow`, `--bounds-check`, `--no-pending`, `--timing`, and `--sanitize`.
+
+- `--sanitize=address` compiles with AddressSanitizer and disables the precompiled header. It detects invalid memory accesses that the default build does not report, such as use-after-free and dangling references.
+- `--sanitize=undefined` compiles with UndefinedBehaviorSanitizer.
 
 - Tests under `tests/features/pending/` are expected to fail. A pending test that starts passing is reported as a failure so that it can be moved into `tests/features/`.
 - Pending tests are written for `--int-overflow=check`. Use `--no-pending` when running another mode; the CI workflow passes it automatically.
@@ -74,7 +77,7 @@ Run `uv run python tests/run_tests.py --help` for all options, including `--keep
 
 ### GitHub Actions
 
-Feature tests and [Library Checker](https://judge.yosupo.jp/) verification (including optional PyPy timing comparison via `compare_pypy`) are configured as manual `workflow_dispatch` workflows in `.github/workflows/features.yml` and `.github/workflows/librarychecker.yml`.
+Feature tests and [Library Checker](https://judge.yosupo.jp/) verification (including optional PyPy timing comparison via `compare_pypy`) are configured as manual `workflow_dispatch` workflows in `.github/workflows/features.yml` and `.github/workflows/librarychecker.yml`. The Features workflow also runs the tests under AddressSanitizer, excluding `perf/` and `pending/`.
 
 ### Library Checker
 
