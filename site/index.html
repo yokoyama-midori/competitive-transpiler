@@ -60,15 +60,14 @@
   .switch:checked { background: var(--accent); border-color: var(--accent); }
   .switch:checked::before { transform: translateX(14px); background: var(--accent-fg); }
   select, button, a.icon-button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
-  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   button:enabled { cursor: pointer; }
   button:enabled:hover { filter: brightness(.93); }
   :root[data-theme="dark"] button:enabled:hover { filter: brightness(1.25); }
   button:enabled:active { filter: brightness(.83); transform: translateY(1px); }
   button:disabled { opacity: .5; }
-  button:not(.primary), a.icon-button { background: transparent; border-color: transparent; }
-  button:not(.primary):enabled:hover, a.icon-button:hover,
-  :root[data-theme="dark"] button:not(.primary):enabled:hover,
+  button, a.icon-button { background: transparent; border-color: transparent; }
+  button:enabled:hover, a.icon-button:hover,
+  :root[data-theme="dark"] button:enabled:hover,
   :root[data-theme="dark"] a.icon-button:hover { background: var(--border); filter: none; }
   .panes {
     --split: 50%;
@@ -221,7 +220,11 @@
       <div class="pane-header">
         <h2 id="srcTitle">Python</h2>
         <div class="pane-actions">
-          <button id="convert" class="primary" title="Ctrl+Enter" disabled>Convert</button>
+          <button id="convert" class="icon-button" aria-label="Convert" data-tooltip="Convert (Ctrl+Enter)" disabled>
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="6 3 20 12 6 21 6 3" />
+            </svg>
+          </button>
         </div>
       </div>
       <div class="editor" id="src"></div>
