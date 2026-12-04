@@ -450,13 +450,30 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                          "([=](auto& yield_) mutable {")
             self.em.level += 1
         live = self.live_names(fi.node.body)
+        guards: list[ast.stmt] = []
+        if not fi.is_gen and not fi.children:
+            for stmt in fi.node.body:
+                if (not isinstance(stmt, ast.If) or stmt.orelse or len(stmt.body) != 1
+                        or not isinstance(stmt.body[0], (ast.Return, ast.Raise))
+                        or self.static_cond(stmt) is not None):
+                    break
+                guards.append(stmt)
+        guard_names = {n.id for stmt in guards for n in ast.walk(stmt) if isinstance(n, ast.Name)}
+        deferred: list[str] = []
         for v in fi.scope.all_vars():
             if v.kind == "local" and not self.dead_only(v, live):
-                self.em.emit(f"{self.ct(v.ty, fi.node, f': 関数 {fi.name} の変数 {v.name}')} {self.cname(v)}{{}};")
+                declaration = f"{self.ct(v.ty, fi.node, f': 関数 {fi.name} の変数 {v.name}')} {self.cname(v)}{{}};"
+                if guards and v.name not in guard_names and isinstance(v.ty, (TList, TDict, TSet)) and not isinstance(v.ty, TArray):
+                    deferred.append(declaration)
+                else:
+                    self.em.emit(declaration)
         for ch in fi.children:  # 相互再帰や、定義より前の参照のため、先に宣言しておく
             if ch.called:
                 self.em.emit(f"std::function<{self.ret_ctype(ch)}({self.param_types(ch)})> {self.fcname(ch)};")
-        self.stmts(fi.node.body)
+        self.stmts(guards)
+        for declaration in deferred:
+            self.em.emit(declaration)
+        self.stmts(fi.node.body[len(guards):])
         if fi.is_gen:
             self.em.level -= 1
             self.em.emit("});")
@@ -2417,14 +2434,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def build(c: list[str]) -> str:
             r = c[0]
             if n in ("split", "rsplit"):
-                fn = "SplitN" if n == "split" else "RSplitN"
+                fn = "SplitNAs" if n == "split" else "RSplitNAs"
                 if not a:
-                    return f"rt::BytesList(rt::Split({r}))"
+                    return f"rt::SplitAs<rt::Bytes>({r})"
                 maxsplit = c[2] if len(a) > 1 else "INT64_C(-1)"
                 sep = "std::optional<rt::Str>()" if is_none(a[0]) else f"std::optional<rt::Str>({c[1]})"
-                return f"rt::BytesList(rt::{fn}({r}, {sep}, {maxsplit}))"
+                return f"rt::{fn}<rt::Bytes>({r}, {sep}, {maxsplit})"
             if n == "splitlines":
-                return f"rt::BytesList(rt::SplitLines({r}, {c[1] if a else 'false'}))"
+                return f"rt::SplitLinesAs<rt::Bytes, true>({r}, {c[1] if a else 'false'})"
             if n in ("strip", "lstrip", "rstrip"):
                 if not a or is_none(a[0]):
                     return f"rt::Bytes(rt::{ {'strip': 'Strip', 'lstrip': 'LStrip', 'rstrip': 'RStrip'}[n] }({r}))"

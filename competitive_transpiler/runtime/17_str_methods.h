@@ -11,8 +11,9 @@
 
 namespace pyrt {
 
-inline List<Str> Split(const Str& s) {
-  List<Str> result;
+template <typename Part>
+List<Part> SplitAs(const Str& s) {
+  List<Part> result;
   size_t i = 0;
   const size_t n = s.size();
   while (i < n && IsSpace(s[i])) ++i;
@@ -22,17 +23,19 @@ inline List<Str> Split(const Str& s) {
   size_t next = j;
   while (next < n && IsSpace(s[next])) ++next;
   if (next < n) result.vec().reserve(2);
-  result.vec().push_back(s.substr(i, j - i));
+  result.vec().emplace_back(s.data() + i, j - i);
   i = next;
   while (i < n) {
     j = i;
     while (j < n && !IsSpace(s[j])) ++j;
-    result.vec().push_back(s.substr(i, j - i));
+    result.vec().emplace_back(s.data() + i, j - i);
     i = j;
     while (i < n && IsSpace(s[i])) ++i;
   }
   return result;
 }
+
+inline List<Str> Split(const Str& s) { return SplitAs<Str>(s); }
 
 inline List<Str> Split(const Str& s, const Str& sep) {
   if (sep.empty()) Fatal("ValueError", "empty separator");

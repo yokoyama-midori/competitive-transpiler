@@ -143,9 +143,9 @@ inline Str StripChars(const Str& s, const std::optional<Str>& chars, int mode) {
 }
 
 // split(sep, maxsplit) with an explicit separator or whitespace (sep = None).
-inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep,
-                        Idx maxsplit) {
-  List<Str> result;
+template <typename Part>
+List<Part> SplitNAs(const Str& s, const std::optional<Str>& sep, Idx maxsplit) {
+  List<Part> result;
   const size_t n = s.size();
   if (!sep) {
     size_t i = 0;
@@ -154,12 +154,12 @@ inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep,
       while (i < n && IsSpace(s[i])) ++i;
       if (i >= n) break;
       if (maxsplit >= 0 && count == maxsplit) {
-        result.vec().push_back(s.substr(i));
+        result.vec().emplace_back(s.data() + i, n - i);
         break;
       }
       size_t j = i;
       while (j < n && !IsSpace(s[j])) ++j;
-      result.vec().push_back(s.substr(i, j - i));
+      result.vec().emplace_back(s.data() + i, j - i);
       ++count;
       i = j;
     }
@@ -172,19 +172,25 @@ inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep,
     const size_t j = (maxsplit >= 0 && count >= maxsplit) ? std::string::npos
                                                           : s.find(*sep, i);
     if (j == std::string::npos) {
-      result.vec().push_back(s.substr(i));
+      result.vec().emplace_back(s.data() + i, n - i);
       break;
     }
-    result.vec().push_back(s.substr(i, j - i));
+    result.vec().emplace_back(s.data() + i, j - i);
     ++count;
     i = j + sep->size();
   }
   return result;
 }
 
-inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep,
-                         Idx maxsplit) {
-  std::vector<Str> parts;
+inline List<Str> SplitN(const Str& s, const std::optional<Str>& sep,
+                        Idx maxsplit) {
+  return SplitNAs<Str>(s, sep, maxsplit);
+}
+
+template <typename Part>
+List<Part> RSplitNAs(const Str& s, const std::optional<Str>& sep,
+                     Idx maxsplit) {
+  std::vector<Part> parts;
   if (!sep) {
     size_t j = s.size();
     int64_t count = 0;
@@ -192,12 +198,12 @@ inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep,
       while (j > 0 && IsSpace(s[j - 1])) --j;
       if (j == 0) break;
       if (maxsplit >= 0 && count == maxsplit) {
-        parts.push_back(s.substr(0, j));
+        parts.emplace_back(s.data(), j);
         break;
       }
       size_t i = j;
       while (i > 0 && !IsSpace(s[i - 1])) --i;
-      parts.push_back(s.substr(i, j - i));
+      parts.emplace_back(s.data() + i, j - i);
       ++count;
       j = i;
     }
@@ -211,37 +217,50 @@ inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep,
               ? std::string::npos
               : s.rfind(*sep, end - sep->size());
       if (pos == std::string::npos) {
-        parts.push_back(s.substr(0, end));
+        parts.emplace_back(s.data(), end);
         break;
       }
-      parts.push_back(s.substr(pos + sep->size(), end - pos - sep->size()));
+      parts.emplace_back(s.data() + pos + sep->size(), end - pos - sep->size());
       ++count;
       end = pos;
     }
   }
-  List<Str> result;
-  result.vec().assign(parts.rbegin(), parts.rend());
+  List<Part> result;
+  result.vec().reserve(parts.size());
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+    result.vec().push_back(std::move(*it));
   return result;
 }
 
-inline List<Str> SplitLines(const Str& s, bool keepends) {
-  List<Str> result;
+inline List<Str> RSplitN(const Str& s, const std::optional<Str>& sep,
+                         Idx maxsplit) {
+  return RSplitNAs<Str>(s, sep, maxsplit);
+}
+
+template <typename Part, bool BytesMode = false>
+List<Part> SplitLinesAs(const Str& s, bool keepends) {
+  List<Part> result;
   const size_t n = s.size();
   size_t i = 0;
   while (i < n) {
     size_t j = i;
-    while (j < n && s[j] != '\n' && s[j] != '\r' && s[j] != '\v' &&
-           s[j] != '\f' && s[j] != '\x1c' && s[j] != '\x1d' && s[j] != '\x1e') {
+    while (j < n && s[j] != '\n' && s[j] != '\r' &&
+           (BytesMode || (s[j] != '\v' && s[j] != '\f' && s[j] != '\x1c' &&
+                          s[j] != '\x1d' && s[j] != '\x1e'))) {
       ++j;
     }
     size_t line_end = j;
     if (j < n) {
       j += (s[j] == '\r' && j + 1 < n && s[j + 1] == '\n') ? 2 : 1;
     }
-    result.vec().push_back(s.substr(i, (keepends ? j : line_end) - i));
+    result.vec().emplace_back(s.data() + i, (keepends ? j : line_end) - i);
     i = j;
   }
   return result;
+}
+
+inline List<Str> SplitLines(const Str& s, bool keepends) {
+  return SplitLinesAs<Str>(s, keepends);
 }
 
 inline std::tuple<Str, Str, Str> Partition(const Str& s, const Str& sep) {
