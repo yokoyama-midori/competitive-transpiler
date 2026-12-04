@@ -44,13 +44,16 @@ def main() -> int:
         print("**結果が 0 件です。** `verify` ジョブが、検証の前に失敗した可能性があります。`verify` ジョブのログと、成果物 `verbose-*` を確認してください。")
         return 1
     ok = [r for r in rows if r["status"] == "AC"]
-    ng = [r for r in rows if r["status"] != "AC"]
+    tle = [r for r in rows if r["status"] == "TLE"]
+    ng = [r for r in rows if r["status"] not in ("AC", "TLE")]
     total_seconds = sum(r.get("seconds", 0) for r in rows)
     print("## Library Checker の検証結果")
     print()
     print(f"- 問題数: {len(rows)}")
     print(f"- AC: {len(ok)}")
     print(f"- 失敗: {len(ng)}")
+    if tle:
+        print(f"- 時間切れ: {len(tle)}")
     print(f"- 実行時間の合計（ジョブの並列を含まない）: {total_seconds / 3600:.2f} 時間")
     print()
     envs = environments(root)
@@ -78,6 +81,14 @@ def main() -> int:
         print("| 問題 | 結果 | 最大ケース |")
         print("|---|---|---|")
         for r in ng:
+            print(f"| `{r['name']}` | {r['result']} | {r.get('slowest', '')} |")
+        print()
+    if tle:
+        print("### 時間切れの問題")
+        print()
+        print("| 問題 | 結果 | 最大ケース |")
+        print("|---|---|---|")
+        for r in tle:
             print(f"| `{r['name']}` | {r['result']} | {r.get('slowest', '')} |")
         print()
     print("<details><summary>すべての問題</summary>")

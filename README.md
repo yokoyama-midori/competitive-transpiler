@@ -66,7 +66,7 @@ g++ -std=c++17 -O2 output.cpp -o a.out
 uv run python tests/run_tests.py [name ...] [-j N] [-v] [--no-cache] [--ref-only]
 ```
 
-Run `uv run python tests/run_tests.py --help` for all options, including `--keep-going`, `--embed`, `--int-overflow`, `--bounds-check`, `--no-pending`, and `--timing`.
+Run `uv run python tests/run_tests.py --help` for all options, including `--keep-going`, `--embed`, `--int-overflow`, `--bounds-check`, `--no-pending`, `--timing`, and `--sanitize` (AddressSanitizer by default; `--sanitize=none` disables it).
 
 - Tests under `tests/features/pending/` are expected to fail. A pending test that starts passing is reported as a failure so that it can be moved into `tests/features/`.
 - Pending tests are written for `--int-overflow=check`. Use `--no-pending` when running another mode; the CI workflow passes it automatically.
@@ -95,6 +95,8 @@ uv run python tests/librarychecker/run_verify.py [problem ...]
 ```
 
 `run_verify.py` writes `build/lc/verify_files.json`, `build/lc/result.json`, per-run logs under `build/lc/verbose/`, and a summary to `build/lc/summary.json`. The CI workflow pins the `competitive-verifier` version; keep the command above in sync with `.github/workflows/librarychecker.yml`.
+
+The verification job fails on a WA, RE, or MLE verdict. A TLE is reported in the summary but does not fail the job.
 
 ## Repository Layout
 

@@ -38,6 +38,7 @@ perf/ のテストは、実行時間を測るので、ほかのテストが終�
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -69,6 +70,7 @@ PCH_POOL: PchPool | None = None  # main が作る（使う機能の組ごとに�
 INT_OVERFLOW = "check"  # --int-overflow: 変換器に渡す、整数の桁あふれの扱い
 BOUNDS_CHECK = "check"  # --bounds-check: 変換器に渡す、添字の範囲の検査
 EMBED_ALL = False  # --embed: すべてのテストを、埋め込み版でビルドする
+SANITIZE = "address"  # --sanitize: g++ のサニタイザー（perf/ は実行時間を測るので、常に none）
 
 # ---- 結果キャッシュ
 CACHE_DIR = ROOT / ".cache" / "run_tests"
@@ -99,6 +101,31 @@ def rel_name(path: Path) -> str:
     return path.relative_to(FEATURES).with_suffix("").as_posix()
 
 
+def sanitize_flags(kind: str) -> list[str]:
+    if kind == "none":
+        return []
+    return [f"-fsanitize={kind}", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-g"]
+
+
+def without_sanitizer_warnings(text: str) -> str:
+    """Drop the warnings that AddressSanitizer prints when the program switches stacks.
+
+    ASan does not support makecontext/swapcontext and writes these lines to stderr.
+    They are not part of the program output, and the last line of stderr is compared
+    with CPython. Real ASan errors stay; they change the exit code and are reported.
+    """
+    kept = []
+    for line in text.splitlines():
+        if re.match(r"==\d+==WARNING: (?:AddressSanitizer|ASan)", line):
+            continue
+        if line == "False positive error reports may follow":
+            continue
+        if line.startswith("For details see https://github.com/google/sanitizers/issues/"):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def compute_fingerprint() -> str:
     """全テストに共通の指紋: ビルドの設定、g++ と CPython の版、OS。1 回の実行につき 1 回だけ計算する。
 
@@ -108,6 +135,7 @@ def compute_fingerprint() -> str:
     return base_fingerprint(
         f"format {CACHE_FORMAT} harness {HARNESS}",
         " ".join(CXX),
+        f"sanitize {SANITIZE}",
         f"timeout {RUN_TIMEOUT}",
     )
 
@@ -170,12 +198,14 @@ class Job:
         self.path = path
         self.name = rel_name(path).replace("/", "__")  # 別のフォルダの同名ファイルと衝突しないようにする
         self.perf = rel_name(path).startswith("perf/")
+        # Performance tests measure runtime, so AddressSanitizer would change the result.
+        self.sanitize = "none" if self.perf else SANITIZE
         # 性能を測る perf/ だけ最適化する。それ以外はビルド時間を優先して最適化しない。
         self.opt = "-O2" if self.perf else "-O0"
         # perf/ と --embed のときは、提出物と同じ「ランタイムを埋め込んだ単一ファイル」でビルドする。
         # それ以外は、ランタイムをプリコンパイル済みヘッダーで読み込み、ビルドを速くする。
         self.int_overflow = int_overflow_of(path)  # --int-overflow（テストの先頭のコメントで、テストごとに指定できる）
-        self.use_pch = not EMBED_ALL and not self.perf and self.int_overflow != "promote"
+        self.use_pch = not EMBED_ALL and not self.perf and self.int_overflow != "promote" and self.sanitize == "none"
         self.stdin_path = path.with_suffix(".in")
         self.cpp = ""
         self.key: str | None = None
@@ -255,7 +285,7 @@ def stage_compile(job: Job) -> None:
     cpp_path = job.tmp / f"{job.name}.cpp"
     cpp_path.write_text(job.cpp, encoding="utf-8")
     include = ["-I", str(pch)] if pch is not None else []
-    r = subprocess.run(CXX + [job.opt] + include + ["-c", str(cpp_path), "-o", str(job.obj)],
+    r = subprocess.run(CXX + sanitize_flags(job.sanitize) + [job.opt] + include + ["-c", str(cpp_path), "-o", str(job.obj)],
                        capture_output=True, text=True)
     job.times["g++"] = time.perf_counter() - t0
     if r.returncode != 0:
@@ -264,7 +294,7 @@ def stage_compile(job: Job) -> None:
 
 def stage_link(job: Job) -> None:
     t0 = time.perf_counter()
-    r = subprocess.run(CXX + [job.opt, str(job.obj), "-o", str(job.tmp / job.name)], capture_output=True, text=True)
+    r = subprocess.run(CXX + sanitize_flags(job.sanitize) + [job.opt, str(job.obj), "-o", str(job.tmp / job.name)], capture_output=True, text=True)
     job.times["リンク"] = time.perf_counter() - t0
     if r.returncode != 0:
         job.result = (False, build_errors(r.stderr), "ビルド失敗")
@@ -298,9 +328,12 @@ def stage_run(job: Job) -> None:
                 break
     if mine.returncode != ref.returncode:
         problems.append(f"終了コードが異なります: competitive_transpiler={mine.returncode} CPython={ref.returncode}")
-    if ref.returncode != 0 and last_line(mine.stderr) != last_line(ref.stderr):
+    stderr = mine.stderr
+    if job.sanitize == "address":
+        stderr = without_sanitizer_warnings(stderr)
+    if ref.returncode != 0 and last_line(stderr) != last_line(ref.stderr):
         problems.append(
-            f"エラーの最終行が異なります\n    competitive_transpiler : {last_line(mine.stderr)}\n    CPython: {last_line(ref.stderr)}")
+            f"エラーの最終行が異なります\n    competitive_transpiler : {last_line(stderr)}\n    CPython: {last_line(ref.stderr)}")
     if not problems and job.key is not None:
         cache_put(job.key)  # 保存するのは PASS だけ
     job.result = (not problems, "\n".join(problems), "" if not problems else "出力の差")
@@ -410,6 +443,8 @@ def main() -> int:
     ap.add_argument("--no-pending", action="store_true",
                     help="pending/ のテストを除く（pending/ は、check での期待する失敗を持つので、promote などでは、除く）")
     ap.add_argument("--timing", action="store_true", help="段階（変換、g++、実行）ごとの所要時間を表示する")
+    ap.add_argument("--sanitize", choices=("none", "address", "undefined"), default="address",
+                    help="g++ のサニタイザー（既定は address。none で無効。perf/ は常に none）")
     args = ap.parse_args()
 
     files = sorted(FEATURES.rglob("*.py"))
@@ -423,11 +458,16 @@ def main() -> int:
 
     if args.ref_only:
         return ref_only(files, args.v)
-    global CACHE, EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST
+    global CACHE, EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
     EMBED_ALL = args.embed
     FAIL_FAST = not args.keep_going
     INT_OVERFLOW = args.int_overflow
     BOUNDS_CHECK = args.bounds_check
+    SANITIZE = args.sanitize
+    if SANITIZE != "none":
+        RUN_TIMEOUT = max(RUN_TIMEOUT, 60)
+    if SANITIZE == "address":
+        os.environ["ASAN_OPTIONS"] = "detect_leaks=0"
     if not args.no_cache:
         CACHE = ResultCache(CACHE_DIR, compute_fingerprint())
         CACHE.prune()
