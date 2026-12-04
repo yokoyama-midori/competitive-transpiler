@@ -329,6 +329,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ]
         # グローバル変数
         gl: list[str] = []
+        module_locals: list[str] = []
+        shared_names = {
+            child.id
+            for node in ast.walk(inf.tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))
+            for child in ast.walk(node)
+            if isinstance(child, ast.Name)
+        }
+        shared_names.update(
+            name
+            for node in ast.walk(inf.tree)
+            if isinstance(node, (ast.Global, ast.Nonlocal))
+            for name in node.names
+        )
         live = self.live_names(list(inf.tree.body))  # 関数とクラスの中を含む、全体
         self.find_const_globals()
         for v in inf.module_scope.all_vars():
@@ -341,7 +355,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 kw = "const" if self.int_overflow == "promote" and ct == "rt::Int" else "constexpr"  # Int は、constexpr にできない
                 gl.append(f"{kw} {ct} {self.cname(v)} = {f'INT64_C({value})' if type(value) is int else self.cg(node)};")
                 continue
-            gl.append(f"{ct} {self.cname(v)}{{}};")
+            declaration = f"{ct} {self.cname(v)}{{}};"
+            if v.name not in shared_names and v.ty in (INT, FLOAT, BOOL):
+                module_locals.append(declaration)
+            else:
+                gl.append(declaration)
         # ユーザーのコードは namespace に入れる（C の関数 log や time などとの名前の衝突を避ける）
         out.append("namespace user {")
         out += self.gen_class_decls()
@@ -361,6 +379,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             out.append(self.gen_function(fi))
         # モジュール直下の文
         out.append("void py_module_main() {")
+        out.extend("    " + declaration for declaration in module_locals)
         self.em = Emitter()
         self.em.level = 1
         self.scope = inf.module_scope
