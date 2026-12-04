@@ -46,6 +46,10 @@ auto Add(const std::tuple<A...>& a, const std::tuple<B...>& b) {
 template <typename T>
 List<T> Mul(const List<T>& list, Idx n) {
   List<T> result;
+  if (n > 0 && !list.vec().empty() &&
+      static_cast<uint64_t>(n) <= result.vec().max_size() / list.vec().size()) {
+    result.vec().reserve(static_cast<size_t>(n) * list.vec().size());
+  }
   for (int64_t k = 0; k < n; ++k) {
     result.vec().insert(result.vec().end(), list.vec().begin(),
                         list.vec().end());
