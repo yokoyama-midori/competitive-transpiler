@@ -277,12 +277,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         finally:
             self.em = saved
 
-    def ordered(self, exprs: list[ast.expr], codes: list[str], build, lvalue: bool = False) -> str:
-        """exprs を Python と同じ左から右の順に評価してから build(codes) を組み立てる。
-
-        lvalue=True のときは、結果を代入の左辺としても使えるよう参照のまま返す
-        （要素の参照はリストの実体を指すので、ラムダの外でも有効）。
-        """
+    def ordered(self, exprs: list[ast.expr], codes: list[str], build) -> str:
+        """Evaluate expressions in Python's left-to-right order."""
         if not need_order(exprs, self.inf.expr_types):
             return build(codes)
         decls: list[str] = []
@@ -297,8 +293,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 bind = "const auto&" if borrow else "auto"
                 decls.append(f"{bind} {t} = {c};")
                 names.append(t)
-        if lvalue:
-            return "([&]() -> decltype(auto) { " + " ".join(decls) + f" return ({build(names)}); }})()"
         return "([&]() { " + " ".join(decls) + f" return {build(names)}; }})()"
 
     @staticmethod
@@ -2155,7 +2149,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"std::get<{k}>({base})"
         return self.ordered(
             [e.value, sl], [base, self.index_code(sl, bt)],
-            lambda c: f"rt::At({c[0]}, {c[1]})", lvalue=True)
+            lambda c: f"rt::At({c[0]}, {c[1]})")
 
     # ------------------------------------------------------------ 呼び出し
     def cg_Call(self, e: ast.Call, as_stmt: bool = False, expected: Type | None = None) -> str:
