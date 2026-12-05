@@ -37,7 +37,7 @@ from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
     MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
-    eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join,
+    eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
 INT64_MAX = 2**63 - 1
@@ -861,6 +861,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             self.stmt(s, scope)
 
     def stmt(self, s: ast.stmt, scope: Scope) -> None:
+        if isinstance(s, ast.Assign) and getattr(s, "narrow_class_else", None) is not None:
+            raw = self.ty(s.value, scope)
+            narrow = self.nullable_class_else_type(raw, s.narrow_class_else)  # type: ignore[attr-defined]
+            if narrow is not None:
+                self.union_narrow[id(s.value)] = (raw, narrow, f"class_else:{s.narrow_class_else}")  # type: ignore[attr-defined]
         if self.union_seen and isinstance(s, (ast.Assign, ast.AugAssign)):
             if self.union_store_dispatch(s, scope) is not None:  # ユニオン型の値の添字への代入は、arm ごとに型付けする
                 return
@@ -1110,10 +1115,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     results.append(False)  # クラスの値でなければ、クラスのインスタンスではない
                 elif exact and st.name != ref.name and not is_subclass(ref.name, st.name):
                     results.append(False)
-                elif arm and exact and st.name == ref.name and not ref.children:
+                elif exact and st.name == ref.name and not ref.children and not st.nullable:
                     results.append(True)
-                elif arm and not exact and is_subclass(st.name, ref.name):
-                    results.append(True)  # ユニオン型の arm のクラスの値は、None ではない。基底クラスへの isinstance は、常に真
+                elif not exact and is_subclass(st.name, ref.name) and not st.nullable:
+                    results.append(True)
                 elif not exact and not is_subclass(st.name, ref.name) and not is_subclass(ref.name, st.name):
                     results.append(False)
                 else:
@@ -1138,6 +1143,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             self.stmts(s.body, scope)
             return
         self.cond_ty(s.test, scope)
+        self.narrow_nullable_class_else(s, scope)
         self.narrow_branches(s, scope)
         live = self.record_static_cond(s, s.test, scope)
         if live == self.PENDING:
@@ -1149,6 +1155,56 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     NARROW_FORBIDDEN = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
                         ast.NamedExpr, ast.Delete, ast.Match)
+
+    def nullable_class_else_type(self, raw: Type, cls: str) -> Type | None:
+        inner = unopt(raw)
+        arms = inner.arms if isinstance(inner, TUnion) else (inner,)
+        if not any(isinstance(a, TClass) and a.name == cls and a.nullable for a in arms):
+            return None
+        result: Type = NONE if isinstance(raw, TOpt) else BOTTOM
+        for arm in arms:
+            if isinstance(arm, TClass) and arm.name == cls:
+                if not arm.nullable:
+                    continue
+                arm = NONE
+            result = arm if result == BOTTOM else union_merge(result, arm)
+        return result
+
+    def narrow_nullable_class_else(self, stmt: ast.If, scope: Scope) -> None:
+        test = stmt.test
+        if not (scope.kind in ("module", "func") and stmt.orelse
+                and isinstance(test, ast.Call) and isinstance(test.func, ast.Name)
+                and test.func.id == "__type_is" and len(test.args) == 2 and not test.keywords
+                and isinstance(test.args[0], ast.Name) and isinstance(test.args[1], ast.Name)):
+            return
+        name, cls = test.args[0].id, test.args[1].id
+        info = self.classes.get(cls)
+        if info is None or info.children or self.var_of(test.args[0], scope) is None:
+            return
+        if any(name in n.names for n in ast.walk(self.tree) if isinstance(n, (ast.Global, ast.Nonlocal))):
+            return
+        if self.nullable_class_else_type(self.ty(test.args[0], scope), cls) is None:
+            return
+        branch = stmt.orelse
+        if getattr(branch[0], "narrow_class_else", None) is not None:
+            return
+        nodes = [n for st in branch for n in ast.walk(st)]
+        if any(isinstance(n, self.NARROW_FORBIDDEN) for n in nodes):
+            return
+        uses = [n for n in nodes if isinstance(n, ast.Name) and n.id == name]
+        if not uses or any(not isinstance(n.ctx, ast.Load) for n in uses):
+            return
+        new = f"__n{self.union_counter}"
+        self.union_counter += 1
+        scope.vars[new] = Var(new, "global" if scope.kind == "module" else "local")
+        for n in uses:
+            n.id = new
+            self.load_var.pop(id(n), None)
+        assign = ast.Assign(targets=[ast.Name(id=new, ctx=ast.Store())], value=ast.Name(id=name, ctx=ast.Load()))
+        ast.copy_location(assign, branch[0])
+        ast.fix_missing_locations(assign)
+        assign.narrow_class_else = cls  # type: ignore[attr-defined]
+        branch.insert(0, assign)
 
     def narrow_branches(self, s: ast.If, scope: Scope) -> None:
         """`if isinstance(x, T): ... else: ...` の x が、ユニオン型の変数で、枝に当たる arm が 1 つに決まるとき、

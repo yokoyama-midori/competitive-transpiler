@@ -104,16 +104,17 @@ class TVTuple(Type):
 
 @dataclass(frozen=True)
 class TClass(Type):
-    """ユーザー定義のクラスのインスタンス（参照。None も取り得る）。"""
+    """A user-defined instance, with explicit nullability for inference."""
     name: str
+    nullable: bool = False
 
     def __str__(self) -> str:
-        return self.name
+        return f"Optional[{self.name}]" if self.nullable else self.name
 
 
 @dataclass(frozen=True)
 class TOpt(Type):
-    """None も取り得る値（Optional[T]）。クラスの値は、それ自体が空の参照を取り得るので、Optional にしない。"""
+    """A nullable value represented by std::optional in generated C++."""
     inner: Type
 
     def __str__(self) -> str:
@@ -409,7 +410,9 @@ def is_numeric(t: Type) -> bool:
 
 def opt_of(t: Type) -> Type:
     """t の値に None も加えた型。"""
-    if t in (NONE, BOTTOM) or isinstance(t, (TClass, TOpt, TClassObj)):
+    if isinstance(t, TClass):
+        return replace(t, nullable=True)
+    if t in (NONE, BOTTOM) or isinstance(t, (TOpt, TClassObj)):
         return t
     return TOpt(t)
 
@@ -429,7 +432,7 @@ def fill_holes(t: Type, ann: Type | None) -> Type:
     if t == BOTTOM:
         return ann
     if t == NONE:
-        return ann if isinstance(ann, (TOpt, TClass)) else t
+        return opt_of(ann) if isinstance(ann, (TOpt, TClass)) else t
     if isinstance(t, TOpt):
         return TOpt(fill_holes(t.inner, unopt(ann)))
     if isinstance(t, ELEM_TYPES) and isinstance(ann, type(t)) and getattr(t, "kind", None) == getattr(ann, "kind", None):
@@ -570,7 +573,7 @@ def _join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: boo
     if isinstance(a, TClass) and isinstance(b, TClass):  # 継承関係のあるクラスは、共通の基底クラスにまとめる
         c = common_base(a.name, b.name)
         if c is not None:
-            return TClass(c)
+            return TClass(c, a.nullable or b.nullable)
     if scalars and a in SCALAR_TYPES and b in SCALAR_TYPES:
         return union_of(a, b)
     raise JoinError(a, b)

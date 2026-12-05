@@ -17,7 +17,7 @@ import ast
 from .errors import CompileError
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
-    BOOL, BOTTOM, CLASS_BASE, EXC_ARG, FLOAT, INT, NONE, STR, TVTuple, scalar_arms, JoinError, TClass, TClassObj, TFunc, TList, TTuple, Type, class_chain, is_complete, join,
+    BOOL, BOTTOM, CLASS_BASE, EXC_ARG, FLOAT, INT, NONE, STR, TVTuple, scalar_arms, JoinError, TClass, TClassObj, TFunc, TList, TTuple, TUnion, Type, class_chain, is_complete, join,
 )
 
 BINOP_DUNDERS = {
@@ -1005,7 +1005,11 @@ class ClassCodegen:
         fi, _ = self.inf.binop_method(op, lt, rt)
         name = BINOP_DUNDERS[type(op)]
         if isinstance(lt, TClass) and fi is self.inf.classes[lt.name].methods.get(name):
+            if isinstance(fi.params[1].ty, TUnion):
+                r = self.union_code(r, rt, fi.params[1].ty, fi.node)
             return self.mcall(fi, [l, r])
+        if isinstance(fi.params[1].ty, TUnion):
+            l = self.union_code(l, lt, fi.params[1].ty, fi.node)
         return self.mcall(fi, [r, l])  # 反射メソッド: 右辺が self、左辺が other
 
     def class_inplace_code(self, op, lt):

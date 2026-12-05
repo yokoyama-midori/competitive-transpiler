@@ -1459,13 +1459,44 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::UnionConvert<{du}>({code}, std::array<size_t, {len(src.arms)}>{{{', '.join(str(dst.arms.index(a)) for a in src.arms)}}})"
         if src in dst.arms:
             return f"{du}::Of<{dst.arms.index(src)}>({code})"
+        if src == NONE:
+            nullable = [i for i, arm in enumerate(dst.arms) if isinstance(arm, TClass) and arm.nullable]
+            if len(nullable) == 1:
+                index = nullable[0]
+                return f"{du}::Of<{index}>({self.ct(dst.arms[index], e)}())"
+        if isinstance(src, TClass):
+            compatible = [i for i, arm in enumerate(dst.arms)
+                          if isinstance(arm, TClass) and is_subclass(src.name, arm.name)
+                          and (arm.nullable or not src.nullable)]
+            if len(compatible) == 1:
+                return f"{du}::Of<{compatible[0]}>({code})"
         fits = [a for a in dst.arms if fill_holes(src, a) == a]  # 未確定の空リテラル（resolve_type が、arm の型で出力する）
         if len(fits) == 1:
             return f"{du}::Of<{dst.arms.index(fits[0])}>({code})"
         return code
 
     def poly_narrow_code(self, code: str, n: tuple[Type, Type, str]) -> str:
-        _, want, what = n
+        raw, want, what = n
+        if what.startswith("class_else:"):
+            cls = what.removeprefix("class_else:")
+            if want == NONE:
+                return f"((void)({code}), rt::NoneType{{}})"
+            source = unopt(raw)
+            if isinstance(source, TUnion):
+                result = self.ct(want)
+                inner = want.inner if isinstance(want, TOpt) else want
+                cases = []
+                value = "(*value_)" if isinstance(raw, TOpt) else "value_"
+                for i, arm in enumerate(source.arms):
+                    if isinstance(arm, TClass) and arm.name == cls:
+                        cases.append(f"case {i}: return {result}{{}};")
+                        continue
+                    item = f"std::get<{i}>({value}.v)"
+                    if isinstance(inner, TUnion):
+                        item = self.union_code(item, arm, inner, None)
+                    cases.append(f"case {i}: return {result}({item});")
+                empty = f"if (!value_) return {result}{{}}; " if isinstance(raw, TOpt) else ""
+                return f"([&](const auto& value_) -> {result} {{ {empty}switch ({value}.v.index()) {{ {' '.join(cases)} }} __builtin_unreachable(); }})({code})"
         if what.startswith("pick"):
             return f"std::get<{what[4:]}>(({code}).v)"
         if want == INT:
@@ -2846,7 +2877,30 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """ユニオン型の値 x_ が、型の指定 specs に当たる arm にあるかの、C++ の式（arm の添字で調べる）。"""
         tests = self.inf.union_type_tests(st, specs, exact)
         if any(r is None for r in tests):
-            raise CompileError(f"ユニオン型 {st} の arm のクラスについての isinstance は未対応です", 0)
+            value = "(*x_)" if opt else "x_"
+            checks = []
+            for i, (arm, result) in enumerate(zip(st.arms, tests)):
+                if result is False:
+                    continue
+                condition = "true" if result is True else "false"
+                if result is None and isinstance(arm, TClass):
+                    obj = f"std::get<{i}>({value}.v)"
+                    matches = []
+                    for kind, ref in specs:
+                        if kind != "class":
+                            continue
+                        if exact and (arm.name == ref.name or is_subclass(ref.name, arm.name)):
+                            if arm.name == ref.name and not ref.children:
+                                matches.append(f"({obj} != nullptr)")
+                            else:
+                                matches.append(f'({obj} != nullptr && {obj}->PyClassName() == rt::Str("{ref.name}"))')
+                        elif not exact and is_subclass(arm.name, ref.name):
+                            matches.append(f"({obj} != nullptr)")
+                        elif not exact and is_subclass(ref.name, arm.name):
+                            matches.append(f"(std::dynamic_pointer_cast<{ref.name}>({obj}) != nullptr)")
+                    condition = " || ".join(matches) or "false"
+                checks.append(f"({value}.v.index() == {i} && ({condition}))")
+            return " || ".join(checks) if checks else "false"
         hits = [str(i) for i, r in enumerate(tests) if r]
         if not hits:
             return "false"
