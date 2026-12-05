@@ -3,7 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_16_CONVERSION_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_16_CONVERSION_H_
 #include "00_prelude.h"
-#include "15_builtins.h"
+#include "06_to_str.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"

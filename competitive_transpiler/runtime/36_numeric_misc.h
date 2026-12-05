@@ -4,6 +4,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_36_NUMERIC_MISC_H_
 #include "00_prelude.h"
 #include "12_dict_methods.h"
+#include "15_builtins.h"
 #include "32_exceptions.h"
 #include "21_vtuple.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

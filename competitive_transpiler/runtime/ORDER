@@ -15,7 +15,7 @@
 12_dict_methods optional triggers=Clear,Copy,Pop
 13_counter optional
 14_set_methods optional triggers=Add,Clear,Copy,Pop,Update
-15_builtins
+15_builtins optional
 16_conversion optional
 17_str_methods optional triggers=Find,Count
 18_generator optional
