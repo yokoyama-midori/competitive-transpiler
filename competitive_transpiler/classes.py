@@ -40,6 +40,18 @@ SYMBOLS = {
 }
 
 
+def inert_class_value(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Constant):
+        return True
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        return all(inert_class_value(item) for item in expr.elts)
+    if isinstance(expr, ast.Set):
+        return not expr.elts
+    if isinstance(expr, ast.Dict):
+        return not expr.keys
+    return False
+
+
 class ClassInfo:
     def __init__(self, name: str, node: ast.ClassDef) -> None:
         self.name = name
@@ -616,7 +628,9 @@ class ClassInfer:
 
     # ------------------------------------------------------------ クラス本体
     def st_ClassDef(self, s: ast.ClassDef, scope) -> None:
-        ci = self.classes[s.name]
+        ci = self.classes.get(s.name)
+        if ci is None or ci.node is not s:
+            raise CompileError("条件分岐などの中の class は未対応です", s.lineno)
         for st in ci.body_stmts:
             self.stmt(st, ci.body_scope)
         for name, cv in ci.field_defaults.items():
@@ -1055,6 +1069,8 @@ class ClassCodegen:
     def st_ClassDef(self, s: ast.ClassDef) -> None:
         ci = self.inf.classes[s.name]
         if ci not in self.live_classes():  # 出力しないクラスの、クラス変数の代入も出力しない
+            if any(not inert_class_value(st.value) for st in ci.body_stmts):
+                raise CompileError("使われない class の本体の式は未対応です", s.lineno)
             return
         saved = self.scope
         self.scope = ci.body_scope

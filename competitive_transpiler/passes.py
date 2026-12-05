@@ -15,6 +15,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .bound_methods import rewrite_bound_methods, rewrite_partials
+from .collections_abc import lower_collections_abc_annotations
+from .conditional_classes import resolve_conditional_classes
 from .dataclass_support import desugar_dataclasses
 from .defaults import hoist_defaults
 from .genexpr_lower import lower_generator_expressions
@@ -54,6 +56,12 @@ class Pass:
 
 
 PASSES: list[Pass] = [
+    Pass("lower_collections_abc_annotations", lambda t, g, f: lower_collections_abc_annotations(t),
+         "Only imported names used exclusively in annotations are lowered.",
+         "Type-only collections.abc imports use the existing annotation support."),
+    Pass("resolve_conditional_classes", lambda t, g, f: resolve_conditional_classes(t),
+         "Only module-level conditions with statically known boolean values are resolved.",
+         "Class definitions in resolved branches remain at their execution position."),
     Pass("lower_generic_container_calls", lambda t, g, f: lower_generic_container_calls(t, f),
          "なし", "組み込みコンテナの型引数付き呼び出しを通常の呼び出しにする"),
     Pass("sugar", lambda t, g, f: sugar(t),
