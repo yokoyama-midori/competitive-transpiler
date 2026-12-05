@@ -5,6 +5,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_40_PPRINT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_40_PPRINT_H_
 #include "00_prelude.h"
+#include "07_io.h"
 #include "32_exceptions.h"
 #include "21_vtuple.h"
 #include "31_bytes.h"

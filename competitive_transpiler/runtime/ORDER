@@ -7,7 +7,7 @@
 04_numbers
 05_truth
 06_to_str
-07_io
+07_io optional triggers=AsList,Truth
 08_index_slice optional
 09a_comparison
 09b_length optional
