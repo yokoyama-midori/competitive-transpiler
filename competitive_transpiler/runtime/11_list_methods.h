@@ -73,13 +73,6 @@ void RepeatInPlace(const List<T>& list, Idx n) {
 }
 
 template <typename T>
-List<T> Copy(const List<T>& list) {
-  List<T> result;
-  result.vec() = list.vec();
-  return result;
-}
-
-template <typename T>
 void Reverse(const List<T>& list) {
   std::reverse(list.vec().begin(), list.vec().end());
 }

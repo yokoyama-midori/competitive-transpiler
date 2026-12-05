@@ -11,8 +11,8 @@
 08_index_slice
 09_len_concat
 10_iter_helpers
-11_list_methods
-12_dict_methods
+11_list_methods optional triggers=Clear
+12_dict_methods optional triggers=Clear,Copy,Pop
 13_counter optional
 14_set_methods optional triggers=Add,Clear,Copy,Pop,Update
 15_builtins

@@ -14,6 +14,13 @@
 namespace pyrt {
 
 template <typename T>
+List<T> Copy(const List<T>& list) {
+  List<T> result;
+  result.vec() = list.vec();
+  return result;
+}
+
+template <typename T>
 List<T> AsList(const List<T>& list) {
   return list;
 }

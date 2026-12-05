@@ -3,7 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_12_DICT_METHODS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_12_DICT_METHODS_H_
 #include "00_prelude.h"
-#include "11_list_methods.h"
+#include "10_iter_helpers.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
