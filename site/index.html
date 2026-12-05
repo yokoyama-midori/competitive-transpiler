@@ -80,7 +80,6 @@
   }
   .pane { display: flex; flex-direction: column; min-width: 0; }
   .pane-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 12px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .pane-header:has(.icon-button:is(:hover, :focus-visible)) { z-index: 2; }
   .pane-actions { display: flex; gap: 6px; }
   .pane-actions button { font-size: 13px; padding: 4px 8px; }
   .toolbar-actions { display: flex; align-items: center; gap: 6px; }
@@ -93,26 +92,12 @@
   .toolbar-actions .icon-button svg { width: 20px; height: 20px; }
   #themeToggle .icon-sun, :root[data-theme="dark"] #themeToggle .icon-moon { display: none; }
   :root[data-theme="dark"] #themeToggle .icon-sun { display: block; }
-  .icon-button::after {
-    content: attr(data-tooltip); position: absolute; top: calc(100% + 5px); left: 50%;
-    width: max-content; transform: translateX(-50%);
-    z-index: 2; padding: 4px 7px; border: 0; border-radius: 4px;
-    background: var(--tooltip-bg); color: var(--tooltip-fg); font-size: 12px; white-space: nowrap;
-    visibility: hidden; pointer-events: none; transition: visibility 0s;
-  }
-  /* The rightmost buttons have 12px of padding and a 16px half-width. */
-  #copy::after, [popovertarget="settings"]::after {
-    transform: translateX(min(-50%, calc(24px - 100%)));
-  }
-  .icon-button:hover::after { visibility: visible; transition-delay: .5s; }
-  .icon-button:focus-visible::after, #copy[data-copied]::after { visibility: visible; transition-delay: 0s; }
-  .toolbar-actions:has(#settings:popover-open) > .icon-button:not([popovertarget])::after { visibility: hidden; }
-  #toolbarTooltip {
+  #tooltip {
     position: fixed; inset: auto; margin: 0; padding: 4px 7px; border: 0; border-radius: 4px;
+    width: max-content; max-width: calc(100vw - 16px);
     background: var(--tooltip-bg); color: var(--tooltip-fg); font: 12px/1.5 system-ui, sans-serif;
-    white-space: nowrap; pointer-events: none; transform: translateX(-50%);
+    overflow-wrap: anywhere;
   }
-  [popovertarget="settings"]:has(+ #settings:popover-open)::after { visibility: hidden; }
   #copy .icon-check, #copy[data-copied] .icon-copy { display: none; }
   #copy[data-copied] .icon-check { display: block; }
   #copy[data-copied] { color: var(--accent); }
@@ -224,7 +209,6 @@
         </label>
       </section>
     </div>
-    <div id="toolbarTooltip" popover="manual" aria-hidden="true"></div>
     </div>
   </header>
 
@@ -312,7 +296,9 @@
     </div>
   </div>
 </main>
+<div id="tooltip" popover="manual" aria-hidden="true"></div>
 <script type="module">
+import { autoUpdate, computePosition, flip, offset, shift } from "https://esm.sh/@floating-ui/dom@1.8.0?target=es2022";
 import { Compartment, EditorState } from "https://esm.sh/@codemirror/state@6.7.6?target=es2022";
 import { drawSelection, EditorView, keymap, lineNumbers } from "https://esm.sh/@codemirror/view@6.44.2?target=es2022";
 import {
@@ -327,32 +313,81 @@ import { cpp } from "https://esm.sh/@codemirror/lang-cpp@6.0.3?target=es2022";
 
 const $ = (id) => document.getElementById(id);
 const settings = $("settings");
-const toolbarTooltip = $("toolbarTooltip");
-let toolbarTooltipTimer;
-function hideToolbarTooltip() {
-  clearTimeout(toolbarTooltipTimer);
-  if (toolbarTooltip.matches(":popover-open")) toolbarTooltip.hidePopover();
+const tooltip = $("tooltip");
+let tooltipTimer;
+let tooltipCloseTimer;
+let tooltipCleanup;
+let tooltipTarget;
+let tooltipFeedback = false;
+let tooltipVersion = 0;
+
+function hideTooltip() {
+  clearTimeout(tooltipTimer);
+  clearTimeout(tooltipCloseTimer);
+  tooltipCleanup?.();
+  tooltipCleanup = undefined;
+  tooltipTarget = undefined;
+  tooltipFeedback = false;
+  tooltipVersion++;
+  if (tooltip.matches(":popover-open")) tooltip.hidePopover();
 }
-function showToolbarTooltip(button, delay) {
-  hideToolbarTooltip();
-  if (!settings.matches(":popover-open")) return;
-  toolbarTooltipTimer = setTimeout(() => {
-    if (!settings.matches(":popover-open")) return;
-    const bounds = button.getBoundingClientRect();
-    toolbarTooltip.textContent = button.dataset.tooltip;
-    toolbarTooltip.style.left = `${bounds.left + bounds.width / 2}px`;
-    toolbarTooltip.style.top = `${bounds.bottom + 5}px`;
-    toolbarTooltip.showPopover();
-  }, delay);
+
+function showTooltip(button, text, feedback = false) {
+  hideTooltip();
+  if (button.disabled) return;
+  tooltipTarget = button;
+  tooltipFeedback = feedback;
+  tooltip.textContent = text;
+  tooltip.style.visibility = "hidden";
+  tooltip.showPopover();
+  const version = tooltipVersion;
+  tooltipCleanup = autoUpdate(button, tooltip, () => {
+    computePosition(button, tooltip, {
+      strategy: "fixed",
+      placement: "bottom",
+      middleware: [offset(5), flip(), shift({padding: 8})],
+    }).then(({x, y}) => {
+      if (version !== tooltipVersion) return;
+      Object.assign(tooltip.style, {left: `${x}px`, top: `${y}px`, visibility: "visible"});
+    });
+  });
 }
-for (const button of document.querySelectorAll(".toolbar-actions > .icon-button:not([popovertarget])")) {
-  button.addEventListener("mouseenter", () => showToolbarTooltip(button, 500));
-  button.addEventListener("mouseleave", hideToolbarTooltip);
-  button.addEventListener("focus", () => showToolbarTooltip(button, 0));
-  button.addEventListener("blur", hideToolbarTooltip);
-  button.addEventListener("click", hideToolbarTooltip);
+
+function scheduleTooltipClose(button) {
+  clearTimeout(tooltipCloseTimer);
+  tooltipCloseTimer = setTimeout(() => {
+    if (tooltipTarget === button && !tooltipFeedback && !button.matches(":focus-visible")) hideTooltip();
+  }, 100);
 }
-settings.addEventListener("toggle", hideToolbarTooltip);
+
+for (const button of document.querySelectorAll(".icon-button[data-tooltip]")) {
+  button.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse" || button.disabled || tooltipFeedback) return;
+    if (button.popoverTargetElement === settings && settings.matches(":popover-open")) return;
+    clearTimeout(tooltipCloseTimer);
+    tooltipTimer = setTimeout(() => showTooltip(button, button.dataset.tooltip), 500);
+  });
+  button.addEventListener("pointerleave", (event) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(tooltipTimer);
+    scheduleTooltipClose(button);
+  });
+  button.addEventListener("focus", () => {
+    if (button.matches(":focus-visible") && !button.disabled) showTooltip(button, button.dataset.tooltip);
+  });
+  button.addEventListener("blur", () => {
+    if (tooltipTarget === button && !tooltipFeedback) hideTooltip();
+  });
+  button.addEventListener("click", hideTooltip);
+}
+tooltip.addEventListener("pointerenter", () => clearTimeout(tooltipCloseTimer));
+tooltip.addEventListener("pointerleave", () => {
+  if (tooltipTarget) scheduleTooltipClose(tooltipTarget);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideTooltip();
+});
+settings.addEventListener("toggle", hideTooltip);
 const divider = $("divider");
 const panes = divider.parentElement;
 let split = 50;
@@ -628,11 +663,11 @@ copyButton.onclick = async () => {
 
   setStatus("Copied.");
   clearTimeout(copyFeedbackTimer);
-  copyButton.dataset.tooltip = "Copied!";
   copyButton.setAttribute("data-copied", "");
+  showTooltip(copyButton, "Copied!", true);
   copyFeedbackTimer = setTimeout(() => {
-    copyButton.dataset.tooltip = "Copy";
     copyButton.removeAttribute("data-copied");
+    if (tooltipTarget === copyButton && tooltipFeedback) hideTooltip();
   }, 2000);
 };
 $("download").onclick = () => {
