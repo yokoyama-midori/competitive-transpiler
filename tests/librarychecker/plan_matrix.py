@@ -22,6 +22,7 @@ SLOW_PROBLEMS = (
     "sum_of_multiplicative_function_large",
     "dirichlet_convolution_and_prefix_sums",
     "composition_of_formal_power_series_large",
+    "convolution_mod_large",
 )
 
 
