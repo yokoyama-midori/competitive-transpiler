@@ -337,12 +337,8 @@ class ClassInfer:
                 getattr(node, "lineno", None))
         if not self.final:
             for p, at in zip(params, arg_types):
-                try:
-                    new = join(p.raw, at, self.lossy_cb(node, f"メソッド {fi.node.name} の引数 {p.name}"))
-                except JoinError:
-                    raise CompileError(
-                        f"メソッド {fi.node.name} の引数 {p.name} の型が呼び出しごとに異なります: {p.raw} と {at}",
-                        getattr(node, "lineno", None))
+                new = self.widen(p.raw, at, node, f"メソッド {fi.node.name} の引数 {p.name}",
+                                 f"メソッド {fi.node.name} の引数 {p.name} の型が呼び出しごとに異なります")
                 if new != p.raw:
                     p.raw = new
                     self.mark_changed()

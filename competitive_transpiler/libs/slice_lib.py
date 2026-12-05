@@ -11,7 +11,7 @@ from .registry import INT_KIND, LIBS, OPT_INT_KIND, P
 
 LIBS.module("slice", runtime=("46_slice",))
 
-SLICE = LIBS.opaque_type("slice", "rt::SliceObj")
+SLICE = LIBS.opaque_type("slice", "rt::SliceObj", unionable=True)
 
 LIBS.func("slice", [P("a", OPT_INT_KIND), P("b", OPT_INT_KIND, ""), P("c", OPT_INT_KIND, "")], SLICE, "",
           build=lambda v: "rt::MakeSlice(" + ", ".join(x for x in (v["a"], v["b"], v["c"]) if x) + ")")

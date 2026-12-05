@@ -737,7 +737,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 self.join_var(v, t, expr)
         elif isinstance(expr, ast.Subscript) and not isinstance(expr.slice, ast.Slice):
             bt = self.ty(expr.value, scope)
-            if isinstance(bt, TDict):
+            if self.tyv(expr.slice, scope) == LIBS.slice_type():
+                if isinstance(bt, TList) and isinstance(t, TList):
+                    self.refine(expr.value, t, scope)
+            elif isinstance(bt, TDict):
                 self.refine(expr.value, TDict(bt.key, t), scope)
             elif isinstance(bt, TDeque):
                 self.refine(expr.value, TDeque(t), scope)
@@ -1107,6 +1110,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     results.append(False)  # クラスの値でなければ、クラスのインスタンスではない
                 elif exact and st.name != ref.name and not is_subclass(ref.name, st.name):
                     results.append(False)
+                elif arm and exact and st.name == ref.name and not ref.children:
+                    results.append(True)
                 elif arm and not exact and is_subclass(st.name, ref.name):
                     results.append(True)  # ユニオン型の arm のクラスの値は、None ではない。基底クラスへの isinstance は、常に真
                 elif not exact and not is_subclass(st.name, ref.name) and not is_subclass(ref.name, st.name):
@@ -1119,7 +1124,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 continue
             m = {"int": st == INT or (not exact and st == BOOL), "float": st == FLOAT, "str": st == STR, "bool": st == BOOL,
                  "bytes": st == BYTES, "list": isinstance(st, TList) and not isinstance(st, TArray) or (not exact and isinstance(st, TArray)),
-                 "dict": isinstance(st, TDict), "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple))}[ref]
+                 "dict": isinstance(st, TDict), "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)),
+                 "slice": st == LIBS.slice_type()}[ref]
             results.append(bool(m))
         if isinstance(raw, TOpt):  # Optional は、値があるときだけ真になり得る: 偽が確定するときだけ決まる
             return False if all(r is False for r in results) else None
@@ -1866,6 +1872,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             for part in (sl.lower, sl.upper, sl.step):
                 if part is not None:
                     self.expect_int(self.ty(part, scope), part)
+            if isinstance(bt, TClass):
+                self.used_libs.add("slice")
+                return self.class_getitem(bt, LIBS.slice_type(), e)
             if isinstance(bt, TTuple):
                 indices = self.const_tuple_slice(sl, len(bt.elems))
                 if indices is not None:
@@ -1878,6 +1887,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError("deque はスライスできません（Python でも TypeError です）", e.lineno)
             raise CompileError(f"{bt} のスライスは未対応です", e.lineno)
         if not isinstance(sl, ast.Slice) and self.tyv(sl, scope) == LIBS.slice_type():  # a[slice(1, 3)]
+            if isinstance(bt, TClass):
+                return self.class_getitem(bt, LIBS.slice_type(), e)
             if (isinstance(bt, TTuple) and isinstance(sl, ast.Call)
                     and ((isinstance(sl.func, ast.Name) and sl.func.id == "slice"
                           and self.var_of(sl.func, scope) is None and self.func_of("slice", scope) is None
@@ -3656,7 +3667,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return self.tyv(e.args[0], scope)
 
     # isinstance の第 2 引数に書ける組み込みの型名
-    ISINSTANCE_BUILTINS = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes"}
+    ISINSTANCE_BUILTINS = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice"}
 
     def isinstance_specs(self, spec: ast.expr, scope: Scope, node: ast.AST) -> list[tuple[str, object]]:
         """isinstance の第 2 引数（クラス名、組み込みの型名、またはその tuple）を、('class', ClassInfo) / ('builtin', 名前) の並びにする。"""
@@ -3669,7 +3680,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     and it.id not in self.classes:
                 out.append(("builtin", it.id))
             else:
-                raise CompileError("isinstance の第 2 引数は、クラス名、int / float / str / bool / list / dict / set / tuple / bytes、"
+                raise CompileError("isinstance の第 2 引数は、クラス名、int / float / str / bool / list / dict / set / tuple / bytes / slice、"
                                    "またはその tuple です", getattr(node, "lineno", None))
         return out
 
@@ -3680,7 +3691,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         try:
             specs = self.isinstance_specs(e.args[1], scope, e)
         except CompileError:
-            raise CompileError("type(x) と比べられるのは、クラス名、または int / float / str / bool / list / dict / set / tuple / bytes です", e.lineno)
+            raise CompileError("type(x) と比べられるのは、クラス名、または int / float / str / bool / list / dict / set / tuple / bytes / slice です", e.lineno)
         if len(specs) != 1:
             raise CompileError("type(x) は、1 つの型と比べます", e.lineno)
         return BOOL

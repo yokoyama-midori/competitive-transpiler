@@ -2135,6 +2135,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return LIBS.emit_call(self, LIBS.methods[(bt, "__getitem__")], LIBS.getitem_call(e), receiver=e.value)
         base = self.sub_base(e.value)
         sl = e.slice
+        if isinstance(bt, TClass) and (isinstance(sl, ast.Slice) or self.type_v(sl) == LIBS.slice_type()):
+            fi = self.inf.dunder(bt, "__getitem__")
+            obj = self.obj_code(e.value, "__getitem__")
+            if not isinstance(sl, ast.Slice):
+                return self.ordered([e.value, sl], [obj, self.cg(sl, fi.params[1].ty)],
+                                    lambda c: self.mcall(fi, [c[0], c[1]]))
+            parts = (sl.lower, sl.upper, sl.step)
+            exprs = [e.value, *(part for part in parts if part is not None)]
+            codes = [obj, *(self.opt_bound(self.opt(part)) for part in parts if part is not None)]
+            def build_class_slice(values):
+                it = iter(values[1:])
+                bounds = [next(it) if part is not None else "std::nullopt" for part in parts]
+                key = f"rt::MakeSlice({', '.join(bounds)})"
+                if isinstance(fi.params[1].ty, TUnion):
+                    key = self.union_code(key, LIBS.slice_type(), fi.params[1].ty, e)
+                return self.mcall(fi, [values[0], key])
+            return self.ordered(exprs, codes, build_class_slice)
         if isinstance(bt, TTuple) and (isinstance(sl, ast.Slice) or self.type_v(sl) == LIBS.slice_type()):
             result = self.type_of(e)
             indices = self.inf.const_tuple_slice(sl, len(bt.elems)) if isinstance(result, TTuple) else None
@@ -2818,7 +2835,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             ok = {
                 "int": st == INT, "bool": st == BOOL, "float": st == FLOAT, "str": st == STR, "bytes": st == BYTES,
                 "list": isinstance(st, TList) and not isinstance(st, TArray), "dict": isinstance(st, TDict) and not st.kind,
-                "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)),
+                "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)), "slice": st == LIBS.slice_type(),
             }[ref]  # type: ignore[index]
             body = "true" if ok else "false"
         if isinstance(raw, TOpt):
@@ -2867,7 +2884,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             match = {
                 "int": st in (INT, BOOL), "float": st == FLOAT, "str": st == STR, "bool": st == BOOL, "bytes": st == BYTES,
                 "list": isinstance(st, TList), "dict": isinstance(st, TDict), "set": isinstance(st, TSet),
-                "tuple": isinstance(st, (TTuple, TVTuple)),
+                "tuple": isinstance(st, (TTuple, TVTuple)), "slice": st == LIBS.slice_type(),
             }[name]
             if match:
                 checks.append("true")
