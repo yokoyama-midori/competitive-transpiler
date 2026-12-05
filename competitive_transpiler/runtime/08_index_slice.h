@@ -11,7 +11,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_08_INDEX_SLICE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_08_INDEX_SLICE_H_
 #include "00_prelude.h"
-#include "07_io.h"
+#include "03_int_arith.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"

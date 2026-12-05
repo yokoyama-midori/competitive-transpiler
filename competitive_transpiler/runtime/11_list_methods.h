@@ -3,6 +3,8 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_11_LIST_METHODS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_11_LIST_METHODS_H_
 #include "00_prelude.h"
+#include "06_to_str.h"
+#include "08_index_slice.h"
 #include "10_iter_helpers.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"

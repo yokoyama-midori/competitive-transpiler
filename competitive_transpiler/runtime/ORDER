@@ -8,7 +8,7 @@
 05_truth
 06_to_str
 07_io
-08_index_slice
+08_index_slice optional
 09_len_concat
 10_iter_helpers
 11_list_methods optional triggers=Clear

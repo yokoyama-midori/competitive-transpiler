@@ -3,7 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_09_LEN_CONCAT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_09_LEN_CONCAT_H_
 #include "00_prelude.h"
-#include "08_index_slice.h"
+#include "03_int_arith.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"

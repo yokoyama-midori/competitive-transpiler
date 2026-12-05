@@ -3,6 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_13_COUNTER_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_13_COUNTER_H_
 #include "00_prelude.h"
+#include "08_index_slice.h"
 #include "12_dict_methods.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"

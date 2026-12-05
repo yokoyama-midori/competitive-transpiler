@@ -4,6 +4,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_46_SLICE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_46_SLICE_H_
 #include "00_prelude.h"
+#include "08_index_slice.h"
 #include "32_exceptions.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
