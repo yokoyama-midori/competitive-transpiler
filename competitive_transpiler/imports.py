@@ -10,7 +10,39 @@ from __future__ import annotations
 import ast
 
 from .iowrap import rebinds_standard_stream
+from .names import NameGen
 from .scopes import bound_names, stmt_lists, walk_stmt_lists
+from .stdlib import SUPPORTED_MODULES
+
+
+def lower_static_import_calls(tree: ast.Module, gen: NameGen) -> ast.Module:
+    """Resolve literal imports of supported modules through normal module aliases."""
+    if ("__import__" in bound_names(tree, imports=True)
+            or any(isinstance(n, ast.Attribute) and n.attr == "__import__"
+                   and isinstance(n.ctx, (ast.Store, ast.Del)) for n in ast.walk(tree))):
+        return tree
+    aliases: dict[str, str] = {}
+
+    class Lower(ast.NodeTransformer):
+        def visit_Call(self, node: ast.Call) -> ast.AST:
+            node = self.generic_visit(node)
+            if (not isinstance(node.func, ast.Name) or node.func.id != "__import__"
+                    or len(node.args) != 1 or node.keywords
+                    or not isinstance(node.args[0], ast.Constant)
+                    or not isinstance(node.args[0].value, str)
+                    or node.args[0].value not in SUPPORTED_MODULES):
+                return node
+            module = node.args[0].value
+            if module not in aliases:
+                aliases[module] = gen.fresh("__imported_" + module.replace(".", "_"))
+            return ast.copy_location(ast.Name(id=aliases[module], ctx=ast.Load()), node)
+
+    tree = Lower().visit(tree)
+    if aliases:
+        imports = [ast.Import(names=[ast.alias(name=module, asname=alias)]) for module, alias in aliases.items()]
+        tree.body = imports + tree.body
+        ast.fix_missing_locations(tree)
+    return tree
 
 
 def hoist_imports(tree: ast.Module) -> ast.Module:

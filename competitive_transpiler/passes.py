@@ -19,7 +19,7 @@ from .dataclass_support import desugar_dataclasses
 from .defaults import hoist_defaults
 from .genexpr_lower import lower_generator_expressions
 from .generic_container_calls import lower_generic_container_calls
-from .imports import eliminate_builtin_aliases, hoist_aliases, hoist_imports
+from .imports import eliminate_builtin_aliases, hoist_aliases, hoist_imports, lower_static_import_calls
 from .decctx import rewrite_decimal_context
 from .iowrap import rewrite_io
 from .lambda_def import rewrite_lambda_assignments
@@ -84,6 +84,9 @@ PASSES: list[Pass] = [
     Pass("rewrite_type_checks", lambda t, g, f: rewrite_type_checks(t),
          "なし",
          "`type(x) is T`、`type(x) == T` などの比較は、`__type_is(x, T)`（と、その `not`）になっている"),
+    Pass("lower_static_import_calls", lambda t, g, f: lower_static_import_calls(t, g),
+         "The built-in __import__ name is not rebound.",
+         "Literal calls importing supported modules use ordinary module aliases."),
     Pass("rewrite_io", lambda t, g, f: rewrite_io(t),
          "なし",
          "Conditional self-assignments to sys.stdin are simplified, and unused io imports are removed."),
