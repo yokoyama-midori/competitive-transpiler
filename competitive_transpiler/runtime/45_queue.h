@@ -9,6 +9,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_45_QUEUE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_45_QUEUE_H_
 #include "00_prelude.h"
+#include "09b_length.h"
 #include "32_exceptions.h"
 #include "23_deque.h"
 #include "24_heapq_bisect.h"

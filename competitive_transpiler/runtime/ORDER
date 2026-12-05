@@ -9,7 +9,11 @@
 06_to_str
 07_io
 08_index_slice optional
-09_len_concat
+09a_comparison
+09b_length optional
+09c_concat optional triggers=Add
+09d_membership optional
+09e_tuplecmp optional
 10_iter_helpers
 11_list_methods optional triggers=Clear
 12_dict_methods optional triggers=Clear,Copy,Pop

@@ -5,7 +5,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_10_ITER_HELPERS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_10_ITER_HELPERS_H_
 #include "00_prelude.h"
-#include "09_len_concat.h"
+#include "09a_comparison.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
