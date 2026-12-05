@@ -5,7 +5,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_26_SYS_H_
 #include "00_prelude.h"
 #include "07_io.h"
-#include "17_str_methods.h"
+#include "08_index_slice.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"

@@ -16,8 +16,8 @@
 13_counter optional
 14_set_methods
 15_builtins
-16_conversion
-17_str_methods
+16_conversion optional
+17_str_methods optional triggers=Find,Count
 18_generator optional
 19_iterators optional
 20_copy optional
