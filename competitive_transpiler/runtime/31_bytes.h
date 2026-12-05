@@ -112,6 +112,11 @@ inline std::string BytesHex(const Bytes& b) {
 }
 
 inline Int ToInt(const Bytes& b) {
+  int64_t value;
+  const char* begin = b.data();
+  const char* end = begin + b.size();
+  const auto parsed = std::from_chars(begin, end, value);
+  if (parsed.ec == std::errc{} && parsed.ptr == end) return value;
   Str digits(b);
   size_t i = 0;
   while (i < digits.size() &&
@@ -123,8 +128,15 @@ inline Int ToInt(const Bytes& b) {
                  ? 1
                  : 0;
   ok = ok && k < stripped.size();
-  for (size_t j = k; ok && j < stripped.size(); ++j)
-    ok = (stripped[j] >= '0' && stripped[j] <= '9') || stripped[j] == '_';
+  for (size_t j = k; ok && j < stripped.size(); ++j) {
+    if (stripped[j] == '_') {
+      ok = j > k && j + 1 < stripped.size() && stripped[j - 1] >= '0' &&
+           stripped[j - 1] <= '9' && stripped[j + 1] >= '0' &&
+           stripped[j + 1] <= '9';
+    } else {
+      ok = stripped[j] >= '0' && stripped[j] <= '9';
+    }
+  }
   if (!ok)
     Fatal("ValueError",
           "invalid literal for int() with base 10: " + BytesRepr(b));
