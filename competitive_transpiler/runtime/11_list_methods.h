@@ -61,6 +61,18 @@ void Clear(const List<T>& list) {
 }
 
 template <typename T>
+void RepeatInPlace(const List<T>& list, Idx n) {
+  if (n <= 0) {
+    list.vec().clear();
+    return;
+  }
+  const std::vector<typename List<T>::Slot> copy(list.vec());
+  for (int64_t k = 1; k < n; ++k) {
+    list.vec().insert(list.vec().end(), copy.begin(), copy.end());
+  }
+}
+
+template <typename T>
 List<T> Copy(const List<T>& list) {
   List<T> result;
   result.vec() = list.vec();

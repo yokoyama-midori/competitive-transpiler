@@ -3,6 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_22_ITERTOOLS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_22_ITERTOOLS_H_
 #include "00_prelude.h"
+#include "14_set_methods.h"
 #include "17_str_methods.h"
 #include "21_vtuple.h"
 #include "36_numeric_misc.h"

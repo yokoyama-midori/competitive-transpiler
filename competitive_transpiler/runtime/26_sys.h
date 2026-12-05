@@ -6,6 +6,7 @@
 #include "00_prelude.h"
 #include "07_io.h"
 #include "08_index_slice.h"
+#include "12_dict_methods.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
@@ -107,19 +108,6 @@ inline void Sleep(double seconds) {
       static_cast<long>((seconds - static_cast<double>(ts.tv_sec)) * 1e9);
   nanosleep(&ts, nullptr);
 }
-
-// sys.argv: 実行ファイルの名前と、コマンドラインの引数（CPython では、argv[0]
-// がスクリプトの名前）。main が SetArgv で渡す。
-inline List<Str>& ArgvStore() {
-  static List<Str> argv;
-  return argv;
-}
-
-inline void SetArgv(int argc, char** argv) {
-  for (int i = 0; i < argc; ++i) ArgvStore().vec().push_back(Str(argv[i]));
-}
-
-inline List<Str> Argv() { return ArgvStore(); }
 
 }  // namespace pyrt
 

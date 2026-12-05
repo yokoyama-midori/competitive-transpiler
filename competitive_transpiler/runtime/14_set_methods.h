@@ -3,7 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_14_SET_METHODS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_14_SET_METHODS_H_
 #include "00_prelude.h"
-#include "12_dict_methods.h"
+#include "10_iter_helpers.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
@@ -95,25 +95,6 @@ template <typename T>
 void AssignFrom(const Set<T>& set, const Set<T>& result) {
   set.Clear();
   result.ForEach([&](const T& v) { set.Add(v); });
-}
-
-// `a is b`（list / dict / set の同一性）
-template <typename C>
-bool Same(const C& a, const C& b) {
-  return a.Id() == b.Id();
-}
-
-// `list *= n`
-template <typename T>
-void RepeatInPlace(const List<T>& list, Idx n) {
-  if (n <= 0) {
-    list.vec().clear();
-    return;
-  }
-  const std::vector<typename List<T>::Slot> copy(list.vec());
-  for (int64_t k = 1; k < n; ++k) {
-    list.vec().insert(list.vec().end(), copy.begin(), copy.end());
-  }
 }
 
 template <typename T>

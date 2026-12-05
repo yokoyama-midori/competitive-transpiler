@@ -363,6 +363,11 @@ Dict<K, V> MakeDict(std::initializer_list<std::pair<K, V>> values) {
   return result;
 }
 
+template <typename C>
+bool Same(const C& a, const C& b) {
+  return a.Id() == b.Id();
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_01_CONTAINERS_H_
