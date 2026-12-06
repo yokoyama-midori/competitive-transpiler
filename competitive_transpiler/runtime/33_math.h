@@ -6,7 +6,6 @@
 #include <cstring>
 #include "00_prelude.h"
 #include "32_exceptions.h"
-#include "34_str_methods2.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
