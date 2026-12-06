@@ -141,6 +141,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.break_flags: list[str | None] = []  # 外側のループごとの、break を記録する変数（else がなければ None）
         self.tmp = 0
         self.expr_overrides: dict[int, str] = {}
+        self.size_vars: dict[int, int] = {}  # Var id -> bound on |value| for int64-safe storage
+        self.size_cache: dict[int, int | None] = {}
 
     # ------------------------------------------------------------ 補助
     def new_tmp(self, prefix: str = "t") -> str:
@@ -255,6 +257,352 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 continue
             self.const_globals[id(v)] = (value, s.value)
             self.const_assigns.add(id(s))
+
+    # ------------------------------------------------------------ Size (int64-safe integers)
+    # In promote mode every Python int is a big integer. A value that is known
+    # to fit in int64 is stored and computed as int64_t. The inferred types are
+    # left untouched; this table only decides the C++ representation.
+    SIZE_LEN_BOUND = 1 << 60  # len() of a dense built-in container
+    SIZE_MAX = 1 << 62        # largest magnitude a Size value may have
+    SIZE_DENSE_TYPES = (TList, TTuple, TVTuple, TDict, TSet, TDeque)
+
+    def compute_size_vars(self, fi: FuncInfo) -> None:
+        """Mark the local variables of fi that always hold an int64-safe value."""
+        if self.int_overflow != "promote" or fi.scope is None:
+            return
+        scope = fi.scope
+        unsafe: set[str] = set()
+        for child in self.size_descendants(fi):
+            unsafe |= child.scope.nonlocal_names
+        binds: dict[int, list[tuple]] = {}
+        self.size_collect(fi.node.body, binds, 0, unsafe)
+        scope_ids = {id(v) for v in scope.all_vars()}
+        candidates: dict[int, tuple] = {}
+        for vid, records in binds.items():
+            v = records[0][5]
+            if vid not in scope_ids or v.kind != "local" or v.name in unsafe or v.ty != INT:
+                continue
+            if len(records) == 1:
+                kind, _, value, in_loop, simple, _v = records[0]
+                if kind == "assign" and simple and not in_loop and value is not None:
+                    candidates[vid] = ("assign", value, v)
+                    continue
+            if all(r[0] == "for" and r[4] for r in records):
+                candidates[vid] = ("for", [r[1] for r in records], v)
+        changed = True
+        while changed:
+            changed = False
+            self.size_cache = {}
+            for vid, candidate in candidates.items():
+                if vid in self.size_vars:
+                    continue
+                bound = self.size_candidate_bound(candidate)
+                if bound is not None and 0 <= bound < self.SIZE_MAX:
+                    self.size_vars[vid] = bound
+                    changed = True
+        self.size_cache = {}
+
+    @staticmethod
+    def size_descendants(fi: FuncInfo):
+        for child in fi.children:
+            yield child
+            yield from CodeGen.size_descendants(child)
+
+    def size_note(self, binds: dict, name: str, kind: str, node=None, value=None,
+                  in_loop: bool = False, simple: bool = True) -> None:
+        v = self.scope.lookup(name) if self.scope is not None else None
+        if v is None:
+            return
+        binds.setdefault(id(v), []).append((kind if simple else "other", node,
+                                            value if simple else None, in_loop, simple, v))
+
+    def size_targets(self, target, binds, node, kind, value, in_loop, simple) -> None:
+        if isinstance(target, ast.Name):
+            if target.id == "_":
+                return
+            v = self.inf.var_of(target, self.scope, store=True)
+            if v is None:
+                return
+            binds.setdefault(id(v), []).append((kind if simple else "other", node,
+                                                value if simple else None, in_loop, simple, v))
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for el in target.elts:
+                self.size_targets(el, binds, node, "other", None, in_loop, False)
+        elif isinstance(target, ast.Starred):
+            self.size_targets(target.value, binds, node, "other", None, in_loop, False)
+
+    def size_collect(self, body, binds, loop_depth: int, unsafe: set[str]) -> None:
+        """Collect the bindings of a function body (nested scopes are not entered)."""
+        for s in body:
+            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self.size_note(binds, s.name, "other", s, None, loop_depth > 0, False)
+                continue
+            if isinstance(s, ast.Assign):
+                simple = len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
+                for t in s.targets:
+                    self.size_targets(t, binds, s, "assign", s.value if simple else None, loop_depth > 0, simple)
+                self.size_walk_expr(s.value, unsafe)
+            elif isinstance(s, ast.AnnAssign):
+                if s.value is not None:
+                    simple = isinstance(s.target, ast.Name)
+                    self.size_targets(s.target, binds, s, "assign", s.value if simple else None, loop_depth > 0, simple)
+                    self.size_walk_expr(s.value, unsafe)
+            elif isinstance(s, ast.AugAssign):
+                self.size_targets(s.target, binds, s, "aug", None, loop_depth > 0, False)
+                self.size_walk_expr(s.value, unsafe)
+            elif isinstance(s, (ast.For, ast.AsyncFor)):
+                self.size_targets(s.target, binds, s, "for", None, loop_depth > 0, isinstance(s.target, ast.Name))
+                self.size_walk_expr(s.iter, unsafe)
+                self.size_collect(s.body, binds, loop_depth + 1, unsafe)
+                self.size_collect(s.orelse, binds, loop_depth, unsafe)
+            elif isinstance(s, ast.While):
+                self.size_walk_expr(s.test, unsafe)
+                self.size_collect(s.body, binds, loop_depth + 1, unsafe)
+                self.size_collect(s.orelse, binds, loop_depth, unsafe)
+            elif isinstance(s, ast.If):
+                self.size_walk_expr(s.test, unsafe)
+                self.size_collect(s.body, binds, loop_depth, unsafe)
+                self.size_collect(s.orelse, binds, loop_depth, unsafe)
+            elif isinstance(s, (ast.With, ast.AsyncWith)):
+                for item in s.items:
+                    self.size_walk_expr(item.context_expr, unsafe)
+                    if item.optional_vars is not None:
+                        self.size_targets(item.optional_vars, binds, s, "other", None, loop_depth > 0, False)
+                self.size_collect(s.body, binds, loop_depth, unsafe)
+            elif isinstance(s, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                self.size_collect(s.body, binds, loop_depth, unsafe)
+                for handler in s.handlers:
+                    if handler.name is not None:
+                        self.size_note(binds, handler.name, "other", handler, None, loop_depth > 0, False)
+                    self.size_collect(handler.body, binds, loop_depth, unsafe)
+                self.size_collect(s.orelse, binds, loop_depth, unsafe)
+                self.size_collect(s.finalbody, binds, loop_depth, unsafe)
+            elif isinstance(s, (ast.Import, ast.ImportFrom)):
+                for alias in s.names:
+                    name = alias.asname or alias.name.split(".")[0]
+                    self.size_note(binds, name, "other", s, None, loop_depth > 0, False)
+            elif isinstance(s, ast.Delete):
+                for t in s.targets:
+                    if isinstance(t, ast.Name):
+                        self.size_note(binds, t.id, "other", s, None, loop_depth > 0, False)
+            elif isinstance(s, ast.Expr):
+                self.size_walk_expr(s.value, unsafe)
+            elif isinstance(s, ast.Return):
+                if s.value is not None:
+                    self.size_walk_expr(s.value, unsafe)
+            elif isinstance(s, ast.Raise):
+                for part in (s.exc, s.cause):
+                    if part is not None:
+                        self.size_walk_expr(part, unsafe)
+            elif isinstance(s, ast.Assert):
+                self.size_walk_expr(s.test, unsafe)
+                if s.msg is not None:
+                    self.size_walk_expr(s.msg, unsafe)
+            elif isinstance(s, ast.Match):
+                self.size_walk_expr(s.subject, unsafe)
+                for case in s.cases:
+                    for n in ast.walk(case.pattern):
+                        name = getattr(n, "name", None)
+                        if isinstance(n, (ast.MatchAs, ast.MatchStar)) and name:
+                            self.size_note(binds, name, "other", case, None, loop_depth > 0, False)
+                    if case.guard is not None:
+                        self.size_walk_expr(case.guard, unsafe)
+                    self.size_collect(case.body, binds, loop_depth, unsafe)
+
+    def size_walk_expr(self, e, unsafe: set[str]) -> None:
+        """Scan an expression for bindings that are not plain assignments."""
+        if isinstance(e, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for n in ast.walk(e):
+                target = getattr(n, "target", None)
+                if isinstance(n, ast.NamedExpr) and isinstance(target, ast.Name):
+                    unsafe.add(target.id)  # a lambda's walrus binds in the enclosing scope
+            return
+        if isinstance(e, ast.NamedExpr):
+            if isinstance(e.target, ast.Name):
+                unsafe.add(e.target.id)
+            self.size_walk_expr(e.value, unsafe)
+            return
+        if isinstance(e, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            for generator in e.generators:
+                self.size_walk_expr(generator.iter, unsafe)
+                for condition in generator.ifs:
+                    self.size_walk_expr(condition, unsafe)
+            if isinstance(e, ast.DictComp):
+                self.size_walk_expr(e.key, unsafe)
+                self.size_walk_expr(e.value, unsafe)
+            else:
+                self.size_walk_expr(e.elt, unsafe)
+            return
+        for child in ast.iter_child_nodes(e):
+            self.size_walk_expr(child, unsafe)
+
+    def size_candidate_bound(self, candidate: tuple) -> int | None:
+        kind, data, v = candidate
+        name = v.name
+        if kind == "assign":
+            value = data
+            for n in ast.walk(value):
+                if isinstance(n, ast.Name) and n.id == name:
+                    return None  # reading the variable before its only assignment
+            return self.size_bound(value)
+        bound = None
+        for loop in data:
+            it = loop.iter
+            if not (isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range"
+                    and 1 <= len(it.args) <= 3 and not it.keywords
+                    and not any(isinstance(a, ast.Starred) for a in it.args)
+                    and self.inf.var_of(it.func, self.scope) is None):
+                return None
+            if any(isinstance(n, ast.Name) and n.id == name for a in it.args for n in ast.walk(a)):
+                return None
+            bounds = []
+            for a in it.args:
+                b = self.size_operand_bound(a)
+                if b is None:
+                    return None
+                bounds.append(b)
+            if len(bounds) == 1:
+                start_b, stop_b, step_b = 0, bounds[0], 1
+            elif len(bounds) == 2:
+                start_b, stop_b, step_b = bounds[0], bounds[1], 1
+            else:
+                start_b, stop_b, step_b = bounds
+            if start_b + step_b >= self.SIZE_MAX or stop_b + step_b >= self.SIZE_MAX:
+                return None  # the final increment could overflow int64_t
+            b = max(start_b, stop_b)
+            bound = b if bound is None else max(bound, b)
+        return bound
+
+    def size_expr_type(self, e: ast.expr) -> Type | None:
+        t = self.inf.expr_types.get(id(e))
+        if t is None and isinstance(e, ast.Name):
+            v = self.inf.var_of(e, self.scope)
+            t = v.ty if v is not None else None
+        return t
+
+    def size_bound(self, e: ast.expr) -> int | None:
+        """The largest magnitude of e when it is safe to compute as int64_t."""
+        if self.int_overflow != "promote":
+            return None
+        if self.size_expr_type(e) != INT:
+            return None
+        key = id(e)
+        if key in self.size_cache:
+            return self.size_cache[key]
+        bound = self.size_bound_uncached(e)
+        self.size_cache[key] = bound
+        return bound
+
+    def size_bound_uncached(self, e: ast.expr) -> int | None:
+        constant = self.const_int_of(e)
+        if constant is not None:
+            return abs(constant) if abs(constant) < self.SIZE_MAX else None
+        if isinstance(e, ast.Name):
+            v = self.inf.var_of(e, self.scope)
+            if v is not None and id(v) in self.size_vars:
+                return self.size_vars[id(v)]
+            return None
+        if isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.USub, ast.UAdd)):
+            return self.size_bound(e.operand)
+        if isinstance(e, ast.BinOp):
+            left, right = e.left, e.right
+            if isinstance(e.op, (ast.Add, ast.Sub)):
+                lb = self.size_operand_bound(left)
+                rb = self.size_operand_bound(right)
+                if lb is None or rb is None:
+                    return None
+                total = lb + rb
+                return total if total < self.SIZE_MAX else None
+            if isinstance(e.op, ast.Mult):
+                lc = self.const_int_of(left)
+                rc = self.const_int_of(right)
+                lb = self.size_bound(left) if lc is None else None
+                rb = self.size_bound(right) if rc is None else None
+                if lb is not None and rc is not None:
+                    total = lb * abs(rc)
+                elif rb is not None and lc is not None:
+                    total = rb * abs(lc)
+                else:
+                    return None  # a product of two sizes can exceed int64_t
+                return total if total < self.SIZE_MAX else None
+            return None
+        if isinstance(e, ast.Call) and self.size_len_call(e):
+            return self.SIZE_LEN_BOUND
+        return None
+
+    def size_len_call(self, e: ast.Call) -> bool:
+        """len() of a dense built-in container, whose length is bounded by memory."""
+        if not (isinstance(e.func, ast.Name) and e.func.id == "len"
+                and not e.keywords and len(e.args) == 1
+                and not isinstance(e.args[0], ast.Starred)
+                and self.inf.var_of(e.func, self.scope) is None):
+            return False
+        t = self.size_expr_type(e.args[0])
+        if t is None or isinstance(t, TOpt):
+            return False
+        t = unopt(t)
+        if isinstance(t, TArray) and t.code == "range":
+            return False  # len(range(...)) can be close to sys.maxsize
+        return isinstance(t, self.SIZE_DENSE_TYPES) or t in (STR, BYTES)
+
+    def size_operand_bound(self, e: ast.expr) -> int | None:
+        bound = self.size_bound(e)
+        if bound is not None:
+            return bound
+        constant = self.const_int_of(e)
+        if constant is not None and abs(constant) < self.SIZE_MAX:
+            return abs(constant)
+        return None
+
+    @staticmethod
+    def size_const_code(value: int) -> str:
+        return f"INT64_C({value})" if value >= 0 else f"(-INT64_C({-value}))"
+
+    def size_operand_code(self, e: ast.expr) -> str:
+        if self.size_bound(e) is not None:
+            return self.size_code(e)
+        constant = self.const_int_of(e)
+        if constant is not None and abs(constant) < self.SIZE_MAX:
+            return self.size_const_code(constant)
+        raise CompileError("内部エラー: Size 式の被演算子を出力できません", getattr(e, "lineno", None))
+
+    def size_code(self, e: ast.expr) -> str:
+        """C++ code for e in its int64_t representation."""
+        constant = self.const_int_of(e)
+        if constant is not None:
+            return self.size_const_code(constant)
+        if isinstance(e, ast.Name):
+            v = self.inf.var_of(e, self.scope)
+            if v is None or id(v) not in self.size_vars:
+                raise CompileError("内部エラー: Size 式の変数が Size ではありません",
+                                   getattr(e, "lineno", None))
+            return self.cname(v)
+        if isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.USub, ast.UAdd)):
+            inner = self.size_code(e.operand)
+            return f"(-{inner})" if isinstance(e.op, ast.USub) else f"(+{inner})"
+        if isinstance(e, ast.BinOp):
+            return self.size_binop_code(e)
+        if isinstance(e, ast.Call) and self.size_len_call(e):
+            return f"rt::Len({self.cg(e.args[0])})"
+        raise CompileError("内部エラー: Size 式を出力できません", getattr(e, "lineno", None))
+
+    def size_binop_code(self, e: ast.BinOp) -> str:
+        left, right = e.left, e.right
+        if isinstance(e.op, (ast.Add, ast.Sub)):
+            symbol = "+" if isinstance(e.op, ast.Add) else "-"
+            codes = [self.size_operand_code(left), self.size_operand_code(right)]
+            return self.ordered([left, right], codes, lambda c: f"({c[0]} {symbol} {c[1]})")
+        if isinstance(e.op, ast.Mult):
+            lc = self.const_int_of(left)
+            rc = self.const_int_of(right)
+            if lc is not None and rc is None:
+                codes = [self.size_const_code(lc), self.size_code(right)]
+            elif rc is not None and lc is None:
+                codes = [self.size_code(left), self.size_const_code(rc)]
+            else:
+                raise CompileError("内部エラー: Size の乗算を出力できません", getattr(e, "lineno", None))
+            return self.ordered([left, right], codes, lambda c: f"({c[0]} * {c[1]})")
+        raise CompileError("内部エラー: Size の演算を出力できません", getattr(e, "lineno", None))
 
     def cname(self, v: Var) -> str:
         if v.cname in self.inf.classes:  # クラスと同じ名前の変数: 型の名前（std::shared_ptr<クラス>）を隠さないように、別の名前にする
@@ -444,6 +792,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def emit_function_body(self, fi: FuncInfo) -> None:
         """ローカル変数の宣言、入れ子の関数の宣言、本体、戻り値のない終わり方の検査。"""
+        self.compute_size_vars(fi)
         if fi.is_gen:
             # ジェネレータは、本体をコルーチンとして実行するイテレータを返す（引数は値で捕捉する）
             self.em.emit(f"return rt::Generate<{self.ct(fi.ret.elem, fi.node, f': 関数 {fi.name} の yield')}>"
@@ -462,7 +811,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         deferred: list[str] = []
         for v in fi.scope.all_vars():
             if v.kind == "local" and not self.dead_only(v, live):
-                declaration = f"{self.ct(v.ty, fi.node, f': 関数 {fi.name} の変数 {v.name}')} {self.cname(v)}{{}};"
+                if id(v) in self.size_vars:
+                    declaration = f"int64_t {self.cname(v)}{{}};"
+                else:
+                    declaration = f"{self.ct(v.ty, fi.node, f': 関数 {fi.name} の変数 {v.name}')} {self.cname(v)}{{}};"
                 if guards and v.name not in guard_names and isinstance(v.ty, (TList, TDict, TSet)) and not isinstance(v.ty, TArray):
                     deferred.append(declaration)
                 else:
@@ -619,6 +971,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def st_Assign(self, s: ast.Assign) -> None:
         if len(s.targets) == 1:
             t = s.targets[0]
+            if isinstance(t, ast.Name) and self.assign_size_target(t, s.value, s):
+                return
             exp = self.target_type(t)
             vt = self.type_of(s.value)
             self.assign_value(t, self.cg(s.value, exp), vt if exp is None or not is_complete(vt) else vt, s)
@@ -632,11 +986,26 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def st_AnnAssign(self, s: ast.AnnAssign) -> None:
         if s.value is None:
             return
+        if isinstance(s.target, ast.Name) and self.assign_size_target(s.target, s.value, s):
+            return
         exp = self.target_type(s.target)
         self.assign_value(s.target, self.cg(s.value, exp), self.type_of(s.value), s)
 
+    def assign_size_target(self, target: ast.Name, value: ast.expr, node: ast.AST) -> bool:
+        """Store into a Size variable as int64_t. Returns False for ordinary targets."""
+        v = self.lookup(target, store=True)
+        if id(v) not in self.size_vars:
+            return False
+        if self.size_bound(value) is None:
+            raise CompileError("内部エラー: Size 変数に Size でない値が代入されます",
+                               getattr(node, "lineno", None))
+        self.em.emit(f"{self.cname(v)} = {self.size_code(value)};")
+        return True
+
     def index_code(self, sl: ast.expr, base_type: Type) -> str:
         """添字（dict ではキー）の C++ 式。"""
+        if not isinstance(base_type, TDict) and self.size_bound(sl) is not None:
+            return self.size_code(sl)  # At() は int64_t の添字をそのまま受ける
         code = self.cg(sl)
         if isinstance(self.type_of(sl), TOpt) and not isinstance(base_type, TDict):
             code = self.unwrap(code, "TypeError", "list indices must be integers or slices, not NoneType")
@@ -814,6 +1183,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """raw: value は、まだ、代入先の型に変換されていない（for の変数、タプルの展開の要素）。"""
         if isinstance(target, ast.Name):
             v = self.lookup(target, store=True)
+            if id(v) in self.size_vars:
+                raise CompileError("内部エラー: Size 変数への、Size でない代入",
+                                   getattr(node, "lineno", None))
             if raw and isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TUnion) and vt != v.ty:
                 value = f"rt::UnionOptionalAdopt<{self.ct(v.ty.inner, node)}>({value})"
             if raw and isinstance(v.ty, TUnion) and vt != v.ty and not isinstance(vt, TOpt):
@@ -1178,6 +1550,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return
 
         if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range":
+            if self.int_overflow == "promote" and isinstance(target, ast.Name) and self.size_for_ok(it, iter_scope):
+                v = self.lookup(target, store=True)
+                if id(v) in self.size_vars:
+                    self.gen_size_for(it, v, iter_scope, body_cb)
+                    return
             args = [with_scope(iter_scope, lambda a=a: self.cg(a)) for a in it.args]
             arg_t = [self.type_of(a) for a in it.args]
             args = [self.unwrap(c, "TypeError", "'NoneType' object cannot be interpreted as an integer")
@@ -1288,6 +1665,78 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.assign_loop_var(target, f"std::make_tuple((rt::Int)({first}), rt::At({n}, {k}))", vt, it)
         else:
             self.assign_loop_var(target, f"rt::At({n}, {k})", self.elem_of_source(src), it)
+        body_cb()
+        em.level -= 1
+        em.emit("}")
+        em.level -= 1
+        em.emit("}")
+
+    def size_for_ok(self, it: ast.Call, iter_scope: Scope) -> bool:
+        """Whether a for-range loop can run with an int64_t counter."""
+        if not (1 <= len(it.args) <= 3 and not it.keywords
+                and not any(isinstance(a, ast.Starred) for a in it.args)):
+            return False
+        saved = self.scope
+        self.scope = iter_scope
+        try:
+            if self.inf.var_of(it.func, self.scope) is not None:
+                return False  # a user-defined range()
+            bounds = []
+            for a in it.args:
+                b = self.size_operand_bound(a)
+                if b is None:
+                    return False
+                bounds.append(b)
+        finally:
+            self.scope = saved
+        if len(bounds) == 1:
+            start_b, stop_b, step_b = 0, bounds[0], 1
+        elif len(bounds) == 2:
+            start_b, stop_b, step_b = bounds[0], bounds[1], 1
+        else:
+            start_b, stop_b, step_b = bounds
+        return start_b + step_b < self.SIZE_MAX and stop_b + step_b < self.SIZE_MAX
+
+    def gen_size_for(self, it: ast.Call, v: Var, iter_scope: Scope, body_cb) -> None:
+        """Emit a for-range loop whose counter is int64_t."""
+        em = self.em
+        saved = self.scope
+        self.scope = iter_scope
+        try:
+            codes = [self.size_operand_code(a) for a in it.args]
+        finally:
+            self.scope = saved
+        a, b, st, i = (self.new_tmp(x) for x in ("a", "b", "st", "i"))
+        em.emit("{")
+        em.level += 1
+        if len(codes) == 1:
+            em.emit(f"int64_t {a} = INT64_C(0); int64_t {b} = {codes[0]};")
+            condition, advance = f"{i} < {b}", f"++{i}"
+        elif len(codes) == 2:
+            em.emit(f"int64_t {a} = {codes[0]}; int64_t {b} = {codes[1]};")
+            condition, advance = f"{i} < {b}", f"++{i}"
+        else:
+            constant = self.const_int_of(it.args[2])
+            em.emit(f"int64_t {a} = {codes[0]}; int64_t {b} = {codes[1]};")
+            if constant is None:
+                em.emit(f"int64_t {st} = {codes[2]};")
+                em.emit(f'if ({st} == 0) rt::Fatal("ValueError", "range() arg 3 must not be zero");')
+                condition = f"(({st} > 0) ? ({i} < {b}) : ({i} > {b}))"
+                advance = f"{i} += {st}"
+            elif constant == 0:
+                em.emit('rt::Fatal("ValueError", "range() arg 3 must not be zero");')
+                em.level -= 1
+                em.emit("}")
+                return
+            elif constant > 0:
+                condition = f"{i} < {b}"
+                advance = f"++{i}" if constant == 1 else f"{i} += {self.size_const_code(constant)}"
+            else:
+                condition = f"{i} > {b}"
+                advance = f"--{i}" if constant == -1 else f"{i} -= {self.size_const_code(-constant)}"
+        em.emit(f"for (int64_t {i} = {a}; {condition}; {advance}) {{")
+        em.level += 1
+        em.emit(f"{self.cname(v)} = {i};")
         body_cb()
         em.level -= 1
         em.emit("}")
@@ -1422,6 +1871,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ud = self.inf.union_memo.get(id(e)) if self.inf.union_seen else None
         if id(e) in self.expr_overrides:
             code = self.expr_overrides[id(e)]
+        elif self.int_overflow == "promote" and ud is None and self.size_bound(e) is not None:
+            # Size expressions are computed as int64_t; other code sees an Int.
+            code = f"rt::Int({self.size_code(e)})"
         elif self.inf.union_seen and id(e) in self.inf.chain_lowered:  # ユニオン型を含む、連鎖した比較
             code = self.cg(self.inf.chain_lowered[id(e)], expected)
         elif ud is not None:  # ユニオン型の被演算子を持つ操作は、arm ごとのコードへ、実行時に振り分ける
@@ -1921,6 +2373,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return (t.key if isinstance(t, TDict) else t.elem) if x_is_left else None
             return t
 
+        size_symbols = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="}
+        if (len(e.ops) == 1 and self.int_overflow == "promote"
+                and isinstance(e.ops[0], tuple(size_symbols))
+                and self.size_bound(e.left) is not None
+                and self.size_bound(e.comparators[0]) is not None):
+            symbol = size_symbols[type(e.ops[0])]
+            codes = [self.size_code(e.left), self.size_code(e.comparators[0])]
+            return self.ordered([e.left, e.comparators[0]], codes, lambda c: f"({c[0]} {symbol} {c[1]})")
         if len(e.ops) == 1:
             a, b = e.left, e.comparators[0]
             return self.ordered(
