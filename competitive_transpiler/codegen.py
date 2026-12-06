@@ -758,7 +758,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"rt::Extend({left}, {right});")
             return
         if isinstance(lt, TSet) and isinstance(s.op, ast.BitOr):
-            self.em.emit(f"rt::Update({left}, rt::AsList({right}));")
+            self.em.emit(f"rt::SetUpdate({left}, rt::AsList({right}));")
             return
         if isinstance(lt, TList) and isinstance(s.op, ast.Mult):
             self.em.emit(f"rt::RepeatInPlace({left}, {self.as_int(right, rt)});")
@@ -2039,7 +2039,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     return f"{r}.vec().push_back(({et})({self.cg(e.elt, t.elem)}));"
                 if kind is TSet:
                     et = self.ct(t.elem, e)
-                    return f"rt::Add({r}, ({et})({self.cg(e.elt, t.elem)}));"
+                    return f"rt::SetAdd({r}, ({et})({self.cg(e.elt, t.elem)}));"
                 kt, vt = self.ct(t.key, e), self.ct(t.val, e)
                 # キー、値の順に評価する（Python と同じ）
                 return self.ordered(
@@ -3405,18 +3405,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                       "full": "Full", "task_done": "TaskDone", "join": "Join"}[n]
             return f"{recv}.{member}({', '.join(args)})"
         if isinstance(rt, TDeque):
-            names = {"append": "Append", "appendleft": "AppendLeft", "pop": "Pop", "popleft": "PopLeft",
-                     "clear": "Clear", "reverse": "Reverse", "copy": "Copy", "count": "Count",
-                     "index": "Index", "remove": "Remove"}
+            names = {"append": "DequeAppend", "appendleft": "AppendLeft", "pop": "DequePop", "popleft": "PopLeft",
+                     "clear": "DequeClear", "reverse": "DequeReverse", "copy": "DequeCopy", "count": "DequeCount",
+                     "index": "Index", "remove": "DequeRemove"}
             if n in names:
                 return f"rt::{names[n]}({', '.join([recv] + args)})"
             if n in ("extend", "extendleft"):
                 src = self.as_list_code(args[0], self.type_of(a[0]))
-                return f"rt::{'Extend' if n == 'extend' else 'ExtendLeft'}({recv}, {src})"
+                return f"rt::{'DequeExtend' if n == 'extend' else 'ExtendLeft'}({recv}, {src})"
             if n == "rotate":
                 return f"rt::Rotate({recv}, {int_arg(0) if a else '1'})"
             if n == "insert":
-                return f"rt::Insert({recv}, {int_arg(0)}, {args[1]})"
+                return f"rt::DequeInsert({recv}, {int_arg(0)}, {args[1]})"
         if isinstance(rt, TDict) and rt.kind == "counter" and n in (
                 "most_common", "elements", "update", "subtract", "total"):
             if n == "most_common":
@@ -3448,15 +3448,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::PopItem({recv})"
         if isinstance(rt, TSet):
             if n in ("add", "remove", "discard"):
-                return f"rt::{n.capitalize()}({recv}, {args[0]})"
+                fn = {"add": "SetAdd", "remove": "SetRemove", "discard": "Discard"}[n]
+                return f"rt::{fn}({recv}, {args[0]})"
             if n in ("pop", "clear", "copy"):
-                return f"rt::{n.capitalize()}({recv})"
+                fn = {"pop": "SetPop", "clear": "SetClear", "copy": "SetCopy"}[n]
+                return f"rt::{fn}({recv})"
             def as_set(i: int) -> str:  # set 以外の反復できる値は、set にして渡す
                 t = self.type_of(a[i])
                 return args[i] if isinstance(t, TSet) else f"rt::SetOf({self.as_list_code(args[i], t)})"
 
             if n == "update":
-                calls = [f"rt::Update({recv}, rt::AsList({args[i]}))" for i in range(len(a))]
+                calls = [f"rt::SetUpdate({recv}, rt::AsList({args[i]}))" for i in range(len(a))]
                 return calls[0] if len(calls) == 1 else "(" + ", ".join(calls) + ")"
             if n in ("difference_update", "intersection_update", "symmetric_difference_update"):
                 fn = {"difference_update": "DifferenceUpdate", "intersection_update": "IntersectionUpdate",
