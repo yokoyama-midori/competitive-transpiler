@@ -179,10 +179,20 @@ __attribute__((always_inline)) inline Int Mod(const Int& a, const Int& b) {
   if (b.is_zero()) Fatal("ZeroDivisionError", "integer modulo by zero");
   return a % b;
 }
-template <bool ProductFits = false>
-inline Int MulMod(const Int& a, const Int& b, const Int& modulus) {
+// The slow path (big operands, big or zero modulus) stays out of line so the
+// small-operand path inlines into the caller's loop.
+[[gnu::noinline]] Int MulModSlow(const Int& a, const Int& b,
+                                 const Int& modulus) {
   if (modulus.is_zero()) Fatal("ZeroDivisionError", "integer modulo by zero");
-  if (a.fits_i64() && b.fits_i64() && modulus.fits_i64()) {
+  return (a * b) % modulus;
+}
+
+template <bool ProductFits = false>
+__attribute__((always_inline)) inline Int MulMod(const Int& a, const Int& b,
+                                                 const Int& modulus) {
+  if (__builtin_expect(!modulus.is_zero() && a.fits_i64() && b.fits_i64() &&
+                           modulus.fits_i64(),
+                       1)) {
     const int64_t x = a.to_i64();
     const int64_t y = b.to_i64();
     const int64_t m = modulus.to_i64();
@@ -199,7 +209,26 @@ inline Int MulMod(const Int& a, const Int& b, const Int& modulus) {
     if (remainder != 0 && ((remainder < 0) != (m < 0))) remainder += m;
     return remainder;
   }
-  return (a * b) % modulus;
+  return MulModSlow(a, b, modulus);
+}
+
+// (a * b) % Modulus with a positive compile-time modulus: the constant divisor
+// lets the compiler replace the division with a multiply and a shift.
+template <int64_t Modulus>
+__attribute__((always_inline)) inline Int MulModConst(const Int& a,
+                                                      const Int& b) {
+  static_assert(Modulus > 0, "the modulus must be positive");
+  if (__builtin_expect(a.fits_i64() && b.fits_i64(), 1)) {
+    const int64_t x = a.to_i64();
+    const int64_t y = b.to_i64();
+    int64_t product;
+    if (!__builtin_mul_overflow(x, y, &product)) {
+      int64_t remainder = product % Modulus;
+      if (remainder < 0) remainder += Modulus;
+      return Int(remainder);
+    }
+  }
+  return MulModSlow(a, b, Int(Modulus));
 }
 
 inline Int IntPow(const Int& base, const Int& exp) {

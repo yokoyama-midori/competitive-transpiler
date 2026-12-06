@@ -1716,6 +1716,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(product, ast.BinOp) and isinstance(product.op, ast.Mult):
                 operands = [product.left, product.right, e.right]
                 if all(self.type_of(operand) == INT for operand in operands):
+                    modulus = self.const_int_of(e.right)
+                    if modulus is not None and modulus > 0:
+                        looks = [self.cg(product.left), self.cg(product.right)]
+                        expr = f"rt::MulModConst<INT64_C({modulus})>({looks[0]}, {looks[1]})"
+                        return self.ordered([product.left, product.right], looks, lambda _: expr)
                     left = self.int_bounds(product.left)
                     right = self.int_bounds(product.right)
                     fn = "rt::MulMod"
