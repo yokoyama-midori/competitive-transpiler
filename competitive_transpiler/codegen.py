@@ -3437,13 +3437,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if n == "pop":
                 if default_none:
                     return f"rt::PopOpt<{self.ct(self.type_of(e), e, ': dict.pop の値')}>({recv}, {args[0]})"
-                return f"rt::Pop({recv}, {args[0]}, {args[1]})" if len(a) == 2 else f"rt::Pop({recv}, {args[0]})"
+                return (f"rt::DictPop({recv}, {args[0]}, {args[1]})" if len(a) == 2
+                        else f"rt::DictPop({recv}, {args[0]})")
             if n == "setdefault":
                 return f"rt::SetDefault({recv}, {args[0]}, {args[1]})"
             if n == "update":
                 return f"rt::Update({recv}, {args[0]})"
-            if n in ("keys", "values", "items", "clear", "copy"):
+            if n in ("keys", "values", "items"):
                 return f"rt::{n.capitalize()}({recv})"
+            if n in ("clear", "copy"):
+                return f"rt::Dict{n.capitalize()}({recv})"
             if n == "popitem":
                 return f"rt::PopItem({recv})"
         if isinstance(rt, TSet):

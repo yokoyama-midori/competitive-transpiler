@@ -19,7 +19,7 @@
 10_iter_helpers
 11_list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse
 11b_erase optional
-12_dict_methods optional triggers=Clear,Copy,Pop,Update
+12_dict_methods optional triggers=Update
 12b_dict_items optional
 13_counter optional
 14_set_methods optional

@@ -31,7 +31,7 @@ V SetDefault(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
 }
 
 template <typename K, typename V>
-V Pop(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
+V DictPop(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
   auto* entry = dict.Find(key);
   if (entry == nullptr) RaiseKeyError(key);
   V value = entry->second;
@@ -40,8 +40,8 @@ V Pop(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
 }
 
 template <typename K, typename V>
-V Pop(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
-      const typename Identity<V>::Type& fallback) {
+V DictPop(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
+          const typename Identity<V>::Type& fallback) {
   auto* entry = dict.Find(key);
   if (entry == nullptr) return fallback;
   V value = entry->second;
@@ -68,12 +68,12 @@ void Update(const Dict<K, V>& dict, const Dict<K, V>& other) {
 }
 
 template <typename K, typename V>
-void Clear(const Dict<K, V>& dict) {
+void DictClear(const Dict<K, V>& dict) {
   dict.Clear();
 }
 
 template <typename K, typename V>
-Dict<K, V> Copy(const Dict<K, V>& dict) {
+Dict<K, V> DictCopy(const Dict<K, V>& dict) {
   Dict<K, V> result(dict.Mode());
   result.CopyFactoryFrom(dict);
   Update(result, dict);
