@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from . import provenance
 from .codegen import CodeGen
 from .errors import CompileError, Diagnostics
 from .infer import Infer
@@ -44,7 +45,7 @@ def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | Non
     except ValueError as e:  # 型推論が、式の型を決められなかった（C++ の型にできない型）
         raise CompileError(f"型を決められない式があります: {e}") from e
 
-    header = "// Automatically transpiled from Python to C++ by Competitive Transpiler.\n"
+    header = provenance.header(int_overflow, bounds_check, include_source)
     return header + (source_comment(src) if include_source else "\n") + cpp
 
 
