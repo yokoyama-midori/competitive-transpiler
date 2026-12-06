@@ -6,7 +6,6 @@
 #include "00_prelude.h"
 #include "32_exceptions.h"
 #include "21_vtuple.h"
-#include "28_optional.h"
 #include "29_union.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"

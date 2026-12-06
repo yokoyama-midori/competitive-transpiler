@@ -4,7 +4,6 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_23_DEQUE_H_
 #include "00_prelude.h"
 #include "08_index_slice.h"
-#include "17_str_methods.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"

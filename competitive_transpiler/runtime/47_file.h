@@ -13,7 +13,6 @@
 #include "32_exceptions.h"
 #include "07_io.h"
 #include "38_os_fd.h"
-#include "31_bytes.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"

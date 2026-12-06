@@ -16,7 +16,9 @@
 09e_tuplecmp optional
 10_iter_helpers
 11_list_methods optional triggers=Clear
+11b_erase optional
 12_dict_methods optional triggers=Clear,Copy,Pop
+12b_dict_items optional
 13_counter optional
 14_set_methods optional triggers=Add,Clear,Copy,Pop,Update
 15_builtins optional
@@ -30,6 +32,7 @@
 23_deque optional
 24_heapq_bisect optional
 25_format optional
+25b_charord optional
 26_argv optional
 26_sys optional
 27_random optional

@@ -4,6 +4,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_34_STR_METHODS2_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_34_STR_METHODS2_H_
 #include "00_prelude.h"
+#include "16_conversion.h"
 #include "32_exceptions.h"
 #include "21_vtuple.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

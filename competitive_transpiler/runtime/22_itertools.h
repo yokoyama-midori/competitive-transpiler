@@ -5,9 +5,7 @@
 #include "00_prelude.h"
 #include "09c_concat.h"
 #include "14_set_methods.h"
-#include "17_str_methods.h"
 #include "21_vtuple.h"
-#include "36_numeric_misc.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
