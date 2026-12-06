@@ -8,6 +8,8 @@
 05_truth
 06_to_str
 07_io optional triggers=AsList,Truth
+07b_input optional
+07c_spread optional
 08_index_slice optional triggers=At,AtStore,Slice
 09a_comparison
 09b_length optional triggers=Len
@@ -43,6 +45,10 @@
 31b_memoryview optional
 32_exceptions
 32b_exc_args optional triggers=ExcArgs
+32c_exc_hierarchy optional
+32d_finally optional
+32e_big_stack optional
+32f_object optional
 33_math optional triggers=Ceil,Floor,Trunc
 34_str_methods2 optional
 35_misc_methods optional
