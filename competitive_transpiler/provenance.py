@@ -28,16 +28,11 @@ def commit() -> str:
 def header(int_overflow: str, bounds_check: str, include_source: bool = False) -> str:
     """Return the header that names the transpiler version and the applied options."""
     sha = commit()
-    if sha == "unknown":
-        lines = [
-            "// Transpiled from Python to C++ by Competitive Transpiler (unknown).",
-            f"// {REPO_URL}",
-        ]
-    else:
-        lines = [
-            f"// Transpiled from Python to C++ by Competitive Transpiler ({sha}).",
-            f"// {REPO_URL}/tree/{sha}",
-        ]
+    source = REPO_URL if sha == "unknown" else f"{REPO_URL}/tree/{sha}"
+    lines = [
+        "// Transpiled from Python to C++ by Competitive Transpiler.",
+        f"// {source}",
+    ]
     options = f"--int-overflow={int_overflow} --bounds-check={bounds_check}"
     if include_source:
         options += " --include-source"
