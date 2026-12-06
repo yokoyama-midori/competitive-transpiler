@@ -21,15 +21,7 @@ tests/features/*.py を 1 本ずつ、次の手順で検証する（差分テス
 
 perf/ のテストは、実行時間を測るので、ほかのテストが終わってから、1 件ずつ実行する（並列の負荷で、CPython 側が時間切れになるのを避ける）。
 
-結果キャッシュ（--no-cache で無効）:
-  変換は毎回行う。生成された C++ が、前に PASS したときと同じなら、g++ のビルドと 2 つの実行を省き、
-  保存した PASS を再利用する（トランスパイラを変更しても、C++ が変わらないテストはビルドしない）。
-  キーは、生成された C++、Python のソース、.in、ビルドのコマンド行、ランタイム、g++ と CPython の版などのハッシュ。
-  保存するのは PASS だけなので、キャッシュは「同じ入力で通った」ことの再現にしかならない。
-  時刻、乱数、環境変数、ファイルなどに触れるテストは、結果が入力だけで決まらないので、キャッシュしない。
-  保存先は .cache/run_tests/（14 日使われなかった項目は削除する）。
-
-使い方: uv run python tests/run_tests.py [名前の一部 ...] [-j 並列数] [-v] [--no-cache] [--ref-only]
+使い方: uv run python tests/run_tests.py [名前の一部 ...] [-j 並列数] [-v] [--ref-only]
 
   --ref-only: テストを CPython だけで実行する（変換器は使わない）。テストを書いた直後に、
               出力が毎回同じで、意図した動作になっていることを確かめるために使う。
@@ -54,10 +46,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 from competitive_transpiler import CompileError, compile_file  # noqa: E402
-from result_cache import ResultCache, base_fingerprint  # noqa: E402
 from competitive_transpiler.errors import Diagnostics  # noqa: E402
-from competitive_transpiler.runtime_lib import runtime_text, select  # noqa: E402
-from pch import INCLUDE_RE, PchPool  # noqa: E402
+from pch import PchPool  # noqa: E402
 from progress import Progress  # noqa: E402
 
 FEATURES = ROOT / "tests" / "features"
@@ -72,18 +62,9 @@ BOUNDS_CHECK = "check"  # --bounds-check: 変換器に渡す、添字の範囲�
 EMBED_ALL = False  # --embed: すべてのテストを、埋め込み版でビルドする
 SANITIZE = "address"  # --sanitize: g++ のサニタイザー（perf/ は実行時間を測るので、常に none）
 
-# ---- 結果キャッシュ
-CACHE_DIR = ROOT / ".cache" / "run_tests"
-CACHE_FORMAT = "1"  # 保存する内容の意味（キーの構成など）を変えたら上げる
-HARNESS = "1"       # 合否の判定のしかた（比べる項目など）を変えたら上げる
 RUN_TIMEOUT = 20
-# 結果が入力だけで決まらない（時刻、乱数、環境変数、ファイル、プロセスなど）ことを示す語。コメント行は見ない。
-NOCACHE_RE = re.compile(
-    r"\b(time|random|datetime|os|subprocess|threading|socket|argv|environ|getenv|open(?!\(0\))|tempfile|pathlib)\b")
-CACHE: ResultCache | None = None  # main が作る（--no-cache のときは None）
-CACHE_HITS: set[str] = set()
 PENDING_FAILED: set[str] = set()  # pending/ のうち、期待どおり失敗したもの
-CACHE_LOCK = threading.Lock()
+STATE_LOCK = threading.Lock()
 STOP = threading.Event()  # 最初の失敗で止める（--keep-going で無効）。立つと、まだ始めていないテストは、実行しない
 FAIL_FAST = True
 
@@ -124,46 +105,6 @@ def without_sanitizer_warnings(text: str) -> str:
             continue
         kept.append(line)
     return "\n".join(kept)
-
-
-def compute_fingerprint() -> str:
-    """全テストに共通の指紋: ビルドの設定、g++ と CPython の版、OS。1 回の実行につき 1 回だけ計算する。
-
-    ランタイムは含めない。PCH 版の C++ は #include だけなので、そのテストが使うランタイムのファイルの中身を、テストごとのキーに入れる
-    （cache_key）。ランタイムの、ほかのファイルを変えても、そのテストの結果は、再利用できる。
-    """
-    return base_fingerprint(
-        f"format {CACHE_FORMAT} harness {HARNESS}",
-        " ".join(CXX),
-        f"sanitize {SANITIZE}",
-        f"timeout {RUN_TIMEOUT}",
-    )
-
-
-def code_lines(text: str) -> str:
-    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-
-
-def cache_key(path: Path, cpp: str, opt: str, stdin_path: Path) -> str | None:
-    """このテストの結果のキー。キャッシュしてはいけないテストは None。"""
-    if CACHE is None:
-        return None
-    src = path.read_text(encoding="utf-8")
-    if NOCACHE_RE.search(code_lines(src)) or "# competitive_transpiler: no-cache" in src:
-        return None
-    m = INCLUDE_RE.search(cpp)
-    runtime = runtime_text(select(cpp)) if m is not None else ""  # 使うファイルだけ（埋め込み版は、cpp に入っている）
-    return CACHE.key(opt, cpp, src, stdin_path.read_text(encoding="utf-8") if stdin_path.exists() else "\0absent",
-                     runtime)
-
-
-def cache_get(key: str) -> bool:
-    return CACHE is not None and CACHE.get(key) == "PASS\n"  # 保存するのは PASS だけ
-
-
-def cache_put(key: str) -> None:
-    if CACHE is not None:
-        CACHE.put(key, "PASS\n")
 
 
 def is_pending(path: Path) -> bool:
@@ -208,7 +149,6 @@ class Job:
         self.use_pch = not EMBED_ALL and not self.perf and self.int_overflow != "promote" and self.sanitize == "none"
         self.stdin_path = path.with_suffix(".in")
         self.cpp = ""
-        self.key: str | None = None
         self.include: list[str] = []
         self.times: dict[str, float] = {}
         self.result: tuple[bool, str, str] | None = None  # 終わったとき: (合否, 失敗の説明, 失敗の種類)
@@ -234,14 +174,14 @@ def settle(job: Job) -> tuple[bool, str]:
             return False, f"「期待する失敗」の種類が不明です: {want}（{'、'.join(FAILURE_KINDS)} のどれか）"
         if want is not None and want != kind:
             return False, f"期待した失敗は {want} ですが、実際は {kind} でした:\n{msg}"
-        with CACHE_LOCK:
+        with STATE_LOCK:
             PENDING_FAILED.add(rel_name(path))
         return True, ""  # 期待どおり失敗した
     return ok, msg
 
 
 def guarded(stage, job: Job) -> None:
-    """段階の関数を実行する。例外は、そのテストの失敗にする。終わった（失敗か、キャッシュ済みの成功）なら job.result を設定する。"""
+    """段階の関数を実行する。例外は、そのテストの失敗にする。失敗して終わったなら job.result を設定する。"""
     try:
         stage(job)
     except subprocess.TimeoutExpired as e:
@@ -268,11 +208,6 @@ def stage_convert(job: Job) -> None:
         job.result = (False, "コンパイラの内部エラー:\n" + traceback.format_exc(), "内部エラー")
         return
     job.times["変換"] = time.perf_counter() - t0
-    job.key = cache_key(job.path, job.cpp, job.opt, job.stdin_path)
-    if job.key is not None and cache_get(job.key):
-        with CACHE_LOCK:
-            CACHE_HITS.add(rel_name(job.path))
-        job.result = (True, "", "")
 
 
 def stage_compile(job: Job) -> None:
@@ -334,8 +269,6 @@ def stage_run(job: Job) -> None:
     if ref.returncode != 0 and last_line(stderr) != last_line(ref.stderr):
         problems.append(
             f"エラーの最終行が異なります\n    competitive_transpiler : {last_line(stderr)}\n    CPython: {last_line(ref.stderr)}")
-    if not problems and job.key is not None:
-        cache_put(job.key)  # 保存するのは PASS だけ
     job.result = (not problems, "\n".join(problems), "" if not problems else "出力の差")
 
 
@@ -435,7 +368,6 @@ def main() -> int:
     ap.add_argument("-v", action="store_true", help="成功したテストも表示する")
     ap.add_argument("--embed", action="store_true", help="すべてのテストを、ランタイムを埋め込んだ単一ファイルでビルドする（遅い）")
     ap.add_argument("--ref-only", action="store_true", help="CPython だけで実行する（変換器は使わない）")
-    ap.add_argument("--no-cache", action="store_true", help="結果キャッシュを使わず、すべてビルドして実行する")
     ap.add_argument("--int-overflow", choices=("check", "wrap", "promote"), default="check",
                     help="変換器の --int-overflow（wrap のとき、桁あふれするテストは CPython と一致しない）")
     ap.add_argument("--bounds-check", choices=("check", "off"), default="check",
@@ -458,7 +390,7 @@ def main() -> int:
 
     if args.ref_only:
         return ref_only(files, args.v)
-    global CACHE, EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
+    global EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
     EMBED_ALL = args.embed
     FAIL_FAST = not args.keep_going
     INT_OVERFLOW = args.int_overflow
@@ -468,9 +400,6 @@ def main() -> int:
         RUN_TIMEOUT = max(RUN_TIMEOUT, 60)
     if SANITIZE == "address":
         os.environ["ASAN_OPTIONS"] = "detect_leaks=0"
-    if not args.no_cache:
-        CACHE = ResultCache(CACHE_DIR, compute_fingerprint())
-        CACHE.prune()
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         PCH_POOL = PchPool(tmp, CXX)
@@ -517,8 +446,6 @@ def main() -> int:
             for ln in msg.splitlines():
                 print("   ", ln)
     notes = []
-    if CACHE_HITS:
-        notes.append(f"{len(CACHE_HITS)} 件はキャッシュから再利用")
     if PENDING_FAILED:
         notes.append(f"{len(PENDING_FAILED)} 件は pending/ で、期待どおり失敗")
     note = f"（うち {'、'.join(notes)}）" if notes else ""
