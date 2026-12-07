@@ -1,13 +1,16 @@
-"""run_verify.py が書いた summary.json（複数）を、1 つの Markdown の表にまとめる。
+"""Summarize the summary.json files written by run_verify.py into one Markdown table.
 
-使い方:
-    python3 tests/librarychecker/summarize.py <summary.json のあるディレクトリ> [出力する JSON のパス]
+Usage:
+    python3 tests/librarychecker/summarize.py <summary.json のあるディレクトリ> [出力する JSON のパス] [--timings PATH]
 
-ディレクトリの下の、すべての summary*.json を読む（GitHub Actions では、各ジョブの成果物を並べたディレクトリ）。
-標準出力に Markdown を出す。GITHUB_STEP_SUMMARY に追記する使い方を想定している。
+Reads every summary*.json under the directory (in GitHub Actions, the directory
+holds the artifacts of all jobs). Prints Markdown to stdout; intended for
+GITHUB_STEP_SUMMARY. --timings also writes a problem name to seconds map that
+plan_matrix.py uses to balance the verification jobs.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -27,22 +30,43 @@ def environments(root: Path) -> list[tuple[int, dict]]:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print(__doc__, file=sys.stderr)
-        return 1
-    root = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description="Library Checker の結果をまとめる")
+    parser.add_argument("root", type=Path, help="summary*.json のあるディレクトリ")
+    parser.add_argument("output", nargs="?", help="まとめた結果を書き出す JSON のパス")
+    parser.add_argument("--timings", type=Path, help="問題ごとの秒数を書き出す JSON のパス")
+    args = parser.parse_args()
+
+    root = args.root
     rows: list[dict] = []
     for path in sorted(root.rglob("summary*.json")):
         rows.extend(json.loads(path.read_text(encoding="utf-8")))
     rows.sort(key=lambda r: r["name"])
-    if len(sys.argv) > 2:
-        Path(sys.argv[2]).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    if args.output:
+        Path(args.output).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
 
     if not rows:
         print("## Library Checker の検証結果")
         print()
         print("**結果が 0 件です。** `verify` ジョブが、検証の前に失敗した可能性があります。`verify` ジョブのログと、成果物 `verbose-*` を確認してください。")
         return 1
+    if args.timings:
+        solutions = len(list((Path(__file__).resolve().parent / "solutions").glob("*.py")))
+        verified = {r["name"] for r in rows}
+        if len(verified) != solutions:
+            # A partial run would overwrite the complete table used for balancing.
+            print(f"タイミングは全件の結果があるときだけ書き出します（{len(verified)}/{solutions} 問）", file=sys.stderr)
+        else:
+            # Keep the largest measurement when the same problem ran more than once.
+            timings: dict[str, float] = {}
+            for r in rows:
+                seconds = r.get("seconds")
+                if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
+                    timings[r["name"]] = max(timings.get(r["name"], 0.0), float(seconds))
+            args.timings.parent.mkdir(parents=True, exist_ok=True)
+            args.timings.write_text(
+                json.dumps({name: round(seconds, 1) for name, seconds in sorted(timings.items())},
+                           ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8")
     ok = [r for r in rows if r["status"] == "AC"]
     tle = [r for r in rows if r["status"] == "TLE"]
     ng = [r for r in rows if r["status"] not in ("AC", "TLE")]

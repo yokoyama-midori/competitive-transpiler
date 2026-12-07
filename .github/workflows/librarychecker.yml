@@ -16,10 +16,6 @@ on:
         description: "検証する問題名（空白区切り。空なら全件）"
         required: false
         default: ""
-      size:
-        description: "1 ジョブあたりの問題数"
-        required: false
-        default: "8"
       tle_factor:
         description: "制限時間（info.toml の timelimit）に掛ける倍率"
         required: false
@@ -38,10 +34,11 @@ jobs:
       - id: plan
         env:
           PROBLEMS: ${{ inputs.problems }}
-          SIZE: ${{ inputs.size }}
         run: |
           # shellcheck disable=SC2086
-          matrix=$(python3 tests/librarychecker/plan_matrix.py --size "$SIZE" $PROBLEMS)
+          # The planner caps the number of jobs at MAX_SHARDS (20) and balances
+          # the groups by the durations recorded in tests/librarychecker/timings.json.
+          matrix=$(python3 tests/librarychecker/plan_matrix.py $PROBLEMS)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix"
 
@@ -148,11 +145,14 @@ jobs:
           path: summaries
       - name: 結果をまとめる
         run: |
-          python3 tests/librarychecker/summarize.py summaries summaries/all.json >> "$GITHUB_STEP_SUMMARY"
+          # timings.json feeds the job balancing of the next full run (commit it when appropriate).
+          python3 tests/librarychecker/summarize.py summaries summaries/all.json --timings summaries/timings.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: summary-all
-          path: summaries/all.json
+          path: |
+            summaries/all.json
+            summaries/timings.json
       - uses: actions/download-artifact@v8
         if: inputs.compare_pypy && needs.verify.result == 'success'
         with:
