@@ -94,6 +94,14 @@ class TSet(Type):
 
 
 @dataclass(frozen=True)
+class TFrozenSet(TSet):
+    """An immutable, hashable set."""
+
+    def __str__(self) -> str:
+        return f"frozenset[{self.elem}]"
+
+
+@dataclass(frozen=True)
 class TVTuple(Type):
     """要素の型がそろった、長さが実行時に決まる tuple（permutations の結果、tuple(list) など）。"""
     elem: Type
@@ -339,7 +347,7 @@ def is_shared_ref(t: Type) -> bool:
 
 def is_unhashable(t: Type) -> bool:
     """dict のキーや set の要素にできない型か（Python では TypeError）。Queue は、ハッシュできる。"""
-    if isinstance(t, (TList, TDict, TSet, TDeque)):
+    if isinstance(t, (TList, TDict, TDeque)) or (isinstance(t, TSet) and not isinstance(t, TFrozenSet)):
         return True
     if isinstance(t, TVTuple):
         return is_unhashable(t.elem)
@@ -601,6 +609,8 @@ def ctype(t: Type) -> str:
         return "rt::PyException"
     if isinstance(t, TList):
         return f"rt::List<{ctype(t.elem)}>"
+    if isinstance(t, TFrozenSet):
+        return f"rt::FrozenSet<{ctype(t.elem)}>"
     if isinstance(t, TSet):
         return f"rt::Set<{ctype(t.elem)}>"
     if isinstance(t, TDeque):
