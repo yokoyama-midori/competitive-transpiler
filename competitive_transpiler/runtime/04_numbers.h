@@ -27,6 +27,45 @@ inline int64_t Mod(int64_t a, int64_t b) {
   return r;
 }
 
+// Constant divisor variants. The divisor is a template parameter so that the
+// compiler replaces the division with a multiplication and drops the checks
+// that a runtime divisor would need.
+template <int64_t B>
+__attribute__((always_inline)) inline int64_t FloorDivK(int64_t a) {
+  if constexpr (B == 0) {
+    Fatal("ZeroDivisionError", "integer division or modulo by zero");
+    return 0;
+  } else if constexpr (B == -1) {
+    return INeg(a);  // INT64_MIN / -1 is undefined in C++
+  } else {
+    int64_t q = a / B;
+    if constexpr (B > 0) {
+      if (a % B != 0 && a < 0) --q;
+    } else {
+      if (a % B != 0 && a > 0) --q;
+    }
+    return q;
+  }
+}
+
+template <int64_t B>
+__attribute__((always_inline)) inline int64_t ModK(int64_t a) {
+  if constexpr (B == 0) {
+    Fatal("ZeroDivisionError", "integer modulo by zero");
+    return 0;
+  } else if constexpr (B == -1) {
+    return 0;
+  } else {
+    int64_t r = a % B;
+    if constexpr (B > 0) {
+      if (r < 0) r += B;
+    } else {
+      if (r > 0) r += B;
+    }
+    return r;
+  }
+}
+
 struct FloatRemainder {
   double magnitude;
   bool needs_borrow;

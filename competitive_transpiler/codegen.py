@@ -1741,6 +1741,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                                         lambda c: f"rt::BitAt({c[0]}, {c[1]})")
         lt0 = self.type_of(e.left)
         rt0 = self.type_of(e.right)
+        if (isinstance(e.op, (ast.FloorDiv, ast.Mod)) and self.int_overflow != "promote"
+                and lt0 == INT and rt0 == INT):
+            k = self.const_int_of(e.right)
+            if k is not None:
+                # A constant divisor lets the compiler replace the division by
+                # a multiplication; the template also folds the sign checks.
+                fn = "rt::FloorDivK" if isinstance(e.op, ast.FloorDiv) else "rt::ModK"
+                return self.ordered([e.left], [self.cg(e.left)], lambda c: f"{fn}<{k}>((rt::Int)({c[0]}))")
         lt, rt = unopt(lt0), unopt(rt0)
         res = self.inf.expr_types.get(id(e))
         if isinstance(expected, (TList, TSet)) and is_complete(expected):
