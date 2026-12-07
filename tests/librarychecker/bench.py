@@ -99,12 +99,13 @@ def prepare_problem(problem_dir: Path, dest: Path, lc_root: Path) -> tuple[Path,
     src = dest / "src"
     if src.exists():
         shutil.rmtree(src)
-    src.mkdir(parents=True)
+    # Generators may include headers from the problem root (../base.hpp, hpp/).
+    # Generated test data is not needed here, so skip in/ and out/.
+    shutil.copytree(problem_dir, src, ignore=shutil.ignore_patterns("in", "out"))
     info = tomllib.loads((problem_dir / "info.toml").read_text(encoding="utf-8"))
     params = info.get("params") or {}
     (src / "params.h").write_text(
         "".join(param_line(key, value) + "\n" for key, value in params.items()), encoding="utf-8")
-    shutil.copytree(problem_dir / "gen", src / "gen")
     return src, lc_root / "common"
 
 
