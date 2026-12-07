@@ -301,6 +301,66 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     return True
             return False
 
+        safe_paths = {"len", "print", "repr", "str", "sorted", "sum", "min", "max", "any", "all",
+                      "enumerate", "zip", "list", "tuple", "set", "dict", "reversed", "abs",
+                      "int", "float", "bool", "format", "ord", "chr", "hex", "bin", "oct"}
+
+        def child_bodies(node: ast.AST):
+            for field in ("body", "orelse", "finalbody"):
+                items = getattr(node, field, None)
+                if isinstance(items, list):
+                    yield items
+            for handler in getattr(node, "handlers", []) or []:
+                yield handler.body
+            for case in getattr(node, "cases", []) or []:
+                yield case.body
+
+        def after_statements(stmts: list[ast.stmt], target_id: int) -> tuple[bool, list[ast.stmt]]:
+            """Statements that can execute after the target (a binding inside a loop runs again)."""
+            for i, s in enumerate(stmts):
+                if id(s) == target_id:
+                    return True, list(stmts[i + 1:])
+                if not isinstance(s, (ast.For, ast.AsyncFor, ast.While, ast.If, ast.Try, ast.With,
+                                      ast.AsyncWith, ast.Match)):
+                    continue
+                for b in child_bodies(s):
+                    found, inner = after_statements(b, target_id)
+                    if not found:
+                        continue
+                    later = list(stmts[i + 1:])
+                    if isinstance(s, (ast.For, ast.AsyncFor, ast.While, ast.Try)):
+                        later += [x for bb in child_bodies(s) for x in bb]
+                    elif inner:
+                        later += inner
+                    return True, later
+            return False, []
+
+        def mutates_base(stmt: ast.stmt, name: str, scope: Scope, skip: int | None = None) -> bool:
+            for n in ast.walk(stmt):
+                if skip is not None and id(n) == skip:
+                    continue  # the binding itself re-reads the base each iteration
+                if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del)):
+                    return True
+                if isinstance(n, ast.Call):
+                    if any(loads(a, name) for a in n.args) or any(loads(k.value, name) for k in n.keywords):
+                        try:
+                            path = self.inf.native_path(n.func, scope)
+                        except Exception:
+                            path = None
+                        if (path or "").rsplit(".", 1)[-1] not in safe_paths:
+                            return True
+                    if isinstance(n.func, ast.Attribute) and loads(n.func.value, name):
+                        return True
+                if isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del)) and loads(n.value, name):
+                    return True
+                if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and loads(n.value, name):
+                    return True
+                if isinstance(n, ast.Return) and n.value is not None and loads(n.value, name):
+                    return True
+                if isinstance(n, (ast.Yield, ast.YieldFrom)) and n.value is not None and loads(n.value, name):
+                    return True
+            return False
+
         def is_rvalue(e: ast.expr) -> bool:
             if isinstance(e, ast.IfExp):
                 return is_rvalue(e.body) and is_rvalue(e.orelse)
@@ -320,23 +380,50 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def analyze(scope: Scope, body: list[ast.stmt], module: bool) -> None:
             blocked = {name for s in body for n in ast.walk(s) if isinstance(n, (ast.Global, ast.Nonlocal))
                        for name in n.names}
-            for i, stmt in enumerate(body):
-                if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-                        and isinstance(stmt.targets[0], ast.Name)):
-                    continue
+
+            def consider(stmt: ast.Assign, block: list[ast.stmt], index: int) -> None:
+                if not (len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+                    return
                 target = stmt.targets[0]
                 v = self.inf.var_of(target, scope, True)
                 if v is None or id(v) in out or id(v) in self.const_globals:
-                    continue
+                    return
                 if module:
                     if v.name in shared_names or v.name in blocked:
-                        continue
+                        return
                 elif v.kind != "local":
-                    continue
-                if not is_complete(v.ty) or not ref_worthy(v.ty) or not is_rvalue(stmt.value):
-                    continue
-                if any(loads(s, v.name) for s in body[:i]) or loads(stmt.value, v.name):
-                    continue
+                    return
+                if not is_complete(v.ty) or not ref_worthy(v.ty):
+                    return
+
+                def subscript_ok() -> bool:
+                    """`x = base[i]`: safe when base is not mutated while x is alive."""
+                    sub = stmt.value
+                    if not isinstance(sub, ast.Subscript) or not isinstance(sub.value, ast.Name):
+                        return False
+                    bv = self.inf.var_of(sub.value, scope)
+                    if bv is None or not isinstance(unopt(bv.ty), TList):
+                        return False
+                    if module:
+                        if bv.name in shared_names:
+                            return False
+                    elif bv.kind != "local":
+                        return False
+                    if any(nested_uses(s, bv.name) for s in body):
+                        return False
+                    if len([n for s in body for n in shallow(s)
+                            if isinstance(n, ast.Name) and n.id == bv.name
+                            and isinstance(n.ctx, (ast.Store, ast.Del))]) != 1:
+                        return False  # the handle must not be rebound
+                    found, after = after_statements(body, id(stmt))
+                    if not found:
+                        return False
+                    return not any(mutates_base(s, bv.name, scope, id(stmt)) for s in after)
+
+                if not (is_rvalue(stmt.value) or subscript_ok()):
+                    return
+                if any(loads(s, v.name) for s in block[:index]) or loads(stmt.value, v.name):
+                    return
                 stores = [n for s in body for n in shallow(s)
                           if isinstance(n, ast.Name) and n.id == v.name and isinstance(n.ctx, (ast.Store, ast.Del))]
                 defs = [n for s in body for n in shallow(s)
@@ -344,12 +431,25 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 imports = [a for s in body for n in shallow(s) if isinstance(n, (ast.Import, ast.ImportFrom))
                            for a in n.names if (a.asname or a.name).split(".")[0] == v.name]
                 if any(id(n) != id(target) for n in stores) or defs or imports:
-                    continue
+                    return
                 if any(nested_uses(s, v.name) for s in body):
-                    continue
+                    return
                 if any(passed_to_mutating_call(s, v.name, scope) for s in body):
-                    continue
+                    return
+                later_ids = {id(n) for s in block[index + 1:] for n in ast.walk(s)}
+                if any(isinstance(n, ast.Name) and n.id == v.name and isinstance(n.ctx, ast.Load)
+                       and id(n) not in later_ids for s in body for n in ast.walk(s)):
+                    return  # used outside the block where it is declared
                 out[id(v)] = id(stmt)
+
+            def walk(stmts: list[ast.stmt]) -> None:
+                for i, stmt in enumerate(stmts):
+                    if isinstance(stmt, ast.Assign):
+                        consider(stmt, stmts, i)
+                    for child in child_bodies(stmt):
+                        walk(child)
+
+            walk(body)
 
         analyze(self.inf.module_scope, list(self.inf.module_stmts), True)
         for fi in self.inf.funcs.values():
