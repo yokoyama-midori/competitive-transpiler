@@ -268,6 +268,28 @@ List<T> ListOf(const List<T>& list) {
   return Copy(list);
 }
 
+template <typename T>
+ValueList<T> ValueListOf(const List<T>& list) {
+  ValueList<T> result;
+  result.vec().assign(list.vec().begin(), list.vec().end());
+  return result;
+}
+
+template <typename T>
+ValueList<T> ValueListOf(const ValueList<T>& list) {
+  return list;
+}
+
+// list(iterable) for the inline representation.
+template <typename T, typename X>
+ValueList<T> AsValueList(const X& x) {
+  const auto src = AsList(x);
+  ValueList<T> result;
+  result.vec().reserve(src.vec().size());
+  for (const auto& v : src.vec()) result.vec().push_back(static_cast<T>(v));
+  return result;
+}
+
 // list(x) when the type of x is not known where the call is written (list
 // passed as a function to map, ...).
 template <typename T>

@@ -617,6 +617,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return None
 
     def st_Assign(self, s: ast.Assign) -> None:
+        if id(s) in getattr(self.inf, "value_aliases", set()):
+            # Bind the alias as a reference to the element (Python aliases the object).
+            sub = s.value
+            assert isinstance(sub, ast.Subscript)
+            v = self.lookup(s.targets[0], store=True)
+            self.em.emit(f"auto& {self.cname(v)} = rt::At({self.cg(sub.value)}, {self.cg(sub.slice)});")
+            return
         if len(s.targets) == 1:
             t = s.targets[0]
             exp = self.target_type(t)
@@ -1059,7 +1066,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def st_For(self, s: ast.For) -> None:
         self.loop_with_else(s, lambda: self.gen_for(s.target, s.iter, self.scope, lambda: self.stmts(s.body),
-                                                    region=[s.target, *s.body]))
+                                                    region=[s.target, *s.body], for_node=s))
 
     def st_Return(self, s: ast.Return) -> None:
         fi = self.cur_func
@@ -1110,7 +1117,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.check_target(target, vt, node)
         self.assign_value(target, value, vt, node, raw=True)
 
-    def gen_for(self, target: ast.expr, it: ast.expr, iter_scope: Scope, body_cb, region: list[ast.AST] | None = None) -> None:
+    def gen_for(self, target: ast.expr, it: ast.expr, iter_scope: Scope, body_cb,
+                region: list[ast.AST] | None = None, for_node: ast.For | None = None) -> None:
         """region is the loop target and body. If the iterable is a variable that the region cannot rebind, the handle is
         not copied."""
         em = self.em
@@ -1286,9 +1294,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             first = f"rt::IAdd(rt::Int({k}), {start_name})" if start_name else k
             vt = TTuple((INT, self.elem_of_source(src)))
             self.assign_loop_var(target, f"std::make_tuple((rt::Int)({first}), rt::At({n}, {k}))", vt, it)
+            body_cb()
         else:
-            self.assign_loop_var(target, f"rt::At({n}, {k})", self.elem_of_source(src), it)
-        body_cb()
+            alias_iter = (for_node is not None and id(for_node) in getattr(self.inf, "value_iter_aliases", set())
+                          and isinstance(target, ast.Name))
+            if alias_iter:
+                v = self.lookup(target, store=True)
+                self.em.emit(f"auto& {self.cname(v)} = rt::At({n}, {k});")
+                body_cb()
+            else:
+                self.assign_loop_var(target, f"rt::At({n}, {k})", self.elem_of_source(src), it)
+                body_cb()
         em.level -= 1
         em.emit("}")
         em.level -= 1
@@ -3204,6 +3220,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
             return self.ordered(list(a), [ba_arg(x) for x in a], lambda c: f"rt::ByteArrayOf({', '.join(c)})")
         if name == "list":
+            t = self.resolve_type(self.type_of(e), expected, e)
+            value = type(t) is TValueList
+            et = self.ct(t.elem, e, ": list の要素型") if value else ""
             if isinstance(self.type_v(a[0]), TList):
                 # 新しく作る式（ジェネレータ式、内包表記）には、代入先の型を渡す（要素の list の要素の型が、代入先で広がるとき、最初から、その型で作る）
                 exp = expected if isinstance(expected, TList) and isinstance(a[0], (ast.GeneratorExp, ast.ListComp)) else None
@@ -3211,22 +3230,26 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                                and a[0].func.id == "range" and 1 <= len(a[0].args) <= 3
                                and not a[0].keywords and not any(isinstance(x, ast.Starred) for x in a[0].args))
                 source = cgv(a[0], exp)
-                code = source if fresh_range else f"rt::ListOf({source})"
+                if value:
+                    code = f"rt::ValueListOf({source})"
+                else:
+                    code = source if fresh_range else f"rt::ListOf({source})"
                 src_elem = self.inf.as_list_type(unopt(self.type_v(a[0]))).elem  # type: ignore[union-attr]
                 if exp is None and isinstance(expected, TList) and is_complete(expected) and expected.elem != src_elem and (
                         isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
                     code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list の要素型')}>({code})"  # list(...) は、新しい list（コピー）なので、期待される要素の型へ、変換して返せる
                 return code
             if isinstance(self.type_v(a[0]), TUnion):
-                return self.as_list_code(cgv(a[0]), self.type_v(a[0]))
+                code = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
+                return f"rt::ValueListOf({code})" if value else code
             if isinstance(self.type_v(a[0]), TIter):
-                code = f"rt::AsList({cgv(a[0])})"
+                code = f"rt::AsValueList<{et}>({cgv(a[0])})" if value else f"rt::AsList({cgv(a[0])})"
                 src_elem = self.inf.as_list_type(unopt(self.type_v(a[0]))).elem  # type: ignore[union-attr]
                 if isinstance(expected, TList) and is_complete(expected) and expected.elem != src_elem and (
                         isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
                     code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list の要素型')}>({code})"  # list(...) builds a new list, so its elements can be converted to the expected element type
                 return code
-            return f"rt::AsList({cgv(a[0])})"
+            return f"rt::AsValueList<{et}>({cgv(a[0])})" if value else f"rt::AsList({cgv(a[0])})"
         if name == "range":
             args = [self.as_int(cgv(x), self.type_v(x)) for x in a]
             if len(args) == 1:
