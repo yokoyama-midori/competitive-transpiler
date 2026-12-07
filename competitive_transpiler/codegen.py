@@ -2370,6 +2370,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             overrides[id(seq_node)] = seq_name
 
         count = self.inf.star_arg_counts.get(id(e))
+        if count is not None and isinstance(unopt(self.type_of(star.value)), TTuple):
+            count = None  # a fixed-length tuple was expanded statically (the type was unresolved earlier)
         if count is not None:
             minimum, exact = count
             sequence = overrides[id(seq_node)] if seq_node is not None else overrides[id(star.value)]

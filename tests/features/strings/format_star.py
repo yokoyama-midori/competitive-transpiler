@@ -1,0 +1,7 @@
+print("{} {} {}".format(*[1, 2, 3]))
+t = (4, 5, 6)
+print("{} {} {}".format(*t))
+print("{2} {0}".format(*t))
+print("{}".format(*[7]))
+print("{:03d}".format(*[7]))
+print("{} {}".format(*map(str, [1, 2])))

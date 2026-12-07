@@ -66,9 +66,13 @@ def is_none(e: ast.expr) -> bool:
 class FormatPlan:
     """書式文字列を分解した結果。items は、('lit', 文字列) か、('arg', 引数の番号, 変換, 書式指定)。"""
 
-    def __init__(self, items: list, args: list[ast.expr]) -> None:
+    def __init__(self, items: list, args: list[ast.expr], star_types: list[Type] | None = None,
+                 star_list: bool = False, star_tuple: bool = False) -> None:
         self.items = items
         self.args = args  # 評価する順の引数（式、または（式, 型）の組）
+        self.star_types = star_types  # `format(*t)` のとき: 位置引数の型
+        self.star_list = star_list  # `format(*t)` の t を、先に AsList するか
+        self.star_tuple = star_tuple  # `format(*t)` の t が、固定長の tuple か
 
 
 class StrInfer:
@@ -146,19 +150,55 @@ class StrInfer:
         assert isinstance(f, ast.Attribute)
         if not (isinstance(f.value, ast.Constant) and isinstance(f.value.value, str)):
             raise CompileError("str.format は、書式文字列が文字列リテラルの形のみ対応しています", e.lineno)
-        if any(isinstance(x, ast.Starred) for x in e.args) or any(k.arg is None for k in e.keywords):
-            raise CompileError("str.format の星付きの引数は未対応です", e.lineno)
-        positional = list(e.args)
-        named = {k.arg: k.value for k in e.keywords}
-        order: list[ast.expr] = positional + [k.value for k in e.keywords]
-        types = {id(x): self.ty(x, scope) for x in order}
-        items: list = []
-        auto = 0
-        manual = False
+        if any(k.arg is None for k in e.keywords):
+            raise CompileError("** による展開は未対応です", e.lineno)
         try:
             parsed = list(string.Formatter().parse(f.value.value))
         except ValueError as ex:
             raise CompileError(f"書式文字列が不正です: {ex}", e.lineno)
+        star: ast.expr | None = None
+        star_types: list[Type] = []
+        star_list = False
+        star_tuple = False
+        if any(isinstance(x, ast.Starred) for x in e.args):
+            if e.keywords:
+                raise CompileError("str.format の星付き引数とキーワード引数の併用は未対応です", e.lineno)
+            if len(e.args) != 1 or not isinstance(e.args[0], ast.Starred):
+                raise CompileError("str.format の星付き引数は、1 個だけ渡す形のみ対応しています", e.lineno)
+            star = e.args[0].value
+            need = self.format_positional_count(parsed, e)
+            st = self.tyv(star, scope)
+            if isinstance(st, TTuple):
+                if need > len(st.elems):
+                    raise CompileError(f"書式文字列の {{}} の数 {need} が、tuple の要素数 {len(st.elems)} を超えています",
+                                       e.lineno)
+                star_types = list(st.elems[:need])
+                star_tuple = True
+            elif st != BOTTOM:
+                lv = self.as_list_type(st)
+                if lv is None:
+                    raise CompileError(f"str.format の *{st} は未対応です", e.lineno)
+                star_types = [lv.elem] * need
+                star_list = isinstance(st, TIter)
+            else:
+                star_types = [BOTTOM] * need
+                star_list = True
+            positional = []
+            for i in range(need):
+                sub = ast.Subscript(value=star, slice=ast.Constant(value=i), ctx=ast.Load())
+                ast.copy_location(sub, e)
+                positional.append(sub)
+            order = positional
+            types = {id(x): t for x, t in zip(positional, star_types)}
+            named: dict[str, ast.expr] = {}
+        else:
+            positional = list(e.args)
+            named = {k.arg: k.value for k in e.keywords}
+            order = positional + [k.value for k in e.keywords]
+            types = {id(x): self.ty(x, scope) for x in order}
+        items: list = []
+        auto = 0
+        manual = False
         for literal, field, spec, conv in parsed:
             if literal:
                 items.append(("lit", literal))
@@ -194,8 +234,28 @@ class StrInfer:
                     and scalar_arms(t) is None:
                 raise CompileError(f"{t} には書式指定を使えません", e.lineno)
             items.append(("arg", order.index(arg), conv, spec))
-        self.format_plans[id(e)] = FormatPlan(items, order)
+        if star is not None:
+            items = [("sarg", it[1], it[2], it[3]) if it[0] == "arg" else it for it in items]
+            self.format_plans[id(e)] = FormatPlan(items, [star], star_types=star_types, star_list=star_list,
+                                                  star_tuple=star_tuple)
+        else:
+            self.format_plans[id(e)] = FormatPlan(items, order)
         return STR
+
+    def format_positional_count(self, parsed: list, e: ast.Call) -> int:
+        """書式文字列が参照する位置引数の個数（自動番号と手動番号）。"""
+        auto = 0
+        manual: int | None = None
+        for literal, field, spec, conv in parsed:
+            if field is None:
+                continue
+            if field == "":
+                auto += 1
+            elif field.isdigit():
+                manual = max(manual or 0, int(field) + 1)
+        if auto and manual is not None:
+            raise CompileError("書式文字列で、自動の番号付きと手動の番号付きの {} を混ぜられません", e.lineno)
+        return auto if auto else (manual or 0)
 
     # ------------------------------------------------------------ % による書式
     PERCENT_RE = re.compile(r"%(?:\((?P<key>[^)]*)\))?(?P<flags>[-+ #0]*)(?P<width>\*|\d+)?"
@@ -362,6 +422,21 @@ class StrGen:
     def str_format_code(self, e: ast.Call) -> str:
         from .codegen import cpp_str
         plan = self.inf.format_plans[id(e)]
+        if plan.star_types is not None:
+            seq = self.cg(plan.args[0])
+            if plan.star_list:
+                seq = f"rt::AsList({seq})"
+            seq_name = self.new_tmp("f")
+            decls = [f"auto {seq_name} = {seq};"]
+            parts = ["rt::Str()"]
+            for item in plan.items:
+                if item[0] == "lit":
+                    parts.append(cpp_str(item[1]))
+                else:
+                    _, i, conv, spec = item
+                    code = f"std::get<{i}>({seq_name})" if plan.star_tuple else f"rt::At({seq_name}, {i})"
+                    parts.append(self.format_piece(code, plan.star_types[i], conv, spec))
+            return "([&]() { " + " ".join(decls) + " return (" + " + ".join(parts) + "); })()"
         names = [self.new_tmp("f") for _ in plan.args]
         decls = [f"auto {n} = {self.cg(x)};" for n, x in zip(names, plan.args)]
         parts = ["rt::Str()"]
