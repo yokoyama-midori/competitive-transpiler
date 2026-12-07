@@ -10,8 +10,8 @@
                                            __memo_f[__k] = __r
                                            return __r
 
-記憶の大きさの上限（maxsize）は無視する（純粋な関数なら、出力は変わらない）。対象は、モジュール直下の関数で、
-引数が位置引数と既定値だけのもの。cache_clear などのメソッドは、未対応。
+記憶の大きさの上限（maxsize）は無視する（純粋な関数なら、出力は変わらない）。対象は、モジュール直下と、
+関数の中の入れ子の関数で、引数が位置引数と既定値だけのもの。cache_clear などのメソッドは、未対応。
 """
 
 from __future__ import annotations
@@ -44,15 +44,46 @@ def memoize_decorators(tree: ast.Module, gen: NameGen | None = None) -> ast.Modu
             modules |= {a.asname or a.name for a in s.names if a.name == "functools"}
     if not names and not modules:
         return tree
+    memoize_scope(tree, names, modules, gen)
+    return tree
+
+
+def memoize_scope(scope: ast.Module | ast.FunctionDef | ast.AsyncFunctionDef, names: set[str],
+                  modules: set[str], gen: NameGen) -> None:
+    """Rewrite cache-decorated functions in this scope, descending into nested functions."""
     body: list[ast.stmt] = []
-    for s in tree.body:
+    for s in scope.body:
         if (isinstance(s, ast.FunctionDef) and len(s.decorator_list) == 1
                 and is_cache_decorator(s.decorator_list[0], names, modules) and simple_params(s.args)):
+            memoize_scope(s, names, modules, gen)  # nested functions in the original body first
             body += memoize(s, gen)
         else:
+            memoize_nested(s, names, modules, gen)
             body.append(s)
-    tree.body = body
-    return tree
+    scope.body = body
+
+
+def memoize_nested(node: ast.stmt, names: set[str], modules: set[str], gen: NameGen) -> None:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        memoize_scope(node, names, modules, gen)
+    elif isinstance(node, ast.ClassDef):
+        return  # decorators on classes and methods are handled by classes.py
+    elif isinstance(node, (ast.If, ast.For, ast.While)):
+        _memoize_bodies([node.body, node.orelse], names, modules, gen)
+    elif isinstance(node, ast.With):
+        _memoize_bodies([node.body], names, modules, gen)
+    elif isinstance(node, ast.Try):
+        _memoize_bodies([node.body, node.orelse, node.finalbody], names, modules, gen)
+        for h in node.handlers:
+            _memoize_bodies([h.body], names, modules, gen)
+
+
+def _memoize_bodies(bodies: list[list[ast.stmt]], names: set[str], modules: set[str],
+                    gen: NameGen) -> None:
+    for body in bodies:
+        scope = ast.Module(body=body, type_ignores=[])
+        memoize_scope(scope, names, modules, gen)
+        body[:] = scope.body
 
 
 def simple_params(a: ast.arguments) -> bool:
