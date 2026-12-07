@@ -3220,9 +3220,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
             return self.ordered(list(a), [ba_arg(x) for x in a], lambda c: f"rt::ByteArrayOf({', '.join(c)})")
         if name == "list":
-            t = self.resolve_type(self.type_of(e), expected, e)
-            value = type(t) is TValueList
-            et = self.ct(t.elem, e, ": list の要素型") if value else ""
+            raw = self.type_of(e)
+            value = type(raw) is TValueList and isinstance(raw, TList) and is_complete(raw.elem)
+            et = self.ct(raw.elem, e, ": list の要素型") if value else ""
             if isinstance(self.type_v(a[0]), TList):
                 # 新しく作る式（ジェネレータ式、内包表記）には、代入先の型を渡す（要素の list の要素の型が、代入先で広がるとき、最初から、その型で作る）
                 exp = expected if isinstance(expected, TList) and isinstance(a[0], (ast.GeneratorExp, ast.ListComp)) else None
