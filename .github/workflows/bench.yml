@@ -50,6 +50,10 @@ jobs:
     env:
       LC_SUMMARY: ${{ github.workspace }}/build/bench/summary-${{ matrix.id }}.json
       PAIRS: ${{ inputs.pairs }}
+      # Pin the Library Checker problem data so the selected cases stay
+      # comparable. When bumping this revision, regenerate bench_cases.json
+      # from a full verification run.
+      LC_REV: 6a94d97d96c5857de0c4b2a96ff85b49062ce9d3
     steps:
       - uses: actions/checkout@v6
       - uses: actions/checkout@v6
@@ -57,17 +61,22 @@ jobs:
           ref: ${{ inputs.baseline_ref }}
           path: baseline-transpiler
       - uses: astral-sh/setup-uv@v10.4.0
+      - id: lc-rev
+        run: echo "rev=${{ env.LC_REV }}" >> "$GITHUB_OUTPUT"
       - name: library-checker-problems をキャッシュする
         uses: actions/cache@v4
+        id: lc-cache
         with:
           path: .cache/bench/library-checker-problems
-          key: library-checker-problems-v1
-      - name: library-checker-problems を用意する
+          key: library-checker-problems-${{ steps.lc-rev.outputs.rev }}
+      - name: library-checker-problems を取得する
+        if: steps.lc-cache.outputs.cache-hit != 'true'
         run: |
-          if [ ! -d .cache/bench/library-checker-problems ]; then
-            mkdir -p .cache/bench
-            git clone --depth 1 https://github.com/yosupo06/library-checker-problems .cache/bench/library-checker-problems
-          fi
+          mkdir -p .cache/bench
+          archive="$RUNNER_TEMP/library-checker-problems.tar.gz"
+          curl -fsSL "https://github.com/yosupo06/library-checker-problems/archive/${LC_REV}.tar.gz" -o "$archive"
+          tar -xzf "$archive" -C .cache/bench
+          mv ".cache/bench/library-checker-problems-${LC_REV}" .cache/bench/library-checker-problems
       - name: bench
         env:
           PROBLEMS: ${{ matrix.problems }}
