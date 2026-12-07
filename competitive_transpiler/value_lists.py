@@ -152,8 +152,10 @@ def apply_value_lists(tree: ast.Module, inf) -> bool:
     """
     if not _safe(tree, inf):
         return False
+    source_exprs = {id(node) for node in ast.walk(tree) if isinstance(node, ast.expr)}
     for key, t in list(inf.expr_types.items()):
-        inf.expr_types[key] = _rewrite(t)
+        if key in source_exprs:  # types of synthesized nodes stay shared
+            inf.expr_types[key] = _rewrite(t)
     for scope in _all_scopes(inf):
         for v in scope.all_vars():
             v.ty = _rewrite(v.ty)
