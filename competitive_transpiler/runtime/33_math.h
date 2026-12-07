@@ -198,6 +198,15 @@ inline double MathHypot(double a, double b) {
   return VectorNorm(vec, max, nan);
 }
 
+inline bool MathIsClose(double a, double b, double rel_tol, double abs_tol) {
+  if (rel_tol < 0.0 || abs_tol < 0.0)
+    Fatal("ValueError", "tolerances must be non-negative");
+  if (a == b) return true;
+  const double diff = std::fabs(a - b);
+  return diff <=
+         std::max(rel_tol * std::max(std::fabs(a), std::fabs(b)), abs_tol);
+}
+
 // math.dist(p, q): 2 つの点（list か tuple）の距離
 template <typename P, typename Q>
 double MathDist(const P& p, const Q& q) {

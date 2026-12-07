@@ -1427,7 +1427,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     # 値として渡せる組み込み関数（fn_ret が、呼び出しの戻り値の型を決められるもの）
     FUNC_BUILTINS = {"int", "float", "str", "bool", "len", "ord", "chr", "round", "bin", "oct", "hex", "repr",
-                     "abs", "max", "min", "sum", "any", "all", "list"}
+                     "abs", "max", "min", "sum", "any", "all", "list", "input", "print"}
 
     def ty_Lambda(self, e: ast.Lambda, scope: Scope) -> Type:
         """lambda を値として使う。引数の型は、呼び出される場所から決まる。"""
@@ -2643,6 +2643,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                         fi.called = True
                         self.mark_changed()
                 return fi.ret
+            if f.id == "input" and len(arg_types) <= 1:
+                return STR
+            if f.id == "print":
+                return NONE
             if f.id in self.BUILTIN_FN_RET:
                 if len(arg_types) != 1:
                     raise CompileError(f"{f.id} は、引数 1 個の関数として渡します", node.lineno)  # type: ignore[attr-defined]
@@ -3266,7 +3270,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         base = self.int_base_arg(e)
         if base is not None:
             t0 = self.tyv(e.args[0], scope)
-            if t0 not in (BOTTOM, STR):
+            if t0 not in (BOTTOM, STR, BYTES):
                 raise CompileError(f"int({t0}, base) は未対応です（base を付けられるのは str のみ）", e.lineno)
             self.expect_int(self.tyv(base, scope), base)
             return INT
@@ -3906,9 +3910,20 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def is_dict_fromkeys(self, e: ast.Call, scope: Scope) -> bool:
         f = e.func
-        return (isinstance(f, ast.Attribute) and f.attr == "fromkeys" and isinstance(f.value, ast.Name)
-                and f.value.id == "dict" and self.var_of(f.value, scope) is None and "dict" not in self.funcs
-                and "dict" not in self.classes)
+        if not (isinstance(f, ast.Attribute) and f.attr == "fromkeys"):
+            return False
+        v = f.value
+        builtin_dict = "dict" not in self.funcs and "dict" not in self.classes
+        if isinstance(v, ast.Name):
+            return (v.id == "dict" and self.var_of(v, scope) is None and builtin_dict)
+        if isinstance(v, ast.Dict) and not v.keys:
+            # `dict()` is rewritten to an empty dict literal.
+            return builtin_dict
+        if isinstance(v, ast.Call):
+            # dict().fromkeys(...) also builds a fresh dict.
+            return (isinstance(v.func, ast.Name) and v.func.id == "dict" and not v.args and not v.keywords
+                    and self.var_of(v.func, scope) is None and builtin_dict)
+        return False
 
     def dict_fromkeys(self, e: ast.Call, scope: Scope) -> Type:
         """dict.fromkeys(反復できる値, 値): キーごとに、同じ値のオブジェクトを持つ dict。"""

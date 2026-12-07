@@ -2786,6 +2786,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {name}" for name in names)
             return f"[]({decl}) {{ return rt::{f.id.capitalize()}({', '.join(names)}); }}"
+        if f.id == "input" and self.inf.func_of(f.id, self.scope) is None:
+            return "[]() { return rt::Input(); }"
+        if f.id == "print" and self.inf.func_of(f.id, self.scope) is None:
+            names = [f"v{i}_" for i in range(nargs)]
+            decl = ", ".join(f"const auto& {n}" for n in names)
+            extra = "".join(f", {n}" for n in names)
+            return f"[]({decl}) {{ rt::Print(rt::Stdout(), rt::Str(\" \"), rt::Str(\"\\n\"){extra}); }}"
         fi = self.inf.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -3018,8 +3025,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "print":
             sep = self.kw(e, "sep", 'rt::Str(" ")')
             end = self.kw(e, "end", 'rt::Str("\\n")')
-            if not as_stmt:
-                raise CompileError("print の値は使えません", e.lineno)
             stderr = any(k.arg == "file" and self.inf.native_path(k.value, self.scope) == "sys.stderr"
                          for k in e.keywords)
             # file=ファイルオブジェクトは、キーワード引数の順に評価する（sys.stdout、sys.stderr は、型も値も持たない）
@@ -3051,9 +3056,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 args = f"{s}, {en}" + "".join(", " + c for c in cs[:n])
                 if "flush" in kwmap:
                     flush = kwmap["flush"]
-                    return f"([&](const auto& output) {{ {fn}(output, {args}); " \
-                           f"rt::StreamFlushIf(output, rt::Truth({flush})); }})({target})"
-                return f"{fn}({target}, {args})"
+                    inner = f"([&](const auto& output) {{ {fn}(output, {args}); " \
+                            f"rt::StreamFlushIf(output, rt::Truth({flush})); }})({target})"
+                else:
+                    inner = f"{fn}({target}, {args})"
+                return inner if as_stmt else f"({inner}, rt::NoneType())"
 
             return self.ordered(exprs, codes + kwcodes, build)
         if name == "input":

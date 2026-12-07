@@ -141,6 +141,9 @@ inline Int ToInt(const Bytes& b) {
           "invalid literal for int() with base 10: " + BytesRepr(b));
   return ToInt(stripped);
 }
+inline Int ToIntBase(const Bytes& b, Idx base) {
+  return ToIntBase(static_cast<const std::string&>(b), base);
+}
 inline double ToFloat(const Bytes& b) { return ToFloat(Str(b)); }
 
 // bytes(): bytes()、bytes(n)、bytes(bytes)、bytes(整数の並び)、bytes(str,
