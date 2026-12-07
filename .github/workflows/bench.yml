@@ -1,0 +1,100 @@
+name: Bench
+
+# 手動で実行する。全問題（または指定した問題）について、bench_cases.json の
+# 3ケースを current と baseline で交互に測り、性能の回帰を調べる。
+# 正しさの検証は Library Checker ワークフロー（全ケース）が担当する。
+on:
+  workflow_dispatch:
+    inputs:
+      problems:
+        description: "対象の問題名（空白区切り。空なら全件）"
+        required: false
+        default: ""
+      baseline_ref:
+        description: "比較対象の Git revision"
+        required: false
+        default: "main"
+      pairs:
+        description: "ケースごとの A/B ペア数"
+        required: false
+        default: "3"
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        env:
+          PROBLEMS: ${{ inputs.problems }}
+        run: |
+          # shellcheck disable=SC2086
+          matrix=$(python3 tests/librarychecker/plan_matrix.py $PROBLEMS)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix"
+
+  bench:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      LC_SUMMARY: ${{ github.workspace }}/build/bench/summary-${{ matrix.id }}.json
+      PAIRS: ${{ inputs.pairs }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: baseline-transpiler
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: library-checker-problems をキャッシュする
+        uses: actions/cache@v4
+        with:
+          path: .cache/bench/library-checker-problems
+          key: library-checker-problems-v1
+      - name: library-checker-problems を用意する
+        run: |
+          if [ ! -d .cache/bench/library-checker-problems ]; then
+            mkdir -p .cache/bench
+            git clone --depth 1 https://github.com/yosupo06/library-checker-problems .cache/bench/library-checker-problems
+          fi
+      - name: bench
+        env:
+          PROBLEMS: ${{ matrix.problems }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 tests/librarychecker/bench.py $PROBLEMS \
+            --baseline-root "$PWD/baseline-transpiler" \
+            --lc-root "$PWD/.cache/bench/library-checker-problems" \
+            --pairs "$PAIRS" \
+            --summary "$LC_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-summary-${{ matrix.id }}
+          path: build/bench/summary-${{ matrix.id }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  summary:
+    needs: bench
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bench-summary-*
+          path: summaries
+      - name: 結果をまとめる
+        run: python3 tests/librarychecker/bench.py --summarize summaries >> "$GITHUB_STEP_SUMMARY"

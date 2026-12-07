@@ -1,17 +1,10 @@
 name: Library Checker
 
-# 手動で実行する。問題名を空白区切りで指定すると、その問題だけを検証する（空なら solutions/ の全件）
+# 手動で実行する。問題名を空白区切りで指定すると、その問題だけを検証する（空なら solutions/ の全件）。
+# 全ケースで正しさを検証する。性能の比較は Bench ワークフローが担当する。
 on:
   workflow_dispatch:
     inputs:
-      compare_pypy:
-        description: Compare generated C++ with PyPy on the same runner
-        type: boolean
-        default: false
-      baseline_ref:
-        description: Compare generated C++ with this Git revision on the same runner
-        required: false
-        default: ""
       problems:
         description: "検証する問題名（空白区切り。空なら全件）"
         required: false
@@ -71,50 +64,6 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           uv run python tests/librarychecker/run_verify.py $PROBLEMS
-      - uses: actions/checkout@v6
-        if: inputs.baseline_ref != ''
-        with:
-          ref: ${{ inputs.baseline_ref }}
-          path: baseline-transpiler
-      - name: Compare with baseline revision
-        if: inputs.baseline_ref != ''
-        env:
-          PROBLEMS: ${{ matrix.problems }}
-          LC_TRANSPILER_ROOT: ${{ github.workspace }}/baseline-transpiler
-        run: |
-          mkdir -p build/lc/revision-comparison
-          cp build/lc/result.json build/lc/revision-comparison/current.json
-          # shellcheck disable=SC2086
-          LC_SUMMARY="$PWD/build/lc/baseline-summary.json" uv run python tests/librarychecker/run_verify.py $PROBLEMS
-          mv build/lc/result.json build/lc/revision-comparison/baseline.json
-      - uses: actions/upload-artifact@v7
-        if: inputs.baseline_ref != ''
-        with:
-          name: revision-comparison-${{ matrix.id }}
-          path: build/lc/revision-comparison/
-      - uses: actions/setup-python@v6
-        if: inputs.compare_pypy
-        with:
-          python-version: pypy3.11
-      - name: Compare with PyPy
-        if: inputs.compare_pypy
-        env:
-          PROBLEMS: ${{ matrix.problems }}
-        run: |
-          mkdir -p build/lc/comparison
-          if [ -f build/lc/revision-comparison/current.json ]; then
-            cp build/lc/revision-comparison/current.json build/lc/comparison/cpp.json
-          else
-            mv build/lc/result.json build/lc/comparison/cpp.json
-          fi
-          pypy3 --version
-          LC_PYPY=1 LC_SUMMARY="$PWD/build/lc/pypy-summary.json" uv run --python 3.12 python tests/librarychecker/run_verify.py $PROBLEMS
-          mv build/lc/result.json build/lc/comparison/pypy.json
-      - uses: actions/upload-artifact@v7
-        if: inputs.compare_pypy
-        with:
-          name: comparison-${{ matrix.id }}
-          path: build/lc/comparison/
       - name: 結果を保存する
         if: always()
         uses: actions/upload-artifact@v7
@@ -153,19 +102,3 @@ jobs:
           path: |
             summaries/all.json
             summaries/timings.json
-      - uses: actions/download-artifact@v8
-        if: inputs.compare_pypy && needs.verify.result == 'success'
-        with:
-          pattern: comparison-*
-          path: comparisons
-      - name: Summarize PyPy comparison
-        if: inputs.compare_pypy && needs.verify.result == 'success'
-        run: python3 tests/librarychecker/compare.py comparisons >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/download-artifact@v8
-        if: inputs.baseline_ref != '' && needs.verify.result == 'success'
-        with:
-          pattern: revision-comparison-*
-          path: revision-comparisons
-      - name: Summarize revision comparison
-        if: inputs.baseline_ref != '' && needs.verify.result == 'success'
-        run: python3 tests/librarychecker/compare_revisions.py revision-comparisons >> "$GITHUB_STEP_SUMMARY"
