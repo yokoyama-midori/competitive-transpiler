@@ -10,6 +10,7 @@ from .codegen import CodeGen
 from .errors import CompileError, Diagnostics
 from .infer import Infer
 from .passes import run_passes
+from .value_lists import apply_value_lists
 
 
 INT_OVERFLOW_MODES = ("check", "wrap", "promote")
@@ -40,6 +41,7 @@ def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | Non
     inf = Infer(tree, diag, facts)
     inf.int_overflow = int_overflow
     inf.run()
+    apply_value_lists(tree, inf)
     try:
         cpp = CodeGen(inf, diag, embed_runtime, int_overflow, bounds_check).generate()
     except ValueError as e:  # 型推論が、式の型を決められなかった（C++ の型にできない型）

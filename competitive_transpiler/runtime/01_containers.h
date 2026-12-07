@@ -107,6 +107,28 @@ List<T> MakeList(std::initializer_list<T> values) {
   return result;
 }
 
+// A Python list stored inline. Copying a ValueList copies the elements, so it
+// is only used where the program cannot alias the list.
+template <typename T>
+class ValueList {
+ public:
+  using Slot = typename Storage<T>::Type;
+
+  int64_t size() const { return static_cast<int64_t>(items_.size()); }
+  std::vector<Slot>& vec() const { return items_; }
+  const void* Id() const { return this; }
+
+ private:
+  mutable std::vector<Slot> items_;
+};
+
+template <typename T>
+ValueList<T> MakeValueList(std::initializer_list<T> values) {
+  ValueList<T> result;
+  result.vec().assign(values.begin(), values.end());
+  return result;
+}
+
 template <typename T>
 struct Identity {
   using Type = T;

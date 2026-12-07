@@ -21,7 +21,7 @@ from .infer import Infer
 from .stream_types import supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
-    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
+    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TValueList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -1975,6 +1975,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         t = self.resolve_type(self.type_of(e), expected, e)
         if not isinstance(t, TList):
             raise CompileError("内部エラー: リスト式の型", e.lineno)
+        value = type(t) is TValueList
+        container = "rt::ValueList" if value else "rt::List"
+        maker = "rt::MakeValueList" if value else "rt::MakeList"
         et = self.ct(t.elem, e, ": リストの要素型")
         if any(isinstance(x, ast.Starred) for x in e.elts):
             # 左から右に評価するため、文の並びで組み立てる
@@ -1986,9 +1989,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     parts.append(f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back({push}); }}")
                 else:
                     parts.append(f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));")
-            return f"([&]() {{ rt::List<{et}> r_; {' '.join(parts)} return r_; }})()"
+            return f"([&]() {{ {container}<{et}> r_; {' '.join(parts)} return r_; }})()"
         items = ", ".join(f"({et})({self.cg(x, t.elem)})" for x in e.elts)
-        return f"rt::MakeList<{et}>({{{items}}})"
+        return f"{maker}<{et}>({{{items}}})"
 
     def cg_Tuple(self, e: ast.Tuple, expected) -> str:
         t = self.resolve_type(self.type_of(e), expected, e)

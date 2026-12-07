@@ -56,6 +56,21 @@ typename List<T>::Slot& AtStore(const List<T>& list, Idx i) {
                      "list assignment index out of range"))];
 }
 
+template <typename T>
+typename ValueList<T>::Slot& At(const ValueList<T>& list, Idx i) {
+  auto& v = list.vec();
+  return v[static_cast<size_t>(NormalizeIndex(i, static_cast<int64_t>(v.size()),
+                                              "list index out of range"))];
+}
+
+template <typename T>
+typename ValueList<T>::Slot& AtStore(const ValueList<T>& list, Idx i) {
+  auto& v = list.vec();
+  return v[static_cast<size_t>(
+      NormalizeIndex(i, static_cast<int64_t>(v.size()),
+                     "list assignment index out of range"))];
+}
+
 // str[i]
 inline Str At(const Str& s, Idx i) {
   const int64_t n = static_cast<int64_t>(s.size());

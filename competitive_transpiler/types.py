@@ -65,6 +65,14 @@ class TArray(TList):
 
 
 @dataclass(frozen=True)
+class TValueList(TList):
+    """A list stored inline (std::vector) where the program cannot share it."""
+
+    def __str__(self) -> str:
+        return f"value_list[{self.elem}]"
+
+
+@dataclass(frozen=True)
 class TTuple(Type):
     elems: tuple
 
@@ -599,6 +607,8 @@ def ctype(t: Type) -> str:
         return "rt::Bytes"
     if t == EXC:
         return "rt::PyException"
+    if isinstance(t, TValueList):
+        return f"rt::ValueList<{ctype(t.elem)}>"
     if isinstance(t, TList):
         return f"rt::List<{ctype(t.elem)}>"
     if isinstance(t, TSet):

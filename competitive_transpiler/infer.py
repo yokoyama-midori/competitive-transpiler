@@ -36,7 +36,7 @@ from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TValueList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
@@ -2440,6 +2440,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def resolve_funcs(self, t: Type) -> Type:
         """型の中の関数の値（TFunc）に、候補の関数すべての引数と戻り値の型を反映する。C++ の型にする前に使う。"""
+        if isinstance(t, TValueList):
+            return TValueList(self.resolve_funcs(t.elem))
         if isinstance(t, TFunc):
             params, ret = t.params, t.ret
             for ref in t.refs:

@@ -23,12 +23,27 @@ SpreadArg<T> Spread(const List<T>& list) {
 }
 
 template <typename T>
+struct ValueSpreadArg {
+  const ValueList<T>& list;
+};
+
+template <typename T>
+ValueSpreadArg<T> Spread(const ValueList<T>& list) {
+  return ValueSpreadArg<T>{list};
+}
+
+template <typename T>
 void AppendPart(std::vector<Str>& parts, const T& value) {
   parts.push_back(ToStr(value));
 }
 
 template <typename T>
 void AppendPart(std::vector<Str>& parts, const SpreadArg<T>& spread) {
+  for (const auto& item : spread.list.vec()) parts.push_back(ToStr(item));
+}
+
+template <typename T>
+void AppendPart(std::vector<Str>& parts, const ValueSpreadArg<T>& spread) {
   for (const auto& item : spread.list.vec()) parts.push_back(ToStr(item));
 }
 

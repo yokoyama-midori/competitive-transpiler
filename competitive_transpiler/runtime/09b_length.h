@@ -9,6 +9,10 @@ template <typename T>
 int64_t Len(const List<T>& x) {
   return x.size();
 }
+template <typename T>
+int64_t Len(const ValueList<T>& x) {
+  return x.size();
+}
 template <typename K, typename V>
 int64_t Len(const Dict<K, V>& x) {
   return x.size();
