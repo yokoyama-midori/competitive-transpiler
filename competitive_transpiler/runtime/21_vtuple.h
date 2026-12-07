@@ -5,6 +5,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_21_VTUPLE_H_
 #include "00_prelude.h"
 #include "08_index_slice.h"
+#include "09e_tuplecmp.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
@@ -28,6 +29,13 @@ class VTuple {
  private:
   std::shared_ptr<std::vector<Slot>> items_;
 };
+
+template <typename T, typename U>
+int64_t TupleCount(const VTuple<T>& tuple, const U& x) {
+  int64_t count = 0;
+  for (const auto& v : tuple.vec()) count += TupleElemEq(v, x) ? 1 : 0;
+  return count;
+}
 
 template <typename T>
 struct Hasher<VTuple<T>> {

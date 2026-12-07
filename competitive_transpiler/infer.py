@@ -1427,7 +1427,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     # 値として渡せる組み込み関数（fn_ret が、呼び出しの戻り値の型を決められるもの）
     FUNC_BUILTINS = {"int", "float", "str", "bool", "len", "ord", "chr", "round", "bin", "oct", "hex", "repr",
-                     "abs", "max", "min", "sum", "any", "all", "list", "input", "print"}
+                     "abs", "max", "min", "sum", "any", "all", "list", "input", "print", "exit"}
 
     def ty_Lambda(self, e: ast.Lambda, scope: Scope) -> Type:
         """lambda を値として使う。引数の型は、呼び出される場所から決まる。"""
@@ -2647,6 +2647,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 return STR
             if f.id == "print":
                 return NONE
+            if f.id == "exit":
+                return NONE
             if f.id in self.BUILTIN_FN_RET:
                 if len(arg_types) != 1:
                     raise CompileError(f"{f.id} は、引数 1 個の関数として渡します", node.lineno)  # type: ignore[attr-defined]
@@ -2802,6 +2804,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError(f"{path} の対象を反復できません: {t}", e.lineno)
             return lv.elem
 
+        if name == "zip_longest":
+            kw.pop("fillvalue", None)
+            if kw or len(args) < 2:
+                raise CompileError("zip_longest の引数は、反復対象（2 個以上）と fillvalue です", e.lineno)
+            return TList(TTuple(tuple(elem_of(a) for a in args)))
         if name in ("permutations", "combinations", "combinations_with_replacement"):
             r = kw.pop("r", None) if len(args) < 2 else args.pop()
             if kw or not args or len(args) > 1 or (r is None and name != "permutations"):
@@ -3540,6 +3547,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return t
         if t == STR:
             return TList(STR)  # 1 文字ずつの文字列を、逆順に並べた list
+        if isinstance(t, TVTuple):
+            return TList(t.elem)
+        if isinstance(t, TTuple) and t.elems and all(e == t.elems[0] for e in t.elems):
+            return TList(t.elems[0])
         raise CompileError(f"reversed({t}) は未対応です", e.lineno)
 
     def bi_bytearray(self, e: ast.Call, scope: Scope) -> Type:
@@ -3943,6 +3954,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         assert isinstance(f, ast.Attribute)
         if self.is_dict_fromkeys(e, scope):
             return self.dict_fromkeys(e, scope)
+        if (isinstance(f.value, ast.Name) and f.value.id == "int" and self.var_of(f.value, scope) is None
+                and "int" not in self.funcs and "int" not in self.classes
+                and f.attr in ("bit_length", "bit_count")):
+            self.args_exact(e, 1, f.attr)
+            self.expect_int(self.tyv(e.args[0], scope), e.args[0])
+            return INT
         r = self.class_call(e, scope)
         if r is not None:
             return r
@@ -3981,6 +3998,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return LIBS.type_call(self, mspec, e, scope)
         if is_intlike(rt) and name in ("bit_length", "bit_count"):
             self.args_exact(e, 0, name)
+            return INT
+        if isinstance(rt, (TTuple, TVTuple)) and name == "count":
+            self.args_exact(e, 1, name)
             return INT
         raise CompileError(f"{rt} のメソッド {name} は未対応です", e.lineno)
 

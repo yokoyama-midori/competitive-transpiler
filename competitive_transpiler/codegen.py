@@ -590,6 +590,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return
         if isinstance(s.value, ast.Call):
             self.em.emit(f"{self.cg_call(s.value, as_stmt=True)};")
+        elif isinstance(s.value, ast.Name):
+            pass  # a bare name (including a function object) is a no-op
         else:
             self.em.emit(f"(void)({self.cg(s.value)});")
 
@@ -2604,6 +2606,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def src(x: ast.expr) -> str:
             return self.as_list_code(self.cg(x), self.type_of(x))
 
+        if name == "zip_longest":
+            fill = kw.get("fillvalue")
+            srcs = [src(x) for x in a]
+            if fill is None:
+                return self.ordered(list(a), srcs,
+                                    lambda c: f"rt::ZipLongest(rt::NoneType{{}}, {', '.join(c)})")
+            return self.ordered(list(a) + [fill], srcs + [self.cg(fill)],
+                                lambda c: f"rt::ZipLongest({c[-1]}, {', '.join(c[:-1])})")
         if name in ("permutations", "combinations", "combinations_with_replacement"):
             r = kw.get("r") if len(a) < 2 else a[1]
             rcode = "-1"
@@ -2793,6 +2803,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             decl = ", ".join(f"const auto& {n}" for n in names)
             extra = "".join(f", {n}" for n in names)
             return f"[]({decl}) {{ rt::Print(rt::Stdout(), rt::Str(\" \"), rt::Str(\"\\n\"){extra}); }}"
+        if f.id == "exit" and self.inf.func_of(f.id, self.scope) is None:
+            names = [f"v{i}_" for i in range(nargs)]
+            decl = ", ".join(f"const auto& {n}" for n in names)
+            arg = f"rt::ToInt({names[0]})" if names else ""
+            return f"[]({decl}) {{ rt::Exit({arg}); }}"
         fi = self.inf.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -3184,6 +3199,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "reversed":
             if self.type_v(a[0]) == STR:
                 return f"rt::Reversed(rt::AsList({cgv(a[0])}))"
+            if isinstance(self.type_v(a[0]), (TTuple, TVTuple)):
+                return f"rt::Reversed(rt::AsList({cgv(a[0])}))"
             return f"rt::Reversed({cgv(a[0])})"
         if name == "hash":
             return f"rt::HashOf({self.cg(a[0])})"
@@ -3345,6 +3362,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered(list(e.args), [self.as_list_code(self.cg(e.args[0]), self.type_of(e.args[0])),
                                                self.cg(e.args[1], self.type_of(e).val)],  # type: ignore[attr-defined]
                                 lambda c: f"rt::DictFromKeys<{d}>({c[0]}, {c[1]})")
+        if (isinstance(f.value, ast.Name) and f.value.id == "int" and self.inf.var_of(f.value, self.scope) is None
+                and f.attr in ("bit_length", "bit_count") and len(e.args) == 1):
+            arg = e.args[0]
+            fn = "BitLength" if f.attr == "bit_length" else "BitCount"
+            return f"rt::{fn}({self.as_int(self.cg(arg), self.type_of(arg))})"
         code = self.cg_class_call(e, as_stmt)
         if code is not None:
             return code
@@ -3437,6 +3459,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::Count({recv}, {args[0]})"
             if n == "remove":
                 return f"rt::ListRemove({recv}, {args[0]})"
+        if isinstance(rt, (TTuple, TVTuple)) and n == "count":
+            return f"rt::TupleCount({recv}, {args[0]})"
         if isinstance(rt, TQueue):
             member = {"put": "Put", "put_nowait": "Put", "get": "Get", "get_nowait": "Get", "empty": "Empty", "qsize": "Qsize",
                       "full": "Full", "task_done": "TaskDone", "join": "Join"}[n]

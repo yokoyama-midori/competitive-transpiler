@@ -465,6 +465,27 @@ List<std::tuple<T, T>> Pairwise(const List<T>& list) {
   return result;
 }
 
+template <typename F, typename... Ts, size_t... I>
+List<std::tuple<Ts...>> ZipLongestImpl(
+    const F& fill, size_t n, const std::tuple<const List<Ts>&...>& lists,
+    std::index_sequence<I...>) {
+  List<std::tuple<Ts...>> result;
+  result.vec().reserve(n);
+  for (size_t i = 0; i < n; ++i) {
+    result.vec().push_back(std::make_tuple((i < std::get<I>(lists).vec().size()
+                                                ? std::get<I>(lists).vec()[i]
+                                                : static_cast<Ts>(fill))...));
+  }
+  return result;
+}
+
+template <typename F, typename... Ts>
+List<std::tuple<Ts...>> ZipLongest(const F& fill, const List<Ts>&... lists) {
+  const size_t n = std::max({lists.vec().size()...});
+  return ZipLongestImpl(fill, n, std::tie(lists...),
+                        std::index_sequence_for<Ts...>{});
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_22_ITERTOOLS_H_

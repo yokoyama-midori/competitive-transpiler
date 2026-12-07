@@ -19,6 +19,25 @@ int TupleCmp(const std::tuple<A...>& a, const std::tuple<B...>& b) {
   }
 }
 
+template <typename T, typename U>
+bool TupleElemEq(const T& a, const U& b) {
+  if constexpr (std::is_same_v<T, U> ||
+                (std::is_arithmetic_v<T> && std::is_arithmetic_v<U>)) {
+    return a == b;
+  } else {
+    return false;
+  }
+}
+
+template <typename... Ts, typename U>
+int64_t TupleCount(const std::tuple<Ts...>& tuple, const U& x) {
+  int64_t count = 0;
+  std::apply(
+      [&](const auto&... v) { ((count += TupleElemEq(v, x) ? 1 : 0), ...); },
+      tuple);
+  return count;
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_09E_TUPLECMP_H_
