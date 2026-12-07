@@ -73,6 +73,19 @@ def find_problem_dir(lc_root: Path, problem: str) -> Path:
     return matches[0].parent
 
 
+def raise_stack_limit() -> None:
+    """Let generators recurse deeply, like competitive-verifier does."""
+    if sys.platform in ("win32", "darwin"):
+        return
+    import resource
+
+    try:
+        _, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        resource.setrlimit(resource.RLIMIT_STACK, (hard, hard))
+    except (OSError, ValueError):
+        pass
+
+
 def run_checked(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
     """Run a command and keep its stderr in the error message on failure."""
     try:
@@ -125,7 +138,7 @@ def compile_gen(src: Path, common: Path, stem: str, dest: Path, timeout: float) 
 def generate_case(src: Path, common: Path, case: str, dest: Path, timeout: float) -> Path:
     """Materialize one case input from a static .in or a generator."""
     out = dest / "cases" / f"{case}.in"
-    if out.exists():
+    if out.exists() and out.stat().st_size > 0:
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     static = src / "gen" / f"{case}.in"
@@ -137,12 +150,16 @@ def generate_case(src: Path, common: Path, case: str, dest: Path, timeout: float
         raise RuntimeError(f"ケース名から生成器と seed を決められません: {case}")
     stem, seed = match.group(1), match.group(2)
     exe = compile_gen(src, common, stem, dest, timeout)
-    with out.open("wb") as f:
+    # Write to a temporary file so a crashed generator does not leave a
+    # truncated input that later runs would accept.
+    tmp = out.with_name(out.name + ".tmp")
+    with tmp.open("wb") as f:
         try:
             subprocess.run([str(exe), seed], stdout=f, stderr=subprocess.DEVNULL,
                            check=True, timeout=timeout)
         except subprocess.CalledProcessError as e:
             raise RuntimeError(f"生成器が失敗しました（終了コード {e.returncode}）: {exe} {seed}") from e
+    tmp.replace(out)
     return out
 
 
@@ -314,6 +331,7 @@ def main() -> int:
     if not args.lc_root.is_dir():
         parser.error(f"--lc-root がありません: {args.lc_root}")
 
+    raise_stack_limit()
     try:
         cases = load_cases(args.cases)
     except ValueError as e:

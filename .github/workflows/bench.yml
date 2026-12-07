@@ -64,7 +64,7 @@ jobs:
       - id: lc-rev
         run: echo "rev=${{ env.LC_REV }}" >> "$GITHUB_OUTPUT"
       - name: library-checker-problems をキャッシュする
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: lc-cache
         with:
           path: .cache/bench/library-checker-problems
