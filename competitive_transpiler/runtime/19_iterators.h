@@ -330,6 +330,15 @@ List<T> AsList(const Iter<T>& it) {
   return result;
 }
 
+// list(iterator) for the inline representation: materialize once, without an
+// intermediate shared list.
+template <typename T>
+ValueList<T> AsValueList(const Iter<T>& it) {
+  ValueList<T> result;
+  result.vec() = it.TakeRest();
+  return result;
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_19_ITERATORS_H_

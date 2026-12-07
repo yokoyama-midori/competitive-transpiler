@@ -281,6 +281,13 @@ ValueList<T> ValueListOf(const ValueList<T>& list) {
 }
 
 // list(iterable) for the inline representation.
+template <typename T>
+ValueList<T> AsValueList(const List<T>& list) {
+  ValueList<T> result;
+  result.vec().assign(list.vec().begin(), list.vec().end());
+  return result;
+}
+
 template <typename T, typename X>
 ValueList<T> AsValueList(const X& x) {
   const auto src = AsList(x);
