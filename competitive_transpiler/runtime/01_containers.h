@@ -101,6 +101,59 @@ List<T> ConvertList(const List<U>& list) {
 }
 
 template <typename T>
+struct ListElemTraits {
+  static constexpr bool is_list = false;
+};
+
+template <typename T>
+struct ListElemTraits<List<T>> {
+  static constexpr bool is_list = true;
+  using elem = T;
+};
+
+template <typename T>
+struct OptionalTraits {
+  static constexpr bool is_optional = false;
+};
+
+template <typename T>
+struct OptionalTraits<std::optional<T>> {
+  static constexpr bool is_optional = true;
+  using elem = T;
+};
+
+template <typename T, typename U>
+List<T> ConvertListDeep(const List<U>& list);
+
+// Element-wise conversion that also descends into nested lists (None -> empty
+// optional, int -> float, ...).
+template <typename T, typename U>
+T ConvertValue(const U& x) {
+  if constexpr (ListElemTraits<T>::is_list) {
+    return ConvertListDeep<typename ListElemTraits<T>::elem>(x);
+  } else {
+    return static_cast<T>(x);
+  }
+}
+
+template <typename T>
+T ConvertValue(const NoneType&) {
+  if constexpr (OptionalTraits<T>::is_optional) {
+    return std::nullopt;
+  } else {
+    return T{};
+  }
+}
+
+template <typename T, typename U>
+List<T> ConvertListDeep(const List<U>& list) {
+  List<T> result;
+  result.vec().reserve(list.vec().size());
+  for (const auto& x : list.vec()) result.vec().push_back(ConvertValue<T>(x));
+  return result;
+}
+
+template <typename T>
 List<T> MakeList(std::initializer_list<T> values) {
   List<T> result;
   result.vec().assign(values.begin(), values.end());

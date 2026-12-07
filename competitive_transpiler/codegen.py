@@ -821,9 +821,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     value = f"rt::UnionAdopt<{self.ct(v.ty, node)}>({value})"  # 展開の要素が、変換済みのこともあるので、arm の値でも、変換済みのユニオン型の値でも受ける
                 else:
                     value = self.union_code(value, vt, v.ty, node)  # type: ignore[arg-type]
-            if isinstance(v.ty, TList) and isinstance(vt, TList) and is_complete(vt) and vt != v.ty:
-                # 変数が float の list にそろえられたのに、右辺が int の list のとき（int と float の混在）
-                value = f"rt::ConvertList<{self.ct(v.ty.elem, node, ': リストの要素型')}>({value})"
+            target_list = (v.ty if isinstance(v.ty, TList)
+                           else v.ty.inner if isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TList) else None)
+            if isinstance(target_list, TList) and isinstance(vt, TList) and is_complete(vt) and vt != target_list:
+                # 変数が float の list にそろえられたのに、右辺が int の list のとき（int と float の混在）。
+                # 入れ子の list や None -> Optional も、要素ごとに変換する。
+                value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': リストの要素型')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
             slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
@@ -2254,6 +2257,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_dispatch(self, ud, expected: Type | None, as_stmt: bool) -> str:
         """ユニオン型の被演算子を持つ操作: 値のタグ（arm）を調べて、arm ごとのコード（UnionDispatch の複製）へ振り分ける。"""
         r = ud.rtype
+        if not as_stmt and expected is not None and is_complete(expected) and not is_complete(r):
+            # The arm results were not refined (for example a nested empty
+            # list); the surrounding expression tells us the result type.
+            r = expected
         void = r in (NONE, BOTTOM)
         ret = "void" if void else self.ct(r, ud.orig, ": ユニオン型の操作の値")
         u = self.new_tmp("u")
