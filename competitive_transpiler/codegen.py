@@ -2559,7 +2559,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if n in ("startswith", "endswith", "find", "rfind", "count"):
                 fn = {"startswith": "StrStartsWith", "endswith": "StrEndsWith", "find": "StrFind",
                       "rfind": "StrRFind", "count": "StrCount"}[n]
-                return f"rt::{fn}({r}, {c[1]}, std::nullopt, std::nullopt)"
+                start = f"std::optional<int64_t>({c[2]})" if len(c) > 2 else "std::nullopt"
+                end = f"std::optional<int64_t>({c[3]})" if len(c) > 3 else "std::nullopt"
+                return f"rt::{fn}({r}, {c[1]}, {start}, {end})"
             if n == "replace":
                 return f"rt::Bytes(rt::ReplaceN({r}, {c[1]}, {c[2]}, {c[3] if len(a) > 2 else 'INT64_C(-1)'}))"
             if n in ("upper", "lower"):

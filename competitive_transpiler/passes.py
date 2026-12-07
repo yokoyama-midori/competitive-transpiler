@@ -27,6 +27,7 @@ from .iowrap import rewrite_io
 from .itemgetter import lower_itemgetter
 from .lambda_def import rewrite_lambda_assignments
 from .match_desugar import desugar_match
+from .minmax_star import lower_star_minmax
 from .method_alias import alias_class_methods
 from .redefined import rewrite_redefined_functions
 from .typechecks import rewrite_type_checks
@@ -77,6 +78,9 @@ PASSES: list[Pass] = [
     Pass("lower_itemgetter", lambda t, g, f: lower_itemgetter(t, g),
          "なし",
          "`operator.itemgetter(...)` は、添字を返す lambda になっている"),
+    Pass("lower_star_minmax", lambda t, g, f: lower_star_minmax(t),
+         "なし",
+         "`max` / `min` の星付き引数は、値を並べた list 1 個の形になっている"),
     Pass("alias_class_methods", lambda t, g, f: alias_class_methods(t),
          "なし",
          "class 本体の `別名 = メソッド名`（前に定義されたメソッド）は、そのメソッドの複製（別名の def）になっている"),

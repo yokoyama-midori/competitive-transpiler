@@ -3865,7 +3865,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         "strip": (0, 1, BYTES), "lstrip": (0, 1, BYTES), "rstrip": (0, 1, BYTES),
         "decode": (0, 2, STR), "hex": (0, 0, STR),
         "startswith": (1, 1, BOOL), "endswith": (1, 1, BOOL),
-        "find": (1, 1, INT), "rfind": (1, 1, INT), "count": (1, 1, INT),
+        "find": (1, 3, INT), "rfind": (1, 3, INT), "count": (1, 3, INT),
         "replace": (2, 3, BYTES), "upper": (0, 0, BYTES), "lower": (0, 0, BYTES),
         "isdigit": (0, 0, BOOL), "isalpha": (0, 0, BOOL), "isalnum": (0, 0, BOOL), "isspace": (0, 0, BOOL),
         "join": (1, 1, BYTES),
@@ -3887,7 +3887,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 if lv is None or lv.elem not in (BYTES, BOTTOM):
                     raise CompileError(f"bytes.join の引数は、bytes の list です（{t}）", e.lineno)
             elif (name in ("split", "rsplit") and i == 1) or (name == "replace" and i == 2) or (
-                    name == "splitlines"):
+                    name == "splitlines") or (name in ("find", "rfind", "count") and i >= 1):
                 self.expect_int(t, a)
             elif t != BYTES and not (t == NONE and name in ("split", "rsplit", "strip", "lstrip", "rstrip")):
                 raise CompileError(f"bytes.{name} の引数は bytes です（{t}）", e.lineno)
