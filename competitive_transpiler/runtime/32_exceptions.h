@@ -84,7 +84,15 @@ inline std::string ArgRepr(const PolyValue& v) {
   return v.index() == 4 ? Repr(std::get<Str>(v)) : ArgToStr(v);
 }
 
-inline std::unordered_map<std::string, std::string>& ExcParents();
+// OSError and its subclasses (from the builtin hierarchy) format their
+// two-argument message as "[Errno <errno>] <message>".
+inline bool IsOSErrorType(const std::string& type) {
+  return type == "OSError" || type == "UnsupportedOperation" ||
+         type == "FileNotFoundError" || type == "PermissionError" ||
+         type == "IsADirectoryError" || type == "NotADirectoryError" ||
+         type == "FileExistsError" || type == "InterruptedError" ||
+         type == "ConnectionError" || type == "BrokenPipeError";
+}
 
 struct PyException {
   std::string type;
@@ -105,17 +113,8 @@ struct PyException {
   std::string Str() const {
     if (str_fn) return str_fn();
     if (has_text) return text;
-    if (args.size() == 2) {
-      std::string current = type;
-      const auto& parents = ExcParents();
-      while (current != "OSError") {
-        auto it = parents.find(current);
-        if (it == parents.end()) break;
-        current = it->second;
-      }
-      if (current == "OSError")
-        return "[Errno " + ArgToStr(args[0]) + "] " + ArgToStr(args[1]);
-    }
+    if (args.size() == 2 && IsOSErrorType(type))
+      return "[Errno " + ArgToStr(args[0]) + "] " + ArgToStr(args[1]);
     if (args.empty()) return "";
     if (args.size() == 1)
       return type == "KeyError" ? ArgRepr(args[0]) : ArgToStr(args[0]);
@@ -125,73 +124,6 @@ struct PyException {
     return out + ")";
   }
 };
-
-inline std::unordered_map<std::string, std::string>& ExcParents() {
-  static std::unordered_map<std::string, std::string> parents = {
-      {"Exception", "BaseException"},
-      {"SystemExit", "BaseException"},
-      {"KeyboardInterrupt", "BaseException"},
-      {"GeneratorExit", "BaseException"},
-      {"ArithmeticError", "Exception"},
-      {"ZeroDivisionError", "ArithmeticError"},
-      {"OverflowError", "ArithmeticError"},
-      {"FloatingPointError", "ArithmeticError"},
-      {"AssertionError", "Exception"},
-      {"AttributeError", "Exception"},
-      {"BufferError", "Exception"},
-      {"EOFError", "Exception"},
-      {"ImportError", "Exception"},
-      {"ModuleNotFoundError", "ImportError"},
-      {"LookupError", "Exception"},
-      {"IndexError", "LookupError"},
-      {"KeyError", "LookupError"},
-      {"MemoryError", "Exception"},
-      {"NameError", "Exception"},
-      {"UnboundLocalError", "NameError"},
-      {"OSError", "Exception"},
-      {"UnsupportedOperation", "OSError"},
-      {"FileNotFoundError", "OSError"},
-      {"PermissionError", "OSError"},
-      {"IsADirectoryError", "OSError"},
-      {"NotADirectoryError", "OSError"},
-      {"FileExistsError", "OSError"},
-      {"InterruptedError", "OSError"},
-      {"ConnectionError", "OSError"},
-      {"BrokenPipeError", "ConnectionError"},
-      {"ReferenceError", "Exception"},
-      {"RuntimeError", "Exception"},
-      {"NotImplementedError", "RuntimeError"},
-      {"RecursionError", "RuntimeError"},
-      {"StopIteration", "Exception"},
-      {"SyntaxError", "Exception"},
-      {"SystemError", "Exception"},
-      {"TypeError", "Exception"},
-      {"ValueError", "Exception"},
-      {"UnicodeError", "ValueError"},
-      {"UnicodeDecodeError", "UnicodeError"},
-      {"UnicodeEncodeError", "UnicodeError"}};
-  return parents;
-}
-
-// Registers a user-defined exception class (its parent is a builtin exception
-// or another user-defined class).
-inline void ExcRegister(const char* name, const char* parent) {
-  ExcParents()[name] = parent;
-}
-
-// Whether the exception's type is `name` or a subclass of it.
-inline bool ExcMatches(const PyException& e, const char* name) {
-  const auto& parents = ExcParents();
-  std::string t = e.type;
-  while (true) {
-    if (t == name) return true;
-    if (t == "UnsupportedOperation" && std::string(name) == "ValueError")
-      return true;
-    auto it = parents.find(t);
-    if (it == parents.end()) return false;
-    t = it->second;
-  }
-}
 
 // An exception nothing caught: print "<type>: <message>" and end with status 1,
 // like Python.
@@ -228,20 +160,6 @@ inline double MathPow(double x, double y) {
   if (x < 0 && std::isfinite(y) && y != std::floor(y)) DomainError();
   return std::pow(x, y);
 }
-
-// The `finally` clause of a try statement: its body runs when the enclosing
-// block is left, however that happens (falling off the end, return, break,
-// continue, or an exception).
-class Finally {
- public:
-  explicit Finally(std::function<void()> body) : body_(std::move(body)) {}
-  Finally(const Finally&) = delete;
-  Finally& operator=(const Finally&) = delete;
-  ~Finally() noexcept(false) { body_(); }
-
- private:
-  std::function<void()> body_;
-};
 
 template <typename K>
 [[noreturn]] void RaiseKeyError(const K& key) {
@@ -342,12 +260,6 @@ const std::shared_ptr<T>& NotNone(const std::shared_ptr<T>& p,
   return p;
 }
 
-// Attribute access on a value that is always None.
-inline int64_t NoneAttr(const char* attr) {
-  Fatal("AttributeError",
-        std::string("'NoneType' object has no attribute '") + attr + "'");
-}
-
 // A binary operation whose operand is always None: both operands are evaluated,
 // then a TypeError is raised.
 template <typename A, typename B>
@@ -360,49 +272,6 @@ int64_t OperandError(const A&, const B&, const Str& message) {
 template <typename T>
 auto AsList(const std::shared_ptr<T>& p) -> decltype(ObjIter(p)) {
   return ObjIter(p);
-}
-
-inline std::string HexAddr(const void* p) {
-  char buffer[32];
-  std::snprintf(
-      buffer, sizeof buffer, "%llx",
-      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p)));
-  return buffer;
-}
-
-// Runs fn on a large stack, so that deep recursion works after
-// sys.setrecursionlimit().
-inline void RunWithLargeStack(void (*fn)()) {
-  static ucontext_t main_context;
-  static ucontext_t run_context;
-  static void (*target)();
-  static std::exception_ptr
-      raised;  // an exception cannot leave the entry function of the context
-  constexpr size_t kStackBytes = size_t{1} << 30;
-  void* stack =
-      mmap(nullptr, kStackBytes, PROT_READ | PROT_WRITE,
-           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
-  if (stack == MAP_FAILED) {
-    fn();
-    return;
-  }
-  target = fn;
-  getcontext(&run_context);
-  run_context.uc_stack.ss_sp = stack;
-  run_context.uc_stack.ss_size = kStackBytes;
-  run_context.uc_link = &main_context;
-  makecontext(
-      &run_context,
-      [] {
-        try {
-          target();
-        } catch (...) {
-          raised = std::current_exception();
-        }
-      },
-      0);
-  swapcontext(&main_context, &run_context);
-  if (raised) std::rethrow_exception(raised);
 }
 
 }  // namespace pyrt

@@ -63,7 +63,7 @@ g++ -std=c++17 -O2 output.cpp -o a.out
 `tests/run_tests.py` transpiles each file under `tests/features/`, compiles it with `g++ -std=c++17`, runs both the C++ binary and CPython, and compares stdout, exit code, and the last line of stderr:
 
 ```bash
-uv run python tests/run_tests.py [name ...] [-j N] [-v] [--no-cache] [--ref-only]
+uv run python tests/run_tests.py [name ...] [-j N] [-v] [--ref-only]
 ```
 
 Run `uv run python tests/run_tests.py --help` for all options, including `--keep-going`, `--embed`, `--int-overflow`, `--bounds-check`, `--no-pending`, `--timing`, and `--sanitize` (AddressSanitizer by default; `--sanitize=none` disables it).

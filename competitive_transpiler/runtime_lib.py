@@ -8,9 +8,12 @@
   - 何も付けないファイルは、常に出力する（core）。
   - `optional` は、生成した C++ がその機能の名前を使うときだけ出力する。
     「その機能の名前」は、ファイルが宣言する名前（型、関数、定数）のうち、core のファイルに現れない、大文字で始まるもの。
+    ただし、複数のファイルが宣言する名前（`At` や `Len` のような、型ごとのオーバーロードを足しているだけの操作）は、
+    名前だけでは持ち主を決められないので、自動では使わない。その操作の汎用の実装を持つファイルは `triggers=` で明示する。
   - 一緒に出力するファイルは、ファイルの先頭の `#include "名前.h"`（`#if` の外のもの）で決まる（optional のものだけ）。
   - `notriggers=` は、機能の名前から外す名前（ほかのファイルの関数に、オーバーロードを足しているだけの名前）。
-  - `triggers=` は、機能の名前を明示する。core のファイルにも同じ名前（オーバーロード）があるため、自動では判断できないときに書く。
+  - `triggers=` は、機能の名前を明示する。core のファイルにも同じ名前（オーバーロード）があるときや、
+    複数のファイルが同じ名前を宣言しているときに書く。
 
   - `libs/` のライブラリが、`LIBS.module(..., runtime=(...))` で宣言したファイルは、名前からは選ばない（`triggers=` と
     `notriggers=` は不要）。そのライブラリの関数やメソッドを使ったときだけ、変換器が、C++ の末尾に `// pyrt-runtime: ファイル…`
@@ -114,16 +117,28 @@ def declared_names(text: str) -> set[str]:
 
 @functools.cache
 def triggers() -> dict[str, frozenset[str]]:
-    """optional のファイルごとの、「その機能を使っている」と判断する名前の集合。"""
+    """optional のファイルごとの、「その機能を使っている」と判断する名前の集合。
+
+    複数のファイルが宣言する名前（`At`、`Len`、`ToInt` のような、型ごとのオーバーロードを
+    足しているだけの操作）は、名前だけでは持ち主を決められないので自動では使わない。
+    その操作の汎用の実装を持つファイルは、`triggers=` で明示する。型や専用の機能の名前は、
+    そのファイルだけが宣言するので、そのまま使う。
+    """
     core: set[str] = set()  # core のファイルに（宣言か使用として）現れる単語
     for m in modules():
         if not m.optional:
             core |= set(WORD_RE.findall(COMMENT_RE.sub("", m.text)))  # コメントの単語は、使用とみなさない
     # 先頭が大文字の名前だけ（ランタイムの名前の付け方。小文字は、ローカル変数などの取りこぼし）
     declared = LIBS.runtime_files()  # 宣言で選ぶファイルは、名前からは選ばない
-    return {m.name: frozenset(({n for n in declared_names(m.text) - core if n[0].isupper()} | set(m.extra_triggers))
+    optional = [m for m in modules() if m.optional and m.name not in declared]
+    owned = {m.name: {n for n in declared_names(m.text) - core if n[0].isupper()} for m in optional}
+    owners: dict[str, int] = {}
+    for names in owned.values():
+        for n in names:
+            owners[n] = owners.get(n, 0) + 1
+    return {m.name: frozenset(({n for n in owned[m.name] if owners[n] == 1} | set(m.extra_triggers))
                        - set(m.no_triggers))
-            for m in modules() if m.optional and m.name not in declared}
+            for m in optional}
 
 
 def select(code: str, required: Iterable[str] = ()) -> list[str]:

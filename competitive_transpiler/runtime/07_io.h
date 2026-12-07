@@ -266,54 +266,8 @@ void Print(const TextStream& stream, const Str& sep, const Str& end,
   if (stream) StreamWrite(stream, out);
 }
 
-// print(*list): each starred argument is wrapped in Spread().
-template <typename T>
-struct SpreadArg {
-  const List<T>& list;
-};
-
-template <typename T>
-SpreadArg<T> Spread(const List<T>& list) {
-  return SpreadArg<T>{list};
-}
-
-template <typename T>
-void AppendPart(std::vector<Str>& parts, const T& value) {
-  parts.push_back(ToStr(value));
-}
-
-template <typename T>
-void AppendPart(std::vector<Str>& parts, const SpreadArg<T>& spread) {
-  for (const auto& item : spread.list.vec()) parts.push_back(ToStr(item));
-}
-
-template <typename... Args>
-void PrintSpread(const TextStream& stream, const Str& sep, const Str& end,
-                 const Args&... args) {
-  std::vector<Str> parts;
-  (AppendPart(parts, args), ...);
-  std::string out;
-  for (size_t i = 0; i < parts.size(); ++i) {
-    if (i > 0) out += sep;
-    out += parts[i];
-  }
-  out += end;
-  if (stream) StreamWrite(stream, out);
-}
-
 inline void StreamFlushIf(const TextStream& stream, bool enabled) {
   if (enabled && stream) StreamFlush(stream);
-}
-
-inline Str Input(const Str& prompt = "") {
-  if (!Stdin()) Fatal("RuntimeError", "input(): lost sys.stdin");
-  if (!Stdout()) Fatal("RuntimeError", "input(): lost sys.stdout");
-  if (!prompt.empty()) StreamWrite(Stdout(), prompt);
-  StreamFlush(Stdout());
-  Str line = StreamReadline(Stdin());
-  if (line.empty()) Fatal("EOFError", "EOF when reading a line");
-  if (line.back() == '\n') line.pop_back();
-  return line;
 }
 
 }  // namespace pyrt

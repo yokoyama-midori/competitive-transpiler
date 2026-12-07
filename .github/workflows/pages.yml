@@ -30,7 +30,9 @@ jobs:
         run: |
           mkdir public
           git archive HEAD site | tar -x --strip-components=1 -C public
-          git archive --format=zip --output=public/competitive_transpiler.zip HEAD competitive_transpiler
+          # Embed the commit in the bundle so generated code carries provenance.
+          python3 tools/build_site.py
+          cp site/competitive_transpiler.zip public/competitive_transpiler.zip
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public

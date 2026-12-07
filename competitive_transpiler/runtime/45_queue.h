@@ -44,7 +44,7 @@ class BasicQueue {
     if constexpr (Kind == 2) {
       HeapPush(impl_->items, x);
     } else {
-      Append(impl_->items, x);
+      DequeAppend(impl_->items, x);
     }
     ++impl_->unfinished;
   }
@@ -57,7 +57,7 @@ class BasicQueue {
     if constexpr (Kind == 0) {
       return PopLeft(impl_->items);
     } else if constexpr (Kind == 1) {
-      return Pop(impl_->items);
+      return DequePop(impl_->items);
     } else {
       return HeapPop(impl_->items);
     }

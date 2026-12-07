@@ -12,7 +12,7 @@
 namespace pyrt {
 
 template <typename T>
-void Add(const Set<T>& set, const typename Identity<T>::Type& value) {
+void SetAdd(const Set<T>& set, const typename Identity<T>::Type& value) {
   set.Add(value);
 }
 
@@ -22,12 +22,12 @@ void Discard(const Set<T>& set, const typename Identity<T>::Type& value) {
 }
 
 template <typename T>
-void Remove(const Set<T>& set, const typename Identity<T>::Type& value) {
+void SetRemove(const Set<T>& set, const typename Identity<T>::Type& value) {
   if (!set.Erase(value)) RaiseKeyError(value);
 }
 
 template <typename T>
-T Pop(const Set<T>& set) {
+T SetPop(const Set<T>& set) {
   if (set.size() == 0) Fatal("KeyError", "'pop from an empty set'");
   bool found = false;
   T first{};
@@ -40,25 +40,25 @@ T Pop(const Set<T>& set) {
 }
 
 template <typename T>
-void Clear(const Set<T>& set) {
+void SetClear(const Set<T>& set) {
   set.Clear();
 }
 
 template <typename T>
-Set<T> Copy(const Set<T>& set) {
+Set<T> SetCopy(const Set<T>& set) {
   Set<T> result;
   set.ForEach([&](const T& v) { result.Add(v); });
   return result;
 }
 
 template <typename T>
-void Update(const Set<T>& set, const List<T>& values) {
+void SetUpdate(const Set<T>& set, const List<T>& values) {
   for (const auto& v : values.vec()) set.Add(v);
 }
 
 template <typename T>
 Set<T> Union(const Set<T>& a, const Set<T>& b) {
-  Set<T> result = Copy(a);
+  Set<T> result = SetCopy(a);
   b.ForEach([&](const T& v) { result.Add(v); });
   return result;
 }

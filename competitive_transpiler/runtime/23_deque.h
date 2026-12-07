@@ -4,7 +4,6 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_23_DEQUE_H_
 #include "00_prelude.h"
 #include "08_index_slice.h"
-#include "17_str_methods.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
 #include "00c_int_promote.h"
@@ -57,7 +56,7 @@ typename Deque<T>::Slot& AtStore(const Deque<T>& d, Idx i) {
 }
 
 template <typename T, typename U>
-void Append(const Deque<T>& d, const U& x) {
+void DequeAppend(const Deque<T>& d, const U& x) {
   if (d.maxlen() == 0) return;
   d.vec().push_back(x);
   if (d.maxlen() > 0 && d.size() > d.maxlen()) d.vec().pop_front();
@@ -71,7 +70,7 @@ void AppendLeft(const Deque<T>& d, const U& x) {
 }
 
 template <typename T>
-typename Deque<T>::Slot Pop(const Deque<T>& d) {
+typename Deque<T>::Slot DequePop(const Deque<T>& d) {
   if (d.vec().empty()) Fatal("IndexError", "pop from an empty deque");
   auto value = d.vec().back();
   d.vec().pop_back();
@@ -87,10 +86,10 @@ typename Deque<T>::Slot PopLeft(const Deque<T>& d) {
 }
 
 template <typename T, typename U>
-void Extend(const Deque<T>& d, const List<U>& list) {
+void DequeExtend(const Deque<T>& d, const List<U>& list) {
   std::vector<typename List<U>::Slot> items =
       list.vec();  // d.extend(d) is allowed
-  for (const auto& x : items) Append(d, x);
+  for (const auto& x : items) DequeAppend(d, x);
 }
 
 template <typename T, typename U>
@@ -100,17 +99,17 @@ void ExtendLeft(const Deque<T>& d, const List<U>& list) {
 }
 
 template <typename T>
-void Clear(const Deque<T>& d) {
+void DequeClear(const Deque<T>& d) {
   d.vec().clear();
 }
 
 template <typename T>
-void Reverse(const Deque<T>& d) {
+void DequeReverse(const Deque<T>& d) {
   std::reverse(d.vec().begin(), d.vec().end());
 }
 
 template <typename T>
-Deque<T> Copy(const Deque<T>& d) {
+Deque<T> DequeCopy(const Deque<T>& d) {
   Deque<T> result(d.maxlen());
   result.vec() = d.vec();
   return result;
@@ -128,7 +127,7 @@ void Rotate(const Deque<T>& d, Idx n) {
 }
 
 template <typename T, typename U>
-int64_t Count(const Deque<T>& d, const U& x) {
+int64_t DequeCount(const Deque<T>& d, const U& x) {
   int64_t count = 0;
   for (const auto& item : d.vec()) {
     if (item == x) ++count;
@@ -145,7 +144,7 @@ int64_t Index(const Deque<T>& d, const U& x) {
 }
 
 template <typename T, typename U>
-void Remove(const Deque<T>& d, const U& x) {
+void DequeRemove(const Deque<T>& d, const U& x) {
   for (auto it = d.vec().begin(); it != d.vec().end(); ++it) {
     if (*it == x) {
       d.vec().erase(it);
@@ -156,7 +155,7 @@ void Remove(const Deque<T>& d, const U& x) {
 }
 
 template <typename T, typename U>
-void Insert(const Deque<T>& d, Idx index, const U& x) {
+void DequeInsert(const Deque<T>& d, Idx index, const U& x) {
   if (d.maxlen() >= 0 && d.size() >= d.maxlen()) {
     Fatal("IndexError", "deque already at its maximum size");
   }
@@ -193,7 +192,7 @@ List<T> AsList(const Deque<T>& d) {
 template <typename T, typename U>
 Deque<T> DequeFrom(const List<U>& list, Idx maxlen) {
   Deque<T> d(maxlen);
-  for (const auto& x : list.vec()) Append(d, x);
+  for (const auto& x : list.vec()) DequeAppend(d, x);
   return d;
 }
 

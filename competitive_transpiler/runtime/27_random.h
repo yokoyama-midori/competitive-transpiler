@@ -6,7 +6,6 @@
 #include <numeric>
 #include <unordered_set>
 #include "00_prelude.h"
-#include "17_str_methods.h"
 #include "37_misc.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
