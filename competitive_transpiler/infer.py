@@ -773,9 +773,14 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if len(stars) > 1:
                 raise CompileError("星付きの代入先は 1 つだけ使えます", target.lineno)
             if stars:
-                if t != BOTTOM and not isinstance(t, (TList, TIter)):
+                if t != BOTTOM and not isinstance(t, (TList, TIter, TTuple, TVTuple, TSet)):
                     raise CompileError(f"星付きの代入は list の展開のみ対応しています（{t}）", target.lineno)
-                elem = BOTTOM if t == BOTTOM else t.elem  # type: ignore[union-attr]
+                if t == BOTTOM:
+                    elem = BOTTOM
+                elif isinstance(t, TTuple):
+                    elem = union_of(*t.elems) if t.elems else BOTTOM
+                else:
+                    elem = t.elem  # type: ignore[union-attr]
                 for i, e in enumerate(target.elts):
                     if i == stars[0]:
                         self.assign_target(e.value, TList(elem), scope, node)  # type: ignore[attr-defined]
@@ -1825,9 +1830,24 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return TList(t)
 
     def ty_Tuple(self, e: ast.Tuple, scope: Scope) -> Type:
-        for x in e.elts:
-            if isinstance(x, ast.Starred):
-                raise CompileError("星付きの要素は未対応です", e.lineno)
+        if any(isinstance(x, ast.Starred) for x in e.elts):
+            # A starred element makes the length dynamic: tuple[T, ...].
+            t = BOTTOM
+            for x in e.elts:
+                if isinstance(x, ast.Starred):
+                    st = self.ty(x.value, scope)
+                    lv = None if st == BOTTOM else self.as_list_type(st)
+                    if st != BOTTOM and lv is None:
+                        raise CompileError(f"(*{st}) は未対応です（反復できる型のみ）", e.lineno)
+                    xt = BOTTOM if lv is None else lv.elem
+                else:
+                    xt = self.ty(x, scope)
+                try:
+                    join_elem = self.join_expr if getattr(e, "_float_elems", False) else self.join_value_elem
+                    t = join_elem(t, xt, self.lossy_cb(e, "タプルの要素"))
+                except JoinError:
+                    raise CompileError(f"タプルの要素の型が揃いません: {t} と {xt}", e.lineno)
+            return TVTuple(t)
         return TTuple(tuple(self.ty(x, scope) for x in e.elts))
 
     def comp_generators(self, e, scope: Scope) -> Scope:
@@ -2174,8 +2194,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return TList(LIBS.iterables[t])  # ファイルオブジェクトなど（C++ では rt::AsList が list にする）
         if t == BYTES:
             return TList(INT)  # bytes を反復すると、int
-        if isinstance(t, TTuple) and t.elems and all(e == t.elems[0] for e in t.elems):
-            return TList(t.elems[0])  # 要素の型がそろった tuple は、list のように反復できる
+        if isinstance(t, TTuple) and t.elems:
+            if all(e == t.elems[0] for e in t.elems):
+                return TList(t.elems[0])  # 要素の型がそろった tuple は、list のように反復できる
+            known = [e for e in t.elems if e != BOTTOM]
+            if len(known) < len(t.elems) and (not known or all(e == known[0] for e in known)):
+                return TList(known[0] if known else BOTTOM)  # まだ型の決まっていない要素がある（途中の推論）
         return None
 
     # ------------------------------------------------------------ 呼び出し

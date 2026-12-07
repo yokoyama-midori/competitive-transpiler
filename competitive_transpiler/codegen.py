@@ -917,6 +917,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 for el, fname in zip(target.elts, ci.nt_fields):  # type: ignore[arg-type]
                     self.assign_value(el, f"{tmp}->{self.field_name(fname)}", ci.fields[fname].ty, node, raw=True)
                 return
+            if any(isinstance(el, ast.Starred) for el in target.elts):
+                # Unpacking a star target needs indexing and slicing: materialize
+                # tuples and sets as lists first.
+                if isinstance(vt, TTuple) and vt.elems and all(e == vt.elems[0] for e in vt.elems):
+                    value = f"rt::AsList({value})"
+                    vt = TList(vt.elems[0])
+                elif isinstance(vt, (TVTuple, TSet)) and not isinstance(vt, TTuple):
+                    value = f"rt::AsList({value})"
+                    vt = TList(vt.elem)
             tmp = self.new_tmp("u")
             self.em.emit(f"auto {tmp} = {value};")
             n = len(target.elts)
@@ -2009,6 +2018,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         t = self.resolve_type(self.type_of(e), expected, e)
         if isinstance(t, TVTuple):  # 渡す先が tuple[T, ...] のとき: 自身の型で作る（cg が、tuple[T, ...] へ作り直す）
             t = self.type_of(e)
+        if isinstance(t, TVTuple):
+            # A starred element makes the length dynamic: build a list first.
+            et = self.ct(t.elem, e, ": タプルの要素型")
+            parts = []
+            for x in e.elts:
+                if isinstance(x, ast.Starred):
+                    src = self.as_list_code(self.cg(x.value), self.type_of(x.value))
+                    parts.append(f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back(({et})(v_)); }}")
+                else:
+                    parts.append(f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));")
+            return "([&]() { rt::List<" + et + "> r_; " + " ".join(parts) + f" return rt::VTupleOf<{et}>(r_); }})()"
         if not isinstance(t, TTuple):
             raise CompileError("内部エラー: タプル式の型", e.lineno)
         ctn = self.ct(t, e)

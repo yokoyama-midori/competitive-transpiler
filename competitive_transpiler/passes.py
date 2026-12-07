@@ -24,6 +24,7 @@ from .generic_container_calls import lower_generic_container_calls
 from .imports import eliminate_builtin_aliases, hoist_aliases, hoist_imports, lower_static_import_calls
 from .decctx import rewrite_decimal_context
 from .iowrap import rewrite_io
+from .itemgetter import lower_itemgetter
 from .lambda_def import rewrite_lambda_assignments
 from .match_desugar import desugar_match
 from .method_alias import alias_class_methods
@@ -73,6 +74,9 @@ PASSES: list[Pass] = [
     Pass("rewrite_typing_isinstance", lambda t, g, f: rewrite_typing_isinstance(t),
          "なし",
          "`isinstance` の第 2 引数の `List`、`Tuple`、`Dict`、`Set`（typing の別名）は、`list`、`tuple`、`dict`、`set` になっている"),
+    Pass("lower_itemgetter", lambda t, g, f: lower_itemgetter(t, g),
+         "なし",
+         "`operator.itemgetter(...)` は、添字を返す lambda になっている"),
     Pass("alias_class_methods", lambda t, g, f: alias_class_methods(t),
          "なし",
          "class 本体の `別名 = メソッド名`（前に定義されたメソッド）は、そのメソッドの複製（別名の def）になっている"),
