@@ -78,6 +78,9 @@ def _allowed(e: ast.expr, parent: ast.AST | None, parents: dict[int, ast.AST]) -
     if isinstance(parent, ast.Starred):
         call = parents.get(id(parent))
         return isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "print"
+    if isinstance(parent, ast.Compare) and (parent.left is e or any(x is e for x in parent.comparators)):
+        # Identity only: the address of an unshared value list is its identity.
+        return all(isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops)
     if isinstance(parent, ast.Assign):
         if any(target is e for target in parent.targets):
             return True
