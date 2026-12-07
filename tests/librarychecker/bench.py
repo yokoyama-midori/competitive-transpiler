@@ -192,6 +192,26 @@ def measure(binary: Path, case_input: Path, pairs: int, timeout: float) -> list[
     return [run_once(binary, case_input, timeout) for _ in range(pairs)]
 
 
+def run_pypy(command: str, solution: Path, case_input: Path, timeout: float) -> float:
+    """Run the Python solution with PyPy on one input and return the wall time."""
+    env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+    with case_input.open("rb") as f:
+        started = time.perf_counter()
+        proc = subprocess.run([command, str(solution)], cwd=ROOT, env=env, stdin=f,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=timeout)
+        elapsed = time.perf_counter() - started
+    if proc.returncode != 0:
+        raise RuntimeError(f"終了コード {proc.returncode}: {command}")
+    return elapsed
+
+
+def measure_pypy(command: str, solution: Path, case_input: Path, pairs: int,
+                 timeout: float) -> list[float]:
+    run_pypy(command, solution, case_input, timeout)  # warm the file cache
+    return [run_pypy(command, solution, case_input, timeout) for _ in range(pairs)]
+
+
 def bench_problem(problem: str, cases: list[str], args: argparse.Namespace) -> ProblemResult:
     result = ProblemResult(problem)
     try:
@@ -211,14 +231,29 @@ def bench_problem(problem: str, cases: list[str], args: argparse.Namespace) -> P
                 current_median = statistics.median(current_times)
                 baseline_median = statistics.median(baseline_times)
                 ratio = current_median / baseline_median if baseline_median > 0 else math.inf
-                result.cases.append({
+                entry = {
                     "name": case,
                     "current": current_times,
                     "baseline": baseline_times,
                     "current_median": current_median,
                     "baseline_median": baseline_median,
                     "ratio": ratio,
-                })
+                }
+                if args.pypy:
+                    try:
+                        pypy_times = measure_pypy(args.pypy_cmd, SOLUTIONS / f"{problem}.py",
+                                                  case_input, args.pairs, timeout)
+                        entry["pypy"] = pypy_times
+                        entry["pypy_median"] = statistics.median(pypy_times)
+                    except subprocess.TimeoutExpired:
+                        entry["pypy"] = []
+                        entry["pypy_median"] = None
+                        entry["pypy_error"] = f"timeout（{timeout:g} 秒）"
+                    except (OSError, RuntimeError) as e:
+                        entry["pypy"] = []
+                        entry["pypy_median"] = None
+                        entry["pypy_error"] = f"{type(e).__name__}: {e}"
+                result.cases.append(entry)
             except subprocess.TimeoutExpired:
                 result.cases.append({"name": case, "error": f"timeout（{timeout:g} 秒）"})
             except (OSError, RuntimeError, ValueError) as e:
@@ -316,6 +351,8 @@ def main() -> int:
                         help="1回の実行のタイムアウト秒（0 なら問題の制限時間×1.5）")
     parser.add_argument("--gen-timeout", type=float, default=120.0, help="生成器のタイムアウト秒")
     parser.add_argument("--build-timeout", type=float, default=300.0, help="変換とビルドのタイムアウト秒")
+    parser.add_argument("--pypy", action="store_true", help="同じケースを PyPy でも測る")
+    parser.add_argument("--pypy-cmd", default="pypy3", help="PyPy のコマンド（既定: pypy3）")
     parser.add_argument("--summary", type=Path, help="結果の JSON を書き出すパス")
     parser.add_argument("--summarize", type=Path, help="summary-*.json を集計するディレクトリ")
     args = parser.parse_args()
@@ -330,6 +367,8 @@ def main() -> int:
         parser.error(f"--baseline-root がありません: {args.baseline_root}")
     if not args.lc_root.is_dir():
         parser.error(f"--lc-root がありません: {args.lc_root}")
+    if args.pypy and shutil.which(args.pypy_cmd) is None:
+        parser.error(f"PyPy が見つかりません: {args.pypy_cmd}")
 
     raise_stack_limit()
     try:

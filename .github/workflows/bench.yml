@@ -18,6 +18,10 @@ on:
         description: "ケースごとの A/B ペア数"
         required: false
         default: "3"
+      compare_pypy:
+        description: "同じケースを PyPy でも測る"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,7 +46,7 @@ jobs:
   bench:
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -50,6 +54,7 @@ jobs:
     env:
       LC_SUMMARY: ${{ github.workspace }}/build/bench/summary-${{ matrix.id }}.json
       PAIRS: ${{ inputs.pairs }}
+      COMPARE_PYPY: ${{ inputs.compare_pypy }}
       # Pin the Library Checker problem data so the selected cases stay
       # comparable. When bumping this revision, regenerate bench_cases.json
       # from a full verification run.
@@ -61,6 +66,10 @@ jobs:
           ref: ${{ inputs.baseline_ref }}
           path: baseline-transpiler
       - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/setup-python@v6
+        if: inputs.compare_pypy
+        with:
+          python-version: pypy3.11
       - id: lc-rev
         run: echo "rev=${{ env.LC_REV }}" >> "$GITHUB_OUTPUT"
       - name: library-checker-problems をキャッシュする
@@ -82,11 +91,14 @@ jobs:
           PROBLEMS: ${{ matrix.problems }}
         run: |
           # shellcheck disable=SC2086
+          extra=""
+          if [ "$COMPARE_PYPY" = "true" ]; then extra="--pypy"; fi
           python3 tests/librarychecker/bench.py $PROBLEMS \
             --baseline-root "$PWD/baseline-transpiler" \
             --lc-root "$PWD/.cache/bench/library-checker-problems" \
             --pairs "$PAIRS" \
-            --summary "$LC_SUMMARY"
+            --summary "$LC_SUMMARY" \
+            $extra
       - uses: actions/upload-artifact@v7
         if: always()
         with:
