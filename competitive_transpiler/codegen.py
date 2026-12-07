@@ -590,6 +590,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return
         if isinstance(s.value, ast.Call):
             self.em.emit(f"{self.cg_call(s.value, as_stmt=True)};")
+        elif isinstance(s.value, ast.Name):
+            pass  # a bare name (including a function object) is a no-op
         else:
             self.em.emit(f"(void)({self.cg(s.value)});")
 
@@ -821,9 +823,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     value = f"rt::UnionAdopt<{self.ct(v.ty, node)}>({value})"  # 展開の要素が、変換済みのこともあるので、arm の値でも、変換済みのユニオン型の値でも受ける
                 else:
                     value = self.union_code(value, vt, v.ty, node)  # type: ignore[arg-type]
-            if isinstance(v.ty, TList) and isinstance(vt, TList) and is_complete(vt) and vt != v.ty:
-                # 変数が float の list にそろえられたのに、右辺が int の list のとき（int と float の混在）
-                value = f"rt::ConvertList<{self.ct(v.ty.elem, node, ': リストの要素型')}>({value})"
+            target_list = (v.ty if isinstance(v.ty, TList)
+                           else v.ty.inner if isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TList) else None)
+            if isinstance(target_list, TList) and isinstance(vt, TList) and vt != target_list:
+                # 変数が float の list にそろえられたのに、右辺が int の list のとき（int と float の混在）。
+                # 入れ子の list や None -> Optional も、要素ごとに変換する。
+                src = vt if is_complete(vt) else self.fill(vt, node)
+                if is_complete(src):
+                    value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': リストの要素型')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
             slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
@@ -2254,6 +2261,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_dispatch(self, ud, expected: Type | None, as_stmt: bool) -> str:
         """ユニオン型の被演算子を持つ操作: 値のタグ（arm）を調べて、arm ごとのコード（UnionDispatch の複製）へ振り分ける。"""
         r = ud.rtype
+        if not as_stmt and not is_complete(r) and isinstance(ud.orig, ast.Subscript):
+            # The element type of a nested empty list can stay undetermined;
+            # the container arm still tells us the result type.
+            elems = []
+            for arm in ud.arms:
+                if arm.error is not None:
+                    continue
+                t = getattr(arm.var, "ty", None)
+                e = t.elem if isinstance(t, TList) else t.val if isinstance(t, TDict) else None
+                if e is not None:
+                    elems.append(e if is_complete(e) else INT)
+            if elems and all(e == elems[0] for e in elems):
+                r = elems[0]
+        if not as_stmt and expected is not None and is_complete(expected) and not is_complete(r):
+            # The arm results were not refined (for example a nested empty
+            # list); the surrounding expression tells us the result type.
+            r = expected
         void = r in (NONE, BOTTOM)
         ret = "void" if void else self.ct(r, ud.orig, ": ユニオン型の操作の値")
         u = self.new_tmp("u")
@@ -2582,6 +2606,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def src(x: ast.expr) -> str:
             return self.as_list_code(self.cg(x), self.type_of(x))
 
+        if name == "zip_longest":
+            fill = kw.get("fillvalue")
+            srcs = [src(x) for x in a]
+            if fill is None:
+                return self.ordered(list(a), srcs,
+                                    lambda c: f"rt::ZipLongest(rt::NoneType{{}}, {', '.join(c)})")
+            return self.ordered(list(a) + [fill], srcs + [self.cg(fill)],
+                                lambda c: f"rt::ZipLongest({c[-1]}, {', '.join(c[:-1])})")
         if name in ("permutations", "combinations", "combinations_with_replacement"):
             r = kw.get("r") if len(a) < 2 else a[1]
             rcode = "-1"
@@ -2764,6 +2796,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {name}" for name in names)
             return f"[]({decl}) {{ return rt::{f.id.capitalize()}({', '.join(names)}); }}"
+        if f.id == "input" and self.inf.func_of(f.id, self.scope) is None:
+            return "[]() { return rt::Input(); }"
+        if f.id == "print" and self.inf.func_of(f.id, self.scope) is None:
+            names = [f"v{i}_" for i in range(nargs)]
+            decl = ", ".join(f"const auto& {n}" for n in names)
+            extra = "".join(f", {n}" for n in names)
+            return f"[]({decl}) {{ rt::Print(rt::Stdout(), rt::Str(\" \"), rt::Str(\"\\n\"){extra}); }}"
+        if f.id == "exit" and self.inf.func_of(f.id, self.scope) is None:
+            names = [f"v{i}_" for i in range(nargs)]
+            decl = ", ".join(f"const auto& {n}" for n in names)
+            arg = f"rt::ToInt({names[0]})" if names else ""
+            return f"[]({decl}) {{ rt::Exit({arg}); }}"
         fi = self.inf.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -2996,8 +3040,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "print":
             sep = self.kw(e, "sep", 'rt::Str(" ")')
             end = self.kw(e, "end", 'rt::Str("\\n")')
-            if not as_stmt:
-                raise CompileError("print の値は使えません", e.lineno)
             stderr = any(k.arg == "file" and self.inf.native_path(k.value, self.scope) == "sys.stderr"
                          for k in e.keywords)
             # file=ファイルオブジェクトは、キーワード引数の順に評価する（sys.stdout、sys.stderr は、型も値も持たない）
@@ -3029,9 +3071,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 args = f"{s}, {en}" + "".join(", " + c for c in cs[:n])
                 if "flush" in kwmap:
                     flush = kwmap["flush"]
-                    return f"([&](const auto& output) {{ {fn}(output, {args}); " \
-                           f"rt::StreamFlushIf(output, rt::Truth({flush})); }})({target})"
-                return f"{fn}({target}, {args})"
+                    inner = f"([&](const auto& output) {{ {fn}(output, {args}); " \
+                            f"rt::StreamFlushIf(output, rt::Truth({flush})); }})({target})"
+                else:
+                    inner = f"{fn}({target}, {args})"
+                return inner if as_stmt else f"({inner}, rt::NoneType())"
 
             return self.ordered(exprs, codes + kwcodes, build)
         if name == "input":
@@ -3154,6 +3198,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::Sorted({code}, {self.kw(e, 'reverse', 'false')})"
         if name == "reversed":
             if self.type_v(a[0]) == STR:
+                return f"rt::Reversed(rt::AsList({cgv(a[0])}))"
+            if isinstance(self.type_v(a[0]), (TTuple, TVTuple)):
                 return f"rt::Reversed(rt::AsList({cgv(a[0])}))"
             return f"rt::Reversed({cgv(a[0])})"
         if name == "hash":
@@ -3316,6 +3362,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered(list(e.args), [self.as_list_code(self.cg(e.args[0]), self.type_of(e.args[0])),
                                                self.cg(e.args[1], self.type_of(e).val)],  # type: ignore[attr-defined]
                                 lambda c: f"rt::DictFromKeys<{d}>({c[0]}, {c[1]})")
+        if (isinstance(f.value, ast.Name) and f.value.id == "int" and self.inf.var_of(f.value, self.scope) is None
+                and f.attr in ("bit_length", "bit_count") and len(e.args) == 1):
+            arg = e.args[0]
+            fn = "BitLength" if f.attr == "bit_length" else "BitCount"
+            return f"rt::{fn}({self.as_int(self.cg(arg), self.type_of(arg))})"
         code = self.cg_class_call(e, as_stmt)
         if code is not None:
             return code
@@ -3408,6 +3459,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::Count({recv}, {args[0]})"
             if n == "remove":
                 return f"rt::ListRemove({recv}, {args[0]})"
+        if isinstance(rt, (TTuple, TVTuple)) and n == "count":
+            return f"rt::TupleCount({recv}, {args[0]})"
         if isinstance(rt, TQueue):
             member = {"put": "Put", "put_nowait": "Put", "get": "Get", "get_nowait": "Get", "empty": "Empty", "qsize": "Qsize",
                       "full": "Full", "task_done": "TaskDone", "join": "Join"}[n]

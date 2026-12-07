@@ -36,6 +36,9 @@ def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | Non
         tree = ast.parse(src, filename)
     except SyntaxError as e:
         raise CompileError(f"構文エラー: {e.msg}", e.lineno) from e
+    # The program is the main script: give it the usual module dunders.
+    prelude = ast.parse(f'__name__ = "__main__"\n__file__ = {str(filename)!r}\n')
+    tree.body[0:0] = prelude.body
     tree, facts = run_passes(tree)  # 構文木の書き換え（passes.py）
     inf = Infer(tree, diag, facts)
     inf.int_overflow = int_overflow

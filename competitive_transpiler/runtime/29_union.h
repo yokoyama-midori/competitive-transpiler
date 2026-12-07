@@ -18,12 +18,19 @@ namespace pyrt {
 // operation on a Union is expanded by the compiler into one statically typed
 // piece of code per arm.
 
+template <typename T, typename... Ts>
+inline constexpr bool kUniqueArm =
+    ((std::is_same_v<T, Ts> ? 1 : 0) + ... + 0) == 1;
+
 template <typename... Ts>
 class UnionValue {
  public:
   using V = std::variant<Ts...>;
   V v;
   UnionValue() = default;
+  template <typename T,
+            std::enable_if_t<kUniqueArm<std::decay_t<T>, Ts...>, int> = 0>
+  UnionValue(T&& x) : v(std::forward<T>(x)) {}
   template <size_t K, typename T>
   static UnionValue Of(T&& x) {
     UnionValue u;

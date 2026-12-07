@@ -30,6 +30,12 @@ LIBS.func("math.copysign", [P("x", NUM_KIND), P("y", NUM_KIND)], FLOAT,
           "std::copysign(static_cast<double>({x}), static_cast<double>({y}))")
 LIBS.func("math.atan2",[P("y", NUM_KIND), P("x", NUM_KIND)], FLOAT, "std::atan2({y}, {x})")
 LIBS.func("math.hypot", [P("x", NUM_KIND), P("y", NUM_KIND)], FLOAT, "rt::MathHypot({x}, {y})")
+LIBS.func("math.lgamma", X, FLOAT, "std::lgamma(static_cast<double>({x}))")
+LIBS.func("math.isclose",
+          [P("a", NUM_KIND), P("b", NUM_KIND), P("rel_tol", NUM_KIND, "1e-09"), P("abs_tol", NUM_KIND, "0.0")],
+          BOOL,
+          "rt::MathIsClose(static_cast<double>({a}), static_cast<double>({b}), "
+          "static_cast<double>({rel_tol}), static_cast<double>({abs_tol}))")
 
 
 def _numeric_sequence(t) -> bool:
