@@ -24,7 +24,7 @@
 13_counter optional
 14_set_methods optional
 15_builtins optional triggers=CheckRangeStep,RangeContinues,RangeNext
-16_conversion optional triggers=ToFloat,ToInt
+16_conversion optional triggers=ToFloat,ToInt,ToIntBase
 17_str_methods optional triggers=Find,Count
 18_generator optional
 19_iterators optional triggers=In
