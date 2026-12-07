@@ -1723,8 +1723,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 stream_identity = supports_text_stream_identity(prev, ct)
                 class_identity = (CLASS_REF in (unopt(prev), unopt(ct))
                                   and all(unopt(t) in (CLASS_REF, NONE, BOTTOM) for t in (prev, ct)))
+                text_identity = unopt(prev) == unopt(ct) == STR
                 unresolved = not self.final and BOTTOM in (prev, ct)
-                if not (containers or stream_identity or class_identity or unresolved or
+                if not (containers or stream_identity or class_identity or text_identity or unresolved or
                         (isinstance(c, ast.Constant) and c.value is None)):
                     raise CompileError("is は None との比較、または list / dict / set 同士の比較のみ対応しています", e.lineno)
             if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and (

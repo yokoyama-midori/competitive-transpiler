@@ -1897,6 +1897,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.Is, ast.IsNot)) and isinstance(at, (TList, TDict, TSet)) and type(at) is type(bt):
                 same = f"rt::Same({a}, {b})"
                 return same if isinstance(op, ast.Is) else f"(!{same})"
+            if isinstance(op, (ast.Is, ast.IsNot)) and at == STR and bt == STR:
+                # CPython interns short strings; code compares characters by
+                # identity expecting the interned value.
+                symbol = "==" if isinstance(op, ast.Is) else "!="
+                return f"({a} {symbol} {b})"
             if isinstance(op, (ast.Is, ast.IsNot)):
                 res = (at == NONE)
                 if isinstance(op, ast.IsNot):
