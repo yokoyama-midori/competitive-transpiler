@@ -823,10 +823,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     value = self.union_code(value, vt, v.ty, node)  # type: ignore[arg-type]
             target_list = (v.ty if isinstance(v.ty, TList)
                            else v.ty.inner if isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TList) else None)
-            if isinstance(target_list, TList) and isinstance(vt, TList) and is_complete(vt) and vt != target_list:
+            if isinstance(target_list, TList) and isinstance(vt, TList) and vt != target_list:
                 # 変数が float の list にそろえられたのに、右辺が int の list のとき（int と float の混在）。
                 # 入れ子の list や None -> Optional も、要素ごとに変換する。
-                value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': リストの要素型')}>({value})"
+                src = vt if is_complete(vt) else self.fill(vt, node)
+                if is_complete(src):
+                    value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': リストの要素型')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
             slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
@@ -2257,6 +2259,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_dispatch(self, ud, expected: Type | None, as_stmt: bool) -> str:
         """ユニオン型の被演算子を持つ操作: 値のタグ（arm）を調べて、arm ごとのコード（UnionDispatch の複製）へ振り分ける。"""
         r = ud.rtype
+        if not as_stmt and not is_complete(r) and isinstance(ud.orig, ast.Subscript):
+            # The element type of a nested empty list can stay undetermined;
+            # the container arm still tells us the result type.
+            elems = []
+            for arm in ud.arms:
+                if arm.error is not None:
+                    continue
+                t = getattr(arm.var, "ty", None)
+                e = t.elem if isinstance(t, TList) else t.val if isinstance(t, TDict) else None
+                if e is not None:
+                    elems.append(e if is_complete(e) else INT)
+            if elems and all(e == elems[0] for e in elems):
+                r = elems[0]
         if not as_stmt and expected is not None and is_complete(expected) and not is_complete(r):
             # The arm results were not refined (for example a nested empty
             # list); the surrounding expression tells us the result type.
