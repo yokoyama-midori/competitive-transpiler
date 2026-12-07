@@ -104,6 +104,118 @@ Set<T> SetOf(const List<T>& values) {
   return result;
 }
 
+// frozenset: an immutable, hashable set.
+template <typename T>
+class FrozenSet {
+ public:
+  FrozenSet() = default;
+  explicit FrozenSet(Set<T> set) : set_(std::move(set)) {}
+
+  int64_t size() const { return set_.size(); }
+  bool Contains(const T& value) const { return set_.Contains(value); }
+  template <typename F>
+  void ForEach(F f) const {
+    set_.ForEach(f);
+  }
+  const Set<T>& set() const { return set_; }
+
+ private:
+  Set<T> set_;
+};
+
+template <typename T>
+FrozenSet<T> FrozenSetOf(const List<T>& values) {
+  Set<T> set;
+  for (const auto& v : values.vec()) set.Add(v);
+  return FrozenSet<T>(set);
+}
+
+template <typename T>
+bool operator==(const FrozenSet<T>& a, const FrozenSet<T>& b) {
+  return a.set() == b.set();
+}
+template <typename T>
+bool operator!=(const FrozenSet<T>& a, const FrozenSet<T>& b) {
+  return !(a == b);
+}
+template <typename T>
+bool operator==(const FrozenSet<T>& a, const Set<T>& b) {
+  return a.set() == b;
+}
+template <typename T>
+bool operator==(const Set<T>& a, const FrozenSet<T>& b) {
+  return a == b.set();
+}
+template <typename T>
+bool operator!=(const FrozenSet<T>& a, const Set<T>& b) {
+  return !(a == b);
+}
+template <typename T>
+bool operator!=(const Set<T>& a, const FrozenSet<T>& b) {
+  return !(a == b);
+}
+template <typename T>
+bool operator<(const FrozenSet<T>& a, const FrozenSet<T>& b) {
+  return a.set() < b.set();
+}
+template <typename T>
+bool operator<=(const FrozenSet<T>& a, const FrozenSet<T>& b) {
+  return a.set() <= b.set();
+}
+template <typename T>
+bool operator>(const FrozenSet<T>& a, const FrozenSet<T>& b) {
+  return b.set() < a.set();
+}
+template <typename T>
+bool operator>=(const FrozenSet<T>& a, const FrozenSet<T>& b) {
+  return b.set() <= a.set();
+}
+
+template <typename T>
+int64_t Len(const FrozenSet<T>& value) {
+  return value.size();
+}
+
+template <typename T>
+bool In(const typename Identity<T>::Type& value, const FrozenSet<T>& set) {
+  return set.Contains(value);
+}
+
+template <typename T>
+List<T> AsList(const FrozenSet<T>& set) {
+  List<T> result;
+  result.vec().reserve(static_cast<size_t>(set.size()));
+  set.ForEach([&](const T& v) { result.vec().push_back(v); });
+  return result;
+}
+
+template <typename T>
+struct Hasher<FrozenSet<T>> {
+  size_t operator()(const FrozenSet<T>& value) const {
+    size_t h = 0;
+    value.ForEach([&](const T& v) { h ^= Hasher<T>()(v); });
+    return h;
+  }
+};
+
+template <typename T>
+std::string Repr(const FrozenSet<T>& value) {
+  if (value.size() == 0) return "frozenset()";
+  std::string out = "frozenset({";
+  bool first = true;
+  value.ForEach([&](const T& v) {
+    if (!first) out += ", ";
+    first = false;
+    out += Repr(v);
+  });
+  return out + "})";
+}
+
+template <typename T>
+std::string ToStr(const FrozenSet<T>& value) {
+  return Repr(value);
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_14_SET_METHODS_H_

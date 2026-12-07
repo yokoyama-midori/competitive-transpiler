@@ -21,7 +21,7 @@ from .infer import Infer
 from .stream_types import supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
-    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
+    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -3037,6 +3037,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 t = self.resolve_type(self.type_of(e), expected, e)
                 return f"{self.ct(t, e, ': 空の set()')}()"
             return f"rt::SetOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
+        if name == "frozenset":
+            if not a:
+                t = self.resolve_type(self.type_of(e), expected, e)
+                return f"{self.ct(t, e, ': 空の frozenset()')}()"
+            return f"rt::FrozenSetOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "dict":
             if a:
                 return f"rt::PlainCopy({cgv(a[0])})"

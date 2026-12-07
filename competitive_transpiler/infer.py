@@ -36,7 +36,7 @@ from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
@@ -2454,6 +2454,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 except JoinError:
                     pass
             return TFunc(t.refs, params, ret)
+        if isinstance(t, TFrozenSet):
+            return TFrozenSet(self.resolve_funcs(t.elem))
         for kind in (TList, TSet, TDeque, TIter, TVTuple):
             if isinstance(t, kind):
                 return kind(self.resolve_funcs(t.elem))
@@ -3628,6 +3630,18 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if lv is None:
             raise CompileError(f"set({t}) は未対応です", e.lineno)
         return TSet(lv.elem)
+
+    def bi_frozenset(self, e: ast.Call, scope: Scope) -> Type:
+        if not e.args and not e.keywords:
+            return TFrozenSet(BOTTOM)
+        self.args_exact(e, 1, "frozenset")
+        t = self.tyv(e.args[0], scope)
+        if t == BOTTOM:
+            return BOTTOM
+        lv = self.as_list_type(t)
+        if lv is None:
+            raise CompileError(f"frozenset({t}) は、反復できる値のみ対応しています", e.lineno)
+        return TFrozenSet(lv.elem)
 
     def bi_dict(self, e: ast.Call, scope: Scope) -> Type:
         if not e.args and not e.keywords:
