@@ -1895,6 +1895,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(at, TArray) and at.code != "bytearray" and e.attr in ("typecode", "itemsize"):
             from .libs.array_lib import ITEMSIZE
             return self.ordered([e.value], [self.cg(e.value)], lambda c: cpp_str(at.code) if e.attr == "typecode" else f"INT64_C({ITEMSIZE[at.code]})")
+        if at == STR and e.attr in ("index", "find", "rindex", "rfind", "count"):
+            return self.func_value_code(e, expected)
         raise CompileError("属性アクセスは未対応です", e.lineno)
 
     def cg_JoinedStr(self, e: ast.JoinedStr, expected) -> str:
@@ -2894,6 +2896,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def src(x: ast.expr) -> str:
             return self.as_list_code(self.cg(x), self.type_of(x))
 
+        if name == "chain" and len(a) == 1 and isinstance(a[0], ast.Starred):
+            t = self.type_of(e).elem
+            return f"rt::ChainFrom<{self.ct(t, e, ': chain(*x)')}>({self.cg(a[0].value)})"
         if name == "compress":
             return f"rt::Compress({src(a[0])}, {src(a[1])})"
         if name == "zip_longest":
@@ -3137,6 +3142,26 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"[](const auto& a_, const auto& b_) {{ return (a_ {self.OP_COMPARE[path]} b_); }}"
         if path == "operator.neg":
             return "[](const auto& a_) { return -a_; }"
+        if isinstance(f, ast.Attribute) and f.attr in ("index", "find", "rindex", "rfind", "count"):
+            try:
+                vt = unopt(self.type_of(f.value))
+            except CompileError:
+                vt = None
+            if vt == STR:
+                recv = self.cg(f.value)
+                names = [f"a{i}_" for i in range(nargs)]
+                decl = ", ".join(f"const rt::Str& {n}" for n in names)
+                fn = {"index": "StrIndex", "find": "StrFind", "rindex": "StrRIndex",
+                      "rfind": "StrRFind", "count": "StrCount"}[f.attr]
+                if nargs == 1:
+                    call = f"rt::{fn}({recv}, {names[0]}, std::nullopt, std::nullopt)"
+                elif nargs == 2:
+                    call = f"rt::{fn}({recv}, {names[0]}, {names[1]}, std::nullopt)"
+                elif nargs == 3:
+                    call = f"rt::{fn}({recv}, {names[0]}, {names[1]}, {names[2]})"
+                else:
+                    raise CompileError(f"str.{f.attr} を関数値として使うときの引数は 1〜3 個です", f.lineno)
+                return f"[&]({decl}) {{ return {call}; }}"
         assert isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
         base = self.cg(f.value)
         bt = self.type_of(f.value)

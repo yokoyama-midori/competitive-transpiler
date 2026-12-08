@@ -2160,6 +2160,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         attr = LIBS.attrs.get((bt, e.attr))
         if attr is not None:
             return attr.returns
+        if bt == STR and e.attr in ("index", "find", "rindex", "rfind", "count"):
+            # A bound str method used as a value; the argument types are
+            # refined from the call sites.
+            return TFunc(frozenset(), None, INT)
         raise CompileError(f"{bt} の属性アクセスは未対応です（メソッド呼び出しのみ対応）", e.lineno)
 
     def class_callable_descriptor(self, t: Type, e: ast.AST) -> bool:
@@ -2873,6 +2877,14 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if outer is not None and outer.elem != BOTTOM and not (isinstance(outer.elem, TList)):
                 raise CompileError(f"product(*x) の x は、list の list です（{outer}）", e.lineno)
             return TList(TVTuple(BOTTOM if outer is None or outer.elem == BOTTOM else outer.elem.elem))
+        if name == "chain" and len(e.args) == 1 and isinstance(e.args[0], ast.Starred) and not e.keywords:
+            outer = self.as_list_type(self.ty(e.args[0].value, scope))
+            if outer is None or outer.elem == BOTTOM:
+                return TList(BOTTOM)
+            inner = self.as_list_type(outer.elem)
+            if inner is None:
+                raise CompileError(f"chain(*x) の x は、反復できる値の反復です（{outer.elem}）", e.lineno)
+            return TList(inner.elem)
         if any(isinstance(a, ast.Starred) for a in e.args) or any(k.arg is None for k in e.keywords):
             raise CompileError(f"{path} の星付きの引数は未対応です", e.lineno)
         kw = {k.arg: k.value for k in e.keywords}
