@@ -234,6 +234,10 @@ inline int64_t StreamWrite(const TextStream& stream, const Str& text) {
   return write(text);
 }
 
+inline void StreamWritelines(const TextStream& stream, const List<Str>& lines) {
+  for (const auto& line : lines.vec()) StreamWrite(stream, line);
+}
+
 inline void StreamFlush(const TextStream& stream) {
   RequireOpenTextStream(stream, "flush").flush();
 }

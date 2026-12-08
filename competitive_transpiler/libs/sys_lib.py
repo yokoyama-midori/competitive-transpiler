@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from ..types import BOOL, BYTES, INT, NONE, STR, TList
-from .registry import BYTES_KIND, INT_KIND, LIBS, OPT_INT_KIND, P, STR_KIND
+from ..types import BOOL, BOTTOM, BYTES, INT, NONE, STR, TDeque, TIter, TList, TSet, TVTuple
+from .registry import BYTES_KIND, INT_KIND, Kind, LIBS, OPT_INT_KIND, P, STR_KIND
 
 LIBS.module("sys")
 
 TEXT_STREAM = LIBS.opaque_type("text stream", "rt::TextStream", unionable=True)
+
+
+def _lines_code(gen, e, code, t):
+    return gen.as_list_code(code, t)
+
+
+STREAM_LINES_KIND = Kind(
+    "str の反復できる値",
+    lambda t: t == BOTTOM or (isinstance(t, (TList, TSet, TDeque, TVTuple, TIter)) and t.elem in (STR, BOTTOM)),
+    _lines_code)
 LIBS.iterable(TEXT_STREAM, STR)
 
 STREAM_SLOTS = {"sys.stdin": "Stdin", "sys.stdout": "Stdout"}
@@ -36,6 +46,7 @@ for name, cpp, returns, param in STREAM_METHODS:
 
 for name, cpp, params, returns, tail, callable_params in (
     ("write", "StreamWrite", [P("s", STR_KIND)], INT, ", {s}", (STR,)),
+    ("writelines", "StreamWritelines", [P("lines", STREAM_LINES_KIND)], NONE, ", {lines}", ()),
     ("flush", "StreamFlush", [], NONE, "", ()),
     ("close", "StreamClose", [], NONE, "", ()),
     ("getvalue", "StreamGetvalue", [], STR, "", ()),
