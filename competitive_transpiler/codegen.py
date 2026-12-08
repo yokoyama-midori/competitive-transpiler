@@ -1724,7 +1724,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"{du}::Of<{compatible[0]}>({code})"
         fits = [a for a in dst.arms if fill_holes(src, a) == a]  # 未確定の空リテラル（resolve_type が、arm の型で出力する）
         if len(fits) == 1:
-            return f"{du}::Of<{dst.arms.index(fits[0])}>({code})"
+            arm = fits[0]
+            if isinstance(src, TList) and isinstance(arm, TList) and src != arm:
+                et = self.ct(arm.elem, e, ": union の list の要素")
+                code = f"rt::ConvertList<{et}>({code})"
+            return f"{du}::Of<{dst.arms.index(arm)}>({code})"
         return code
 
     def poly_narrow_code(self, code: str, n: tuple[Type, Type, str]) -> str:
