@@ -451,6 +451,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 if a.name not in SUPPORTED_MODULES:
                     raise CompileError(f"import {a.name} は未対応です（対応しているモジュール: {supported}）", s.lineno)
                 self.native[a.asname or a.name] = a.name
+                if a.asname is None and "." in a.name:
+                    top = a.name.split(".", 1)[0]
+                    self.native[top] = top  # import os.path binds os as well
             return
         if s.level or s.module is None:
             raise CompileError("相対 import は未対応です", s.lineno)
@@ -2819,6 +2822,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         name = path.split(".")[1]
         if any(isinstance(a, ast.Starred) for a in e.args) or (e.keywords and name != "deque"):
             raise CompileError(f"{name} のキーワード引数と星付きの引数は未対応です", e.lineno)
+        if name == "defaultdict" and not e.args and not e.keywords:
+            return TDict(BOTTOM, BOTTOM)  # no factory: a plain dict
         if name == "defaultdict" and len(e.args) == 1 and isinstance(e.args[0], ast.Lambda):
             return TDict(BOTTOM, self.lambda_ty(e.args[0], [], scope), "default")
         if name == "defaultdict" and len(e.args) == 1 and self.native_path(e.args[0], scope) == "collections.deque":

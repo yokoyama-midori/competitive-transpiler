@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import sys as _py_sys
+
 from ..types import BOOL, BOTTOM, BYTES, INT, NONE, STR, TDeque, TIter, TList, TSet, TVTuple
 from .registry import BYTES_KIND, INT_KIND, Kind, LIBS, OPT_INT_KIND, P, STR_KIND
 
 LIBS.module("sys")
+LIBS.const("sys.hexversion", INT, str(_py_sys.hexversion))
 
 TEXT_STREAM = LIBS.opaque_type("text stream", "rt::TextStream", unionable=True)
 

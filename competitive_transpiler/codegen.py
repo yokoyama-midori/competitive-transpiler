@@ -3185,6 +3185,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::DequeFrom<{et}>({self.as_list_code(self.cg(src), self.type_of(src))}, {ml})"
             return f"rt::Deque<{et}>({ml})"
         if name == "defaultdict":
+            if not e.args:
+                return f"{self.ct(t, e, ': defaultdict')}()"  # no factory: a plain dict
             if isinstance(e.args[0], ast.Lambda):
                 # 値の初期値を作る関数は、コピーで捕捉する（辞書が、作った関数の外へ渡されても安全にするため）
                 return f"rt::WithFactory({self.ct(t, e, ': defaultdict')}(1), {self.callable_code(e.args[0], 0, '=', t.val)})"
