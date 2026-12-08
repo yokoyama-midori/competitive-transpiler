@@ -137,6 +137,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.nested_names: dict[int, str] = {}  # 入れ子の関数（id）-> C++ での名前
         self.const_globals: dict[int, tuple[int | float, ast.expr]] = {}  # 定数にするグローバル変数（Var の id）-> （値、代入の右辺）
         self.const_assigns: set[int] = set()  # 定数にするグローバル変数の代入文（id）。モジュールの本体では出力しない
+        self.const_ref_vars: dict[int, int] = {}  # 一時値から 1 回だけ代入されるローカル変数（Var の id）-> 代入文（id）
         self.in_handler = 0  # except の本体の入れ子の深さ（引数のない raise の検査）
         self.break_flags: list[str | None] = []  # 外側のループごとの、break を記録する変数（else がなければ None）
         self.tmp = 0
@@ -256,6 +257,206 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.const_globals[id(v)] = (value, s.value)
             self.const_assigns.add(id(s))
 
+    def find_const_ref_vars(self, shared_names: set[str]) -> dict[int, int]:
+        """Find locals assigned once from a temporary that are only read afterwards.
+
+        Such a variable can be declared at its assignment as `const T&`, avoiding a
+        copy of the handle or value and the hoisted default construction. The map is
+        Var id -> the id of its single assignment.
+        """
+        out: dict[int, int] = {}
+        mutating_natives = {"random.shuffle"}  # runtime functions that take a container by non-const reference
+
+        def shallow(node: ast.AST):
+            """Walk without entering nested functions, lambdas, or classes."""
+            yield node
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                return
+            for child in ast.iter_child_nodes(node):
+                yield from shallow(child)
+
+        def loads(node: ast.AST, name: str) -> bool:
+            return any(isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)
+                       for n in ast.walk(node))
+
+        def nested_uses(stmt: ast.stmt, name: str) -> bool:
+            nodes = [stmt] if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else []
+            nodes += [n for n in ast.walk(stmt)
+                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))]
+            return any(any(isinstance(x, ast.Name) and x.id == name for x in ast.walk(n))
+                       or any(isinstance(x, (ast.Global, ast.Nonlocal)) and name in x.names for x in ast.walk(n))
+                       for n in nodes)
+
+        def passed_to_mutating_call(stmt: ast.stmt, name: str, scope: Scope) -> bool:
+            for n in ast.walk(stmt):
+                if not isinstance(n, ast.Call):
+                    continue
+                if not (any(loads(a, name) for a in n.args) or any(loads(k.value, name) for k in n.keywords)):
+                    continue
+                try:
+                    path = self.inf.native_path(n.func, scope)
+                except Exception:
+                    path = None
+                if path in mutating_natives:
+                    return True
+            return False
+
+        safe_paths = {"len", "print", "repr", "str", "sorted", "sum", "min", "max", "any", "all",
+                      "enumerate", "zip", "list", "tuple", "set", "dict", "reversed", "abs",
+                      "int", "float", "bool", "format", "ord", "chr", "hex", "bin", "oct"}
+
+        def child_bodies(node: ast.AST):
+            for field in ("body", "orelse", "finalbody"):
+                items = getattr(node, field, None)
+                if isinstance(items, list):
+                    yield items
+            for handler in getattr(node, "handlers", []) or []:
+                yield handler.body
+            for case in getattr(node, "cases", []) or []:
+                yield case.body
+
+        def after_statements(stmts: list[ast.stmt], target_id: int) -> tuple[bool, list[ast.stmt]]:
+            """Statements that can execute after the target (a binding inside a loop runs again)."""
+            for i, s in enumerate(stmts):
+                if id(s) == target_id:
+                    return True, list(stmts[i + 1:])
+                if not isinstance(s, (ast.For, ast.AsyncFor, ast.While, ast.If, ast.Try, ast.With,
+                                      ast.AsyncWith, ast.Match)):
+                    continue
+                for b in child_bodies(s):
+                    found, inner = after_statements(b, target_id)
+                    if not found:
+                        continue
+                    later = list(stmts[i + 1:])
+                    if isinstance(s, (ast.For, ast.AsyncFor, ast.While, ast.Try)):
+                        later += [x for bb in child_bodies(s) for x in bb]
+                    elif inner:
+                        later += inner
+                    return True, later
+            return False, []
+
+        def mutates_base(stmt: ast.stmt, name: str, scope: Scope, skip: int | None = None) -> bool:
+            for n in ast.walk(stmt):
+                if skip is not None and id(n) == skip:
+                    continue  # the binding itself re-reads the base each iteration
+                if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del)):
+                    return True
+                if isinstance(n, ast.Call):
+                    if any(loads(a, name) for a in n.args) or any(loads(k.value, name) for k in n.keywords):
+                        try:
+                            path = self.inf.native_path(n.func, scope)
+                        except Exception:
+                            path = None
+                        if (path or "").rsplit(".", 1)[-1] not in safe_paths:
+                            return True
+                    if isinstance(n.func, ast.Attribute) and loads(n.func.value, name):
+                        return True
+                if isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del)) and loads(n.value, name):
+                    return True
+                if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and loads(n.value, name):
+                    return True
+                if isinstance(n, ast.Return) and n.value is not None and loads(n.value, name):
+                    return True
+                if isinstance(n, (ast.Yield, ast.YieldFrom)) and n.value is not None and loads(n.value, name):
+                    return True
+            return False
+
+        def is_rvalue(e: ast.expr) -> bool:
+            if isinstance(e, ast.IfExp):
+                return is_rvalue(e.body) and is_rvalue(e.orelse)
+            if isinstance(e, ast.BoolOp):
+                return all(is_rvalue(v) for v in e.values)
+            if isinstance(e, ast.Constant):
+                return isinstance(e.value, (str, bytes))
+            return isinstance(e, (ast.List, ast.Dict, ast.Set, ast.Tuple, ast.ListComp, ast.DictComp,
+                                  ast.SetComp, ast.Call, ast.BinOp, ast.UnaryOp, ast.Compare, ast.JoinedStr))
+
+        def ref_worthy(t: Type) -> bool:
+            t = unopt(t)
+            if t in (STR, BYTES):
+                return True
+            return isinstance(t, (TList, TDict, TSet, TDeque, TTuple, TVTuple, TClass, TIter))
+
+        def analyze(scope: Scope, body: list[ast.stmt], module: bool) -> None:
+            blocked = {name for s in body for n in ast.walk(s) if isinstance(n, (ast.Global, ast.Nonlocal))
+                       for name in n.names}
+
+            def consider(stmt: ast.Assign, block: list[ast.stmt], index: int) -> None:
+                if not (len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+                    return
+                target = stmt.targets[0]
+                v = self.inf.var_of(target, scope, True)
+                if v is None or id(v) in out or id(v) in self.const_globals:
+                    return
+                if module:
+                    if v.name in shared_names or v.name in blocked:
+                        return
+                elif v.kind != "local":
+                    return
+                if not is_complete(v.ty) or not ref_worthy(v.ty):
+                    return
+
+                def subscript_ok() -> bool:
+                    """`x = base[i]`: safe when base is not mutated while x is alive."""
+                    sub = stmt.value
+                    if not isinstance(sub, ast.Subscript) or not isinstance(sub.value, ast.Name):
+                        return False
+                    bv = self.inf.var_of(sub.value, scope)
+                    if bv is None or not isinstance(unopt(bv.ty), TList):
+                        return False
+                    if module:
+                        if bv.name in shared_names:
+                            return False
+                    elif bv.kind != "local":
+                        return False
+                    if any(nested_uses(s, bv.name) for s in body):
+                        return False
+                    if len([n for s in body for n in shallow(s)
+                            if isinstance(n, ast.Name) and n.id == bv.name
+                            and isinstance(n.ctx, (ast.Store, ast.Del))]) != 1:
+                        return False  # the handle must not be rebound
+                    found, after = after_statements(body, id(stmt))
+                    if not found:
+                        return False
+                    return not any(mutates_base(s, bv.name, scope, id(stmt)) for s in after)
+
+                if not (is_rvalue(stmt.value) or subscript_ok()):
+                    return
+                if any(loads(s, v.name) for s in block[:index]) or loads(stmt.value, v.name):
+                    return
+                stores = [n for s in body for n in shallow(s)
+                          if isinstance(n, ast.Name) and n.id == v.name and isinstance(n.ctx, (ast.Store, ast.Del))]
+                defs = [n for s in body for n in shallow(s)
+                        if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name == v.name]
+                imports = [a for s in body for n in shallow(s) if isinstance(n, (ast.Import, ast.ImportFrom))
+                           for a in n.names if (a.asname or a.name).split(".")[0] == v.name]
+                if any(id(n) != id(target) for n in stores) or defs or imports:
+                    return
+                if any(nested_uses(s, v.name) for s in body):
+                    return
+                if any(passed_to_mutating_call(s, v.name, scope) for s in body):
+                    return
+                later_ids = {id(n) for s in block[index + 1:] for n in ast.walk(s)}
+                if any(isinstance(n, ast.Name) and n.id == v.name and isinstance(n.ctx, ast.Load)
+                       and id(n) not in later_ids for s in body for n in ast.walk(s)):
+                    return  # used outside the block where it is declared
+                out[id(v)] = id(stmt)
+
+            def walk(stmts: list[ast.stmt]) -> None:
+                for i, stmt in enumerate(stmts):
+                    if isinstance(stmt, ast.Assign):
+                        consider(stmt, stmts, i)
+                    for child in child_bodies(stmt):
+                        walk(child)
+
+            walk(body)
+
+        analyze(self.inf.module_scope, list(self.inf.module_stmts), True)
+        for fi in self.inf.funcs.values():
+            if fi.scope is not None:
+                analyze(fi.scope, fi.node.body, False)
+        return out
+
     def cname(self, v: Var) -> str:
         if v.cname in self.inf.classes:  # クラスと同じ名前の変数: 型の名前（std::shared_ptr<クラス>）を隠さないように、別の名前にする
             return v.cname + "_"
@@ -339,8 +540,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         )
         live = self.live_names(list(inf.tree.body))  # 関数とクラスの中を含む、全体
         self.find_const_globals()
+        self.const_ref_vars = self.find_const_ref_vars(shared_names)
         for v in inf.module_scope.all_vars():
             if self.dead_only(v, live):
+                continue
+            if id(v) in self.const_ref_vars:
                 continue
             ct = self.ct(v.ty, None, f": グローバル変数 {v.name}")
             const = self.const_globals.get(id(v))
@@ -461,7 +665,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         guard_names = {n.id for stmt in guards for n in ast.walk(stmt) if isinstance(n, ast.Name)}
         deferred: list[str] = []
         for v in fi.scope.all_vars():
-            if v.kind == "local" and not self.dead_only(v, live):
+            if v.kind == "local" and not self.dead_only(v, live) and id(v) not in self.const_ref_vars:
                 declaration = f"{self.ct(v.ty, fi.node, f': 関数 {fi.name} の変数 {v.name}')} {self.cname(v)}{{}};"
                 if guards and v.name not in guard_names and isinstance(v.ty, (TList, TDict, TSet)) and not isinstance(v.ty, TArray):
                     deferred.append(declaration)
@@ -619,6 +823,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return None
 
     def st_Assign(self, s: ast.Assign) -> None:
+        if len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
+            v = self.lookup(s.targets[0], store=True)
+            if self.const_ref_vars.get(id(v)) == id(s):
+                ct = self.ct(v.ty, s, f": 変数 {v.name}")
+                self.em.emit(f"{ct} const& {self.cname(v)} = {self.cg(s.value, v.ty)};")
+                return
         if len(s.targets) == 1:
             t = s.targets[0]
             exp = self.target_type(t)
@@ -917,6 +1127,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 for el, fname in zip(target.elts, ci.nt_fields):  # type: ignore[arg-type]
                     self.assign_value(el, f"{tmp}->{self.field_name(fname)}", ci.fields[fname].ty, node, raw=True)
                 return
+            if any(isinstance(el, ast.Starred) for el in target.elts):
+                # Unpacking a star target needs indexing and slicing: materialize
+                # tuples and sets as lists first.
+                if isinstance(vt, TTuple) and vt.elems and all(e == vt.elems[0] for e in vt.elems):
+                    value = f"rt::AsList({value})"
+                    vt = TList(vt.elems[0])
+                elif isinstance(vt, (TVTuple, TSet)) and not isinstance(vt, TTuple):
+                    value = f"rt::AsList({value})"
+                    vt = TList(vt.elem)
             tmp = self.new_tmp("u")
             self.em.emit(f"auto {tmp} = {value};")
             n = len(target.elts)
@@ -2009,6 +2228,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         t = self.resolve_type(self.type_of(e), expected, e)
         if isinstance(t, TVTuple):  # 渡す先が tuple[T, ...] のとき: 自身の型で作る（cg が、tuple[T, ...] へ作り直す）
             t = self.type_of(e)
+        if isinstance(t, TVTuple):
+            # A starred element makes the length dynamic: build a list first.
+            et = self.ct(t.elem, e, ": タプルの要素型")
+            parts = []
+            for x in e.elts:
+                if isinstance(x, ast.Starred):
+                    src = self.as_list_code(self.cg(x.value), self.type_of(x.value))
+                    parts.append(f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back(({et})(v_)); }}")
+                else:
+                    parts.append(f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));")
+            return "([&]() { rt::List<" + et + "> r_; " + " ".join(parts) + f" return rt::VTupleOf<{et}>(r_); }})()"
         if not isinstance(t, TTuple):
             raise CompileError("内部エラー: タプル式の型", e.lineno)
         ctn = self.ct(t, e)
@@ -2350,6 +2580,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             overrides[id(seq_node)] = seq_name
 
         count = self.inf.star_arg_counts.get(id(e))
+        if count is not None and isinstance(unopt(self.type_of(star.value)), TTuple):
+            count = None  # a fixed-length tuple was expanded statically (the type was unresolved earlier)
         if count is not None:
             minimum, exact = count
             sequence = overrides[id(seq_node)] if seq_node is not None else overrides[id(star.value)]
@@ -2539,7 +2771,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if n in ("startswith", "endswith", "find", "rfind", "count"):
                 fn = {"startswith": "StrStartsWith", "endswith": "StrEndsWith", "find": "StrFind",
                       "rfind": "StrRFind", "count": "StrCount"}[n]
-                return f"rt::{fn}({r}, {c[1]}, std::nullopt, std::nullopt)"
+                start = f"std::optional<int64_t>({c[2]})" if len(c) > 2 else "std::nullopt"
+                end = f"std::optional<int64_t>({c[3]})" if len(c) > 3 else "std::nullopt"
+                return f"rt::{fn}({r}, {c[1]}, {start}, {end})"
             if n == "replace":
                 return f"rt::Bytes(rt::ReplaceN({r}, {c[1]}, {c[2]}, {c[3] if len(a) > 2 else 'INT64_C(-1)'}))"
             if n in ("upper", "lower"):
