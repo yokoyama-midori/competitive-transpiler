@@ -11,7 +11,8 @@ is covered by the Library Checker verification workflow.
 
 The benchmark alternates the two binaries in every pair so that a slow drift on
 the runner affects both equally. For each case it reports the median ratio
-current / baseline; the overall ratio is the geometric mean of the case ratios.
+baseline / current (greater than 1 means current is faster); the overall ratio
+is the geometric mean of the case ratios.
 
 Summarize the per-job results with:
     python3 tests/librarychecker/bench.py --summarize <directory with summary-*.json>
@@ -32,6 +33,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from environment import collect as collect_environment
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SOLUTIONS = HERE / "solutions"
@@ -42,6 +45,17 @@ CXX = os.environ.get("CXX", "g++")
 CASE_RE = re.compile(r"(.+)_(\d+)$")
 
 
+def case_ratio(case: dict) -> float | None:
+    """Return baseline/current for a case, recomputing it from the medians."""
+    current = case.get("current_median")
+    baseline = case.get("baseline_median")
+    if (isinstance(current, (int, float)) and not isinstance(current, bool)
+            and isinstance(baseline, (int, float)) and not isinstance(baseline, bool)
+            and current > 0):
+        return baseline / current
+    return case.get("ratio")
+
+
 @dataclass
 class ProblemResult:
     name: str
@@ -50,7 +64,8 @@ class ProblemResult:
 
     @property
     def ratio(self) -> float | None:
-        ratios = [c["ratio"] for c in self.cases if c.get("ratio") is not None]
+        """Median baseline/current speedup over comparable cases (>1 is faster)."""
+        ratios = [ratio for case in self.cases if (ratio := case_ratio(case)) is not None]
         return statistics.median(ratios) if ratios else None
 
 
@@ -230,7 +245,7 @@ def bench_problem(problem: str, cases: list[str], args: argparse.Namespace) -> P
                 baseline_times = measure(baseline, case_input, args.pairs, timeout)
                 current_median = statistics.median(current_times)
                 baseline_median = statistics.median(baseline_times)
-                ratio = current_median / baseline_median if baseline_median > 0 else math.inf
+                ratio = baseline_median / current_median if current_median > 0 else math.inf
                 entry = {
                     "name": case,
                     "current": current_times,
@@ -273,37 +288,72 @@ def geometric_mean(values: list[float]) -> float | None:
 def summarize(root: Path) -> int:
     results: list[ProblemResult] = []
     errors: list[str] = []
+    environments: dict[str, int] = {}
     for path in sorted(root.rglob("summary-*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         for item in data.get("results", []):
             result = ProblemResult(item["name"], item.get("cases", []), item.get("error", ""))
             results.append(result)
+        environment = data.get("environment")
+        if isinstance(environment, dict):
+            key = json.dumps(environment, sort_keys=True, ensure_ascii=False)
+            environments[key] = environments.get(key, 0) + 1
         errors.extend(data.get("errors", []))
+    if not environments:
+        for path in sorted(root.rglob("environment*.json")):
+            try:
+                environment = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            key = json.dumps(environment, sort_keys=True, ensure_ascii=False)
+            environments[key] = environments.get(key, 0) + 1
     if not results:
         print("bench の結果がありません", file=sys.stderr)
         return 1
-    ratios = [c["ratio"] for r in results for c in r.cases if c.get("ratio") is not None]
+    ratios = [ratio for r in results for case in r.cases
+              if (ratio := case_ratio(case)) is not None]
     overall = geometric_mean(ratios)
     print("## Library Checker bench")
     print()
     print(f"- 問題数: {len(results)}")
     print(f"- 比較したケース数: {len(ratios)}")
     if overall is not None:
-        print(f"- 全体の比（current / baseline、ケース比の幾何平均）: **{overall:.3f}**")
+        print(f"- 全体の比（baseline / current、ケース比の幾何平均、>1 で高速化）: **{overall:.2f}x**")
     case_errors = [(r.name, c) for r in results for c in r.cases if c.get("error")]
     if errors:
         print(f"- エラー: {len(errors)}")
     if case_errors:
         print(f"- ケースのエラー: {len(case_errors)}")
     print()
+    if environments:
+        print("### 実行環境")
+        print()
+        print("| ジョブ数 | ランナー | 仮想マシン | CPU | vCPU | OS | g++ |")
+        print("|---:|---|---|---|---:|---|---|")
+        for key, count in sorted(environments.items(), key=lambda item: item[1], reverse=True):
+            environment = json.loads(key)
+            runner = environment.get("provider") or "—"
+            info = environment.get("runner") or {}
+            if info.get("image"):
+                runner += f", {info['image']}"
+            if info.get("image_version"):
+                runner += f" ({info['image_version']})"
+            cpu = environment.get("cpu") or {}
+            hardware = environment.get("hardware") or {}
+            vm = ", ".join(filter(None, (hardware.get("sys_vendor"), hardware.get("product_name")))) or "—"
+            print(f"| {count} | {runner} | {vm} | {cpu.get('model') or '—'} "
+                  f"| {cpu.get('logical_cpus') or '—'} | {environment.get('os') or '—'} "
+                  f"| {environment.get('gcc') or '—'} |")
+        print()
     rows = [r for r in results if r.ratio is not None]
-    rows.sort(key=lambda r: r.ratio, reverse=True)
-    print("### 遅くなった問題（上位20）")
+    rows.sort(key=lambda r: r.ratio)
+    print("### 問題ごとの比（baseline / current、比の小さい順）")
     print()
     print("| 問題 | 比 | ケース数 |")
     print("|---|---:|---:|")
-    for result in rows[:20]:
-        print(f"| `{result.name}` | {result.ratio:.3f} | {len(result.cases)} |")
+    for result in rows:
+        comparable = sum(1 for c in result.cases if case_ratio(c) is not None)
+        print(f"| `{result.name}` | {result.ratio:.2f}x | {comparable} |")
     print()
     failed = [r for r in results if r.error]
     if failed:
@@ -325,7 +375,12 @@ def summarize(root: Path) -> int:
 
 def write_summary(path: Path, results: list[ProblemResult], errors: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        environment = collect_environment()
+    except Exception:
+        environment = {}
     path.write_text(json.dumps({
+        "environment": environment,
         "results": [{
             "name": r.name,
             "cases": r.cases,
@@ -396,14 +451,15 @@ def main() -> int:
         elif result.ratio is None:
             print(f"  比較できません（{len(result.cases)} ケース）", flush=True)
         else:
-            print(f"  比 {result.ratio:.3f}（{len(result.cases)} ケース）", flush=True)
+            print(f"  比 {result.ratio:.2f}x（{len(result.cases)} ケース）", flush=True)
         results.append(result)
 
     if args.summary:
         write_summary(args.summary, results, [f"{r.name}: {r.error}" for r in results if r.error])
-    ratios = [c["ratio"] for r in results for c in r.cases if c.get("ratio") is not None]
+    ratios = [ratio for r in results for case in r.cases
+              if (ratio := case_ratio(case)) is not None]
     overall = geometric_mean(ratios)
-    print(f"全体の比: {overall:.3f}" if overall is not None else "比較できたケースがありません")
+    print(f"全体の比: {overall:.2f}x" if overall is not None else "比較できたケースがありません")
     return 0 if all(not r.error for r in results) else 1
 
 
