@@ -3082,7 +3082,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {n}" for n in names)
             extra = "".join(f", {n}" for n in names)
-            return f"[]({decl}) {{ rt::Print(rt::Stdout(), rt::Str(\" \"), rt::Str(\"\\n\"){extra}); }}"
+            return (f"[]({decl}) {{ rt::Print(rt::Stdout(), rt::Str(\" \"), rt::Str(\"\\n\"){extra}); "
+                    f"return rt::NoneType{{}}; }}")
         if f.id == "exit" and self.inf.func_of(f.id, self.scope) is None:
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {n}" for n in names)
