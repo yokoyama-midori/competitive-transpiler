@@ -18,7 +18,7 @@ LIBS.module("builtins.open", runtime=("47_file",))
 
 FILE = LIBS.opaque_type("file", "rt::File", unionable=True)
 FILE_ARG = Kind("str か int（ファイル記述子）", lambda t: t == STR or is_intlike(t),
-                lambda gen, e, code, t: code if t == STR else gen.as_int(code, t))
+                lambda gen, e, code, t: code if t == STR else INT_KIND.emit(gen, e, code, t))
 LINES_KIND = Kind(
     "str の反復できる値",
     lambda t: t == BOTTOM or (isinstance(t, (TList, TSet, TDeque, TVTuple, TIter)) and t.elem in (STR, BOTTOM)),
