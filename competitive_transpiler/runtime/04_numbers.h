@@ -111,6 +111,12 @@ inline double FloatDiv(double a, double b) {
   return a / b;
 }
 
+inline double FloatPow(double base, double exp) {
+  if (base == 0.0 && exp < 0.0)
+    Fatal("ZeroDivisionError", "0.0 cannot be raised to a negative power");
+  return std::pow(base, exp);
+}
+
 inline int64_t IntPow(int64_t base, int64_t exp) {
   if (exp < 0) {
     Fatal("ValueError",

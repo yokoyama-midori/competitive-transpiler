@@ -1990,6 +1990,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def build(c: list[str]) -> str:
             def inner(lcode: str, rcode: str) -> str:
                 (lc, lt2), (rc, rt2) = convert(lcode, lt), convert(rcode, rt)
+                if (isinstance(e.op, ast.Pow) and res == FLOAT
+                        and is_intlike(lt2) and is_intlike(rt2)):
+                    return f"rt::FloatPow({self.as_double(lc)}, {self.as_double(rc)})"
                 return self.binop(e.op, lc, lt2, rc, rt2)
 
             return self.opt_binop(SYMBOLS.get(type(e.op), "?"), c[0], lt0, c[1], rt0, inner)
@@ -2050,7 +2053,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(op, ast.Pow):
             if both_int:
                 return f"rt::IntPow((rt::Int)({l}), (rt::Int)({r}))"
-            return f"std::pow({self.as_double(l)}, {self.as_double(r)})"
+            return f"rt::FloatPow({self.as_double(l)}, {self.as_double(r)})"
         if isinstance(op, (ast.BitAnd, ast.BitOr, ast.BitXor)):
             sym = {ast.BitAnd: "&", ast.BitOr: "|", ast.BitXor: "^"}[type(op)]
             if lt == BOOL and rt == BOOL:
@@ -3349,9 +3352,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             both_int = is_intlike(lt) and is_intlike(rt)
 
             def build_pow(c: list[str]) -> str:
-                if both_int:
+                if both_int and self.type_of(e) != FLOAT:
                     return f"rt::IntPow((rt::Int)({c[0]}), (rt::Int)({c[1]}))"
-                return f"std::pow({self.as_double(c[0])}, {self.as_double(c[1])})"
+                return f"rt::FloatPow({self.as_double(c[0])}, {self.as_double(c[1])})"
 
             return self.ordered(list(a), [cgv(x) for x in a], build_pow)
         if name in ("int", "float") and len(a) == 1 and (name, self.type_v(a[0])) in LIBS.unaries:  # int(Decimal) など
@@ -3464,6 +3467,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "hash":
             return f"rt::HashOf({self.cg(a[0])})"
         if name == "iter":
+            if len(a) == 2:
+                et = self.type_of(e).elem
+                return (f"rt::IterUntil<{self.ct(et, e, ': iter')}>("
+                        f"{self.callable_code(a[0], 0)}, {self.cg(a[1], et)})")
             if isinstance(self.type_v(a[0]), TIter):
                 return cgv(a[0])
             return f"rt::IterOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"

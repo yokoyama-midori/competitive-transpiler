@@ -43,6 +43,15 @@ from .types import (
 INT64_MAX = 2**63 - 1
 
 
+def is_negative_int_literal(e: ast.expr) -> bool:
+    """True for a negative integer literal (-1 is parsed as UnaryOp(USub, 1))."""
+    if isinstance(e, ast.Constant) and type(e.value) is int:
+        return e.value < 0
+    return (isinstance(e, ast.UnaryOp) and isinstance(e.op, ast.USub)
+            and isinstance(e.operand, ast.Constant) and type(e.operand.value) is int
+            and e.operand.value > 0)
+
+
 
 
 def is_typevar_decl(s: ast.stmt) -> bool:
@@ -1585,6 +1594,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def ty_BinOp(self, e: ast.BinOp, scope: Scope) -> Type:
         lt = self.ty(e.left, scope)
         rt = self.ty(e.right, scope)
+        if isinstance(e.op, ast.Pow) and is_intlike(lt) and is_intlike(rt) and is_negative_int_literal(e.right):
+            return FLOAT  # Python returns a float for a negative exponent
         if self.final and (lt == NONE or rt == NONE) and not (isinstance(e.op, ast.Mod) and lt == STR):
             other = rt if lt == NONE else lt
             if other != BOTTOM and not isinstance(unopt(other), (TClass, TUnion)) and not LIBS.involves(lt, rt):
@@ -2994,7 +3005,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def call_native(self, path: str, e: ast.Call, scope: Scope) -> Type:
         if path == "atexit.register":
             return self.type_exit_callback(e, scope)
-        if self.union_seen and path != "builtins.input" and path not in self.UNION_OK_NATIVES and any(  # ユニオン型の値は、標準ライブラリの関数には、渡せない（型を決められない）
+        if self.union_seen and path not in ("builtins.input", "collections.defaultdict") and path not in self.UNION_OK_NATIVES and any(  # ユニオン型の値は、標準ライブラリの関数には、渡せない（型を決められない）
                 self.has_union(self.ty(a, scope)) for a in list(e.args) + [k.value for k in e.keywords]):
             raise CompileError(f"ユニオン型の値を、{path} に渡すことは未対応です", e.lineno)
         if path in self.COMPARING_NATIVES and e.args:  # 要素を、ランタイムの中の `<` で比べる関数: クラスの要素は、__lt__ を使う（呼ばれるメソッドにする）
@@ -3289,6 +3300,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError("pow のキーワード引数と星付きの引数は未対応です", e.lineno)
         if len(e.args) == 2:
             lt, rt = self.tyv(e.args[0], scope), self.tyv(e.args[1], scope)
+            if is_intlike(lt) and is_intlike(rt) and is_negative_int_literal(e.args[1]):
+                return FLOAT
             return self.binop_ty(ast.Pow(), lt, rt, e)
         if len(e.args) != 3:
             raise CompileError("pow の引数は 2 個または 3 個です", e.lineno)
@@ -3759,6 +3772,22 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return self.class_reference_type(self.ty(e.args[0], scope), e)
 
     def bi_iter(self, e: ast.Call, scope: Scope) -> Type:
+        if len(e.args) == 2 and not e.keywords:
+            f = e.args[0]
+            self.ty(e.args[1], scope)
+            if (isinstance(f, ast.Name) and self.var_of(f, scope) is None
+                    and self.func_of(f.id, scope) is None and f.id == "input"):
+                return TIter(STR)
+            if isinstance(f, ast.Lambda):
+                return TIter(self.lambda_ty(f, [], scope))
+            ft = self.ty(f, scope)
+            if isinstance(ft, TFunc):
+                if ft.params is None or len(ft.params) != 0:
+                    raise CompileError("iter の 2 引数形式の関数は、引数なしで呼べる必要があります", e.lineno)
+                if ft.ret == BOTTOM:
+                    raise CompileError("iter の 2 引数形式の関数の戻り値の型を決定できません", e.lineno)
+                return TIter(ft.ret)
+            raise CompileError("iter の 2 引数形式は、引数なしで呼べる関数のみ対応しています", e.lineno)
         self.args_exact(e, 1, "iter")
         t = self.tyv(e.args[0], scope)
         if t == BOTTOM:

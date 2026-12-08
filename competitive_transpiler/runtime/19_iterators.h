@@ -161,6 +161,17 @@ Iter<T> IterOf(const List<T>& list) {
                                                      list.vec().end()));
 }
 
+// iter(callable, sentinel): call the function until it returns the sentinel.
+template <typename T, typename F>
+Iter<T> IterUntil(F f, const T& sentinel) {
+  return Iter<T>::FromPull(
+      [f = std::move(f), sentinel]() -> std::optional<typename Iter<T>::Slot> {
+        T value = f();
+        if (value == sentinel) return std::nullopt;
+        return static_cast<typename Iter<T>::Slot>(value);
+      });
+}
+
 // An iterator is always truthy, even when exhausted (as in CPython).
 template <typename T>
 bool Truth(const Iter<T>&) {
