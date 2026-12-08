@@ -5,14 +5,16 @@ Usage:
 
 For every problem, bench_cases.json lists the cases to measure. The cases are
 generated from the Library Checker problem sources (only these cases, not the
-whole test set), the current and baseline transpilers build the solutions, and
-the two binaries run in alternating pairs. Outputs are discarded: correctness
-is covered by the Library Checker verification workflow.
+whole test set). The current transpiler is always measured; the baseline
+transpiler and PyPy are measured only when requested. The variants run
+round-robin (ABAB for two, ABC/BCA/CAB for three) so that a slow drift on the
+runner affects all of them equally. Outputs are discarded: correctness is
+covered by the Library Checker verification workflow.
 
-The benchmark alternates the two binaries in every pair so that a slow drift on
-the runner affects both equally. For each case it reports the median ratio
-baseline / current (greater than 1 means current is faster); the overall ratio
-is the geometric mean of the case ratios.
+For each case the median baseline / current ratio is reported when baseline is
+enabled (greater than 1 means current is faster); the overall ratio is the
+geometric mean of the case ratios. Without baseline, the summary shows absolute
+current and PyPy times.
 
 Summarize the per-job results with:
     python3 tests/librarychecker/bench.py --summarize <directory with summary-*.json>
@@ -67,6 +69,18 @@ class ProblemResult:
         """Median baseline/current speedup over comparable cases (>1 is faster)."""
         ratios = [ratio for case in self.cases if (ratio := case_ratio(case)) is not None]
         return statistics.median(ratios) if ratios else None
+
+    @property
+    def current_median(self) -> float | None:
+        values = [c["current_median"] for c in self.cases
+                  if isinstance(c.get("current_median"), (int, float))]
+        return statistics.median(values) if values else None
+
+    @property
+    def pypy_median(self) -> float | None:
+        values = [c["pypy_median"] for c in self.cases
+                  if isinstance(c.get("pypy_median"), (int, float))]
+        return statistics.median(values) if values else None
 
 
 def load_cases(path: Path) -> dict[str, list[str]]:
@@ -202,11 +216,6 @@ def run_once(binary: Path, case_input: Path, timeout: float) -> float:
     return elapsed
 
 
-def measure(binary: Path, case_input: Path, pairs: int, timeout: float) -> list[float]:
-    run_once(binary, case_input, timeout)  # warm the file cache and the CPU
-    return [run_once(binary, case_input, timeout) for _ in range(pairs)]
-
-
 def run_pypy(command: str, solution: Path, case_input: Path, timeout: float) -> float:
     """Run the Python solution with PyPy on one input and return the wall time."""
     env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
@@ -221,10 +230,16 @@ def run_pypy(command: str, solution: Path, case_input: Path, timeout: float) -> 
     return elapsed
 
 
-def measure_pypy(command: str, solution: Path, case_input: Path, pairs: int,
-                 timeout: float) -> list[float]:
-    run_pypy(command, solution, case_input, timeout)  # warm the file cache
-    return [run_pypy(command, solution, case_input, timeout) for _ in range(pairs)]
+def variant_order(variants: list[str], round_index: int) -> list[str]:
+    """Return the execution order for one round.
+
+    Two variants alternate (ABAB...). With three or more, rotate the start so
+    that every variant occupies every position once.
+    """
+    if len(variants) <= 2:
+        return variants[:]
+    shift = round_index % len(variants)
+    return variants[shift:] + variants[:shift]
 
 
 def bench_problem(problem: str, cases: list[str], args: argparse.Namespace) -> ProblemResult:
@@ -237,37 +252,64 @@ def bench_problem(problem: str, cases: list[str], args: argparse.Namespace) -> P
         work = args.build_dir / problem
         src, common = prepare_problem(problem_dir, work, args.lc_root)
         current = build_solution(problem, work / "current", ROOT, args.build_timeout)
-        baseline = build_solution(problem, work / "baseline", args.baseline_root, args.build_timeout)
+        baseline = None
+        if args.baseline_root is not None:
+            baseline = build_solution(problem, work / "baseline", args.baseline_root,
+                                      args.build_timeout)
+        pypy_solution = SOLUTIONS / f"{problem}.py" if args.pypy else None
+        variants = ["current"]
+        if baseline is not None:
+            variants.append("baseline")
+        if pypy_solution is not None:
+            variants.append("pypy")
         for case in cases:
             try:
                 case_input = generate_case(src, common, case, work, args.gen_timeout)
-                current_times = measure(current, case_input, args.pairs, timeout)
-                baseline_times = measure(baseline, case_input, args.pairs, timeout)
-                current_median = statistics.median(current_times)
-                baseline_median = statistics.median(baseline_times)
-                ratio = baseline_median / current_median if current_median > 0 else math.inf
+                times = {name: [] for name in variants}
+                pypy_error = ""
+                for round_index in range(args.pairs):
+                    for name in variant_order(variants, round_index):
+                        if name == "pypy" and pypy_error:
+                            continue
+                        try:
+                            if name == "pypy":
+                                elapsed = run_pypy(args.pypy_cmd, pypy_solution,
+                                                   case_input, timeout)
+                            elif name == "baseline":
+                                elapsed = run_once(baseline, case_input, timeout)
+                            else:
+                                elapsed = run_once(current, case_input, timeout)
+                            times[name].append(elapsed)
+                        except subprocess.TimeoutExpired:
+                            if name == "pypy":
+                                pypy_error = f"timeout（{timeout:g} 秒）"
+                            else:
+                                raise
+                        except (OSError, RuntimeError) as e:
+                            if name == "pypy":
+                                pypy_error = f"{type(e).__name__}: {e}"
+                            else:
+                                raise
+                current_times = times["current"]
                 entry = {
                     "name": case,
                     "current": current_times,
-                    "baseline": baseline_times,
-                    "current_median": current_median,
-                    "baseline_median": baseline_median,
-                    "ratio": ratio,
+                    "current_median": statistics.median(current_times),
                 }
-                if args.pypy:
-                    try:
-                        pypy_times = measure_pypy(args.pypy_cmd, SOLUTIONS / f"{problem}.py",
-                                                  case_input, args.pairs, timeout)
-                        entry["pypy"] = pypy_times
+                if baseline is not None:
+                    baseline_times = times["baseline"]
+                    entry["baseline"] = baseline_times
+                    entry["baseline_median"] = statistics.median(baseline_times)
+                    entry["ratio"] = (entry["baseline_median"] / entry["current_median"]
+                                      if entry["current_median"] > 0 else math.inf)
+                if pypy_solution is not None:
+                    pypy_times = times["pypy"]
+                    entry["pypy"] = pypy_times
+                    if pypy_error:
+                        entry["pypy_median"] = None
+                        entry["pypy_error"] = pypy_error
+                    else:
                         entry["pypy_median"] = statistics.median(pypy_times)
-                    except subprocess.TimeoutExpired:
-                        entry["pypy"] = []
-                        entry["pypy_median"] = None
-                        entry["pypy_error"] = f"timeout（{timeout:g} 秒）"
-                    except (OSError, RuntimeError) as e:
-                        entry["pypy"] = []
-                        entry["pypy_median"] = None
-                        entry["pypy_error"] = f"{type(e).__name__}: {e}"
                 result.cases.append(entry)
             except subprocess.TimeoutExpired:
                 result.cases.append({"name": case, "error": f"timeout（{timeout:g} 秒）"})
@@ -312,18 +354,26 @@ def summarize(root: Path) -> int:
         return 1
     ratios = [ratio for r in results for case in r.cases
               if (ratio := case_ratio(case)) is not None]
+    measured = sum(1 for r in results for case in r.cases
+                   if isinstance(case.get("current_median"), (int, float)))
     overall = geometric_mean(ratios)
     print("## Library Checker bench")
     print()
     print(f"- 問題数: {len(results)}")
-    print(f"- 比較したケース数: {len(ratios)}")
     if overall is not None:
+        print(f"- 比較したケース数: {len(ratios)}")
         print(f"- 全体の比（baseline / current、ケース比の幾何平均、>1 で高速化）: **{overall:.2f}x**")
+    else:
+        print(f"- 計測したケース数: {measured}")
+        print("- baseline 比較なし")
     case_errors = [(r.name, c) for r in results for c in r.cases if c.get("error")]
+    pypy_errors = [(r.name, c) for r in results for c in r.cases if c.get("pypy_error")]
     if errors:
         print(f"- エラー: {len(errors)}")
     if case_errors:
         print(f"- ケースのエラー: {len(case_errors)}")
+    if pypy_errors:
+        print(f"- PyPy のエラー: {len(pypy_errors)}")
     print()
     if environments:
         print("### 実行環境")
@@ -345,15 +395,39 @@ def summarize(root: Path) -> int:
                   f"| {cpu.get('logical_cpus') or '—'} | {environment.get('os') or '—'} "
                   f"| {environment.get('gcc') or '—'} |")
         print()
-    rows = [r for r in results if r.ratio is not None]
-    rows.sort(key=lambda r: r.ratio)
-    print("### 問題ごとの比（baseline / current、比の小さい順）")
-    print()
-    print("| 問題 | 比 | ケース数 |")
-    print("|---|---:|---:|")
-    for result in rows:
-        comparable = sum(1 for c in result.cases if case_ratio(c) is not None)
-        print(f"| `{result.name}` | {result.ratio:.2f}x | {comparable} |")
+    baseline_rows = [r for r in results if r.ratio is not None]
+    current_rows = [r for r in results if r.current_median is not None]
+    has_pypy = any(r.pypy_median is not None for r in results)
+    if baseline_rows:
+        baseline_rows.sort(key=lambda r: r.ratio)
+        print("### 問題ごとの比（baseline / current、比の小さい順）")
+        print()
+        print("| 問題 | 比 | ケース数 |")
+        print("|---|---:|---:|")
+        for result in baseline_rows:
+            comparable = sum(1 for c in result.cases if case_ratio(c) is not None)
+            print(f"| `{result.name}` | {result.ratio:.2f}x | {comparable} |")
+    elif not has_pypy:
+        current_rows.sort(key=lambda r: r.current_median, reverse=True)
+        print("### 問題ごとの実行時間（current の遅い順、秒）")
+        print()
+        print("| 問題 | current | ケース数 |")
+        print("|---|---:|---:|")
+        for result in current_rows:
+            print(f"| `{result.name}` | {result.current_median:.3f} "
+                  f"| {len(result.cases)} |")
+    if has_pypy:
+        current_rows.sort(key=lambda r: r.current_median, reverse=True)
+        print("### PyPy 比較（current の遅い順、秒）")
+        print()
+        print("| 問題 | current | PyPy | PyPy / current | ケース数 |")
+        print("|---|---:|---:|---:|---:|")
+        for result in current_rows:
+            pypy = result.pypy_median
+            ratio = f"{pypy / result.current_median:.2f}x" if pypy is not None else "—"
+            pypy_text = f"{pypy:.3f}" if pypy is not None else "—"
+            print(f"| `{result.name}` | {result.current_median:.3f} "
+                  f"| {pypy_text} | {ratio} | {len(result.cases)} |")
     print()
     failed = [r for r in results if r.error]
     if failed:
@@ -370,6 +444,13 @@ def summarize(root: Path) -> int:
         print("|---|---|---|")
         for problem, case in case_errors[:30]:
             print(f"| `{problem}` | `{case['name']}` | {case['error']} |")
+    if pypy_errors:
+        print("### PyPy で失敗したケース")
+        print()
+        print("| 問題 | ケース | エラー |")
+        print("|---|---|---|")
+        for problem, case in pypy_errors[:30]:
+            print(f"| `{problem}` | `{case['name']}` | {case['pypy_error']} |")
     return 0 if not failed else 1
 
 
@@ -392,12 +473,12 @@ def write_summary(path: Path, results: list[ProblemResult], errors: list[str]) -
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Library Checker の生成 C++ を、選んだケースで current と baseline 比較する")
+        description="Library Checker の生成 C++ を、選んだケースで計測する")
     parser.add_argument("problems", nargs="*", help="対象の問題名（省略するとケース表の全件）")
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES,
                         help=f"問題ごとのケース表（既定: {DEFAULT_CASES.name}）")
     parser.add_argument("--baseline-root", type=Path,
-                        help="比較対象の変換器のルート（--summarize 以外では必須）")
+                        help="比較対象の変換器のルート（省略すると current のみ）")
     parser.add_argument("--lc-root", type=Path,
                         help="library-checker-problems のルート（--summarize 以外では必須）")
     parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
@@ -414,11 +495,11 @@ def main() -> int:
 
     if args.summarize is not None:
         return summarize(args.summarize)
-    if args.baseline_root is None or args.lc_root is None:
-        parser.error("--baseline-root と --lc-root が必要です")
+    if args.lc_root is None:
+        parser.error("--lc-root が必要です")
     if args.pairs <= 0:
         parser.error("--pairs must be positive")
-    if not args.baseline_root.is_dir():
+    if args.baseline_root is not None and not args.baseline_root.is_dir():
         parser.error(f"--baseline-root がありません: {args.baseline_root}")
     if not args.lc_root.is_dir():
         parser.error(f"--lc-root がありません: {args.lc_root}")
@@ -448,10 +529,16 @@ def main() -> int:
         result = bench_problem(problem, cases[problem], args)
         if result.error:
             print(f"  エラー: {result.error}", flush=True)
-        elif result.ratio is None:
-            print(f"  比較できません（{len(result.cases)} ケース）", flush=True)
-        else:
+        elif result.ratio is not None:
             print(f"  比 {result.ratio:.2f}x（{len(result.cases)} ケース）", flush=True)
+        elif result.current_median is not None:
+            extra = ""
+            if result.pypy_median is not None:
+                extra = f", PyPy {result.pypy_median:.3f}s"
+            print(f"  current {result.current_median:.3f}s{extra}"
+                  f"（{len(result.cases)} ケース）", flush=True)
+        else:
+            print(f"  比較できません（{len(result.cases)} ケース）", flush=True)
         results.append(result)
 
     if args.summary:
@@ -459,7 +546,12 @@ def main() -> int:
     ratios = [ratio for r in results for case in r.cases
               if (ratio := case_ratio(case)) is not None]
     overall = geometric_mean(ratios)
-    print(f"全体の比: {overall:.2f}x" if overall is not None else "比較できたケースがありません")
+    if overall is not None:
+        print(f"全体の比: {overall:.2f}x")
+    elif any(r.current_median is not None for r in results):
+        print("baseline 比較なし（current のみ）")
+    else:
+        print("比較できたケースがありません")
     return 0 if all(not r.error for r in results) else 1
 
 

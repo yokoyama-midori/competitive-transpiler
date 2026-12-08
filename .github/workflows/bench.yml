@@ -1,25 +1,30 @@
 name: Bench
 
-# 手動で実行する。全問題（または指定した問題）について、bench_cases.json の
-# 3ケースを current と baseline で交互に測り、性能の回帰を調べる。
-# 正しさの検証は Library Checker ワークフロー（全ケース）が担当する。
+# Manual workflow. Measure the three cases from bench_cases.json for all
+# problems (or the specified problems) with the current build. The baseline and
+# PyPy comparisons are optional. Correctness is covered by the Library Checker
+# workflow, which runs every case.
 on:
   workflow_dispatch:
     inputs:
       problems:
-        description: "対象の問題名（空白区切り。空なら全件）"
+        description: "Problems to measure, separated by spaces (empty means all)"
         required: false
         default: ""
       baseline_ref:
-        description: "比較対象の Git revision"
+        description: "Git revision to compare against when baseline comparison is enabled"
         required: false
         default: "main"
       pairs:
-        description: "ケースごとの A/B ペア数"
+        description: "Number of measurement rounds per case"
         required: false
         default: "3"
+      compare_baseline:
+        description: "Also compare against the baseline revision"
+        type: boolean
+        default: true
       compare_pypy:
-        description: "同じケースを PyPy でも測る"
+        description: "Also measure the same cases with PyPy"
         type: boolean
         default: false
 
@@ -38,6 +43,9 @@ jobs:
         env:
           PROBLEMS: ${{ inputs.problems }}
         run: |
+          if [ -z "$PROBLEMS" ]; then
+            PROBLEMS=$(python3 -c 'import json; print(" ".join(json.load(open("tests/librarychecker/bench_cases.json"))))')
+          fi
           # shellcheck disable=SC2086
           matrix=$(python3 tests/librarychecker/plan_matrix.py $PROBLEMS)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -54,6 +62,7 @@ jobs:
     env:
       LC_SUMMARY: ${{ github.workspace }}/build/bench/summary-${{ matrix.id }}.json
       PAIRS: ${{ inputs.pairs }}
+      COMPARE_BASELINE: ${{ inputs.compare_baseline }}
       COMPARE_PYPY: ${{ inputs.compare_pypy }}
       # Pin the Library Checker problem data so the selected cases stay
       # comparable. When bumping this revision, regenerate bench_cases.json
@@ -62,6 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/checkout@v6
+        if: inputs.compare_baseline
         with:
           ref: ${{ inputs.baseline_ref }}
           path: baseline-transpiler
@@ -72,13 +82,13 @@ jobs:
           python-version: pypy3.11
       - id: lc-rev
         run: echo "rev=${{ env.LC_REV }}" >> "$GITHUB_OUTPUT"
-      - name: library-checker-problems をキャッシュする
+      - name: Cache library-checker-problems
         uses: actions/cache@v6
         id: lc-cache
         with:
           path: .cache/bench/library-checker-problems
           key: library-checker-problems-${{ steps.lc-rev.outputs.rev }}
-      - name: library-checker-problems を取得する
+      - name: Download library-checker-problems
         if: steps.lc-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p .cache/bench
@@ -90,15 +100,16 @@ jobs:
         env:
           PROBLEMS: ${{ matrix.problems }}
         run: |
+          args=(--lc-root "$PWD/.cache/bench/library-checker-problems"
+                --pairs "$PAIRS" --summary "$LC_SUMMARY")
+          if [ "$COMPARE_BASELINE" = "true" ]; then
+            args+=(--baseline-root "$PWD/baseline-transpiler")
+          fi
+          if [ "$COMPARE_PYPY" = "true" ]; then
+            args+=(--pypy)
+          fi
           # shellcheck disable=SC2086
-          extra=""
-          if [ "$COMPARE_PYPY" = "true" ]; then extra="--pypy"; fi
-          python3 tests/librarychecker/bench.py $PROBLEMS \
-            --baseline-root "$PWD/baseline-transpiler" \
-            --lc-root "$PWD/.cache/bench/library-checker-problems" \
-            --pairs "$PAIRS" \
-            --summary "$LC_SUMMARY" \
-            $extra
+          python3 tests/librarychecker/bench.py $PROBLEMS "${args[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -117,5 +128,5 @@ jobs:
         with:
           pattern: bench-summary-*
           path: summaries
-      - name: 結果をまとめる
+      - name: Summarize results
         run: python3 tests/librarychecker/bench.py --summarize summaries >> "$GITHUB_STEP_SUMMARY"
