@@ -52,7 +52,7 @@
 33_math optional triggers=Ceil,Floor,Trunc
 34_str_methods2 optional
 35_misc_methods optional
-36_numeric_misc optional
+36_numeric_misc optional triggers=OpAdd
 37_misc optional triggers=CheckUnpack,CheckStarArgumentCount
 38_os_fd optional
 39_io optional

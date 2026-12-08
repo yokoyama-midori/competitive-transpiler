@@ -2108,6 +2108,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 code = self.opt_compare_code(op, a, at, b, bt)
                 if code is not None:
                     return code
+                if isinstance(at, TOpt) and isinstance(op, (ast.In, ast.NotIn)):
+                    return one(op, self.unwrap(a, "TypeError", "argument of type 'NoneType' is not iterable"),
+                               unopt(at), b, bt)
                 if isinstance(bt, TOpt) and isinstance(op, (ast.In, ast.NotIn)):
                     return one(op, a, at, self.unwrap(b, "TypeError", "argument of type 'NoneType' is not iterable"),
                                unopt(bt))
