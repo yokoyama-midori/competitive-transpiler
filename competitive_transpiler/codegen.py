@@ -849,7 +849,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def index_code(self, sl: ast.expr, base_type: Type) -> str:
         """添字（dict ではキー）の C++ 式。"""
-        code = self.cg(sl)
+        if (isinstance(base_type, TDict) and isinstance(base_type.key, TVTuple)
+                and isinstance(sl, ast.Tuple)):
+            et = self.ct(base_type.key.elem, sl, ": dict のキー")
+            parts = [self.cg(x, base_type.key.elem) for x in sl.elts]
+            pushes = " ".join(f"r_.vec().push_back(({et})({c}));" for c in parts)
+            return f"([&]() {{ rt::List<{et}> r_; {pushes} return rt::VTupleOf<{et}>(r_); }})()"
+        code = self.cg(sl, base_type.key if isinstance(base_type, TDict) else None)
         if isinstance(self.type_of(sl), TOpt) and not isinstance(base_type, TDict):
             code = self.unwrap(code, "TypeError", "list indices must be integers or slices, not NoneType")
         if isinstance(base_type, TDict):
@@ -1092,7 +1098,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 # 右辺を先に評価する（Python と同じ順序）
                 tmp = self.new_tmp("v")
                 self.em.emit(f"auto {tmp} = {value};")
-                self.em.emit(f"rt::SetItem({self.cg(target.value)}, {self.cg(target.slice)}, {tmp});")
+                self.em.emit(f"rt::SetItem({self.cg(target.value)}, {self.index_code(target.slice, bt)}, {tmp});")
             elif isinstance(bt, (TList, TDeque)) and not isinstance(target.slice, ast.Slice):
                 et = unopt(bt.elem)
                 if raw and isinstance(et, TUnion) and vt != bt.elem and vt != et and not isinstance(vt, (TOpt, TUnion)):
