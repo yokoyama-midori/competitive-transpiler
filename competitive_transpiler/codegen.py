@@ -853,6 +853,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(self.type_of(sl), TOpt) and not isinstance(base_type, TDict):
             code = self.unwrap(code, "TypeError", "list indices must be integers or slices, not NoneType")
         if isinstance(base_type, TDict):
+            if (isinstance(sl, ast.Tuple) and isinstance(base_type.key, TTuple)
+                    and len(sl.elts) == len(base_type.key.elems)):
+                kt = self.type_of(sl)
+                if isinstance(kt, TTuple) and len(kt.elems) == len(sl.elts):
+                    parts = []
+                    for x, want, have in zip(sl.elts, base_type.key.elems, kt.elems):
+                        c = self.cg(x, want)
+                        if isinstance(have, TOpt):
+                            c = self.unwrap(c, "KeyError", "None")
+                        parts.append(c)
+                    return f"{self.ct(base_type.key, sl)}({', '.join(parts)})"
             if isinstance(self.type_of(sl), TOpt) and not isinstance(base_type.key, TOpt):
                 code = self.unwrap(code, "KeyError", "None")  # キーが None なら、キーがない（KeyError: None）。None でなければ、その値で引く
             return code
@@ -961,6 +972,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         right = self.cg(s.value, exp)
         if isinstance(rt0, TOpt) and isinstance(lt, (TList, TSet)):
             right = self.unwrap(right, "TypeError", "'NoneType' object is not iterable")
+        if (isinstance(lt0, TOpt) and isinstance(lt, (TList, TSet))
+                and isinstance(s.op, (ast.Add, ast.BitOr, ast.Mult))):
+            left = (f"rt::UnwrapRef({left}, {cpp_str('TypeError')}, "
+                    f"{cpp_str(f'unsupported operand type(s) for {aug}: NoneType')})")
         if isinstance(lt, TClass):
             fi = self.class_inplace_code(s.op, lt)
             if fi is not None:  # __iadd__ など。戻り値を代入する
@@ -3654,7 +3669,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return LIBS.emit_call(self, mspec, e, receiver=f.value)
         n = f.attr
         a = e.args
-        recv = self.recv_code(f)
+        recv = self.recv_code(f, mutable=f.attr in STORING_METHODS)
         if not is_complete(rt):
             # 受け手の要素の型が未決定のまま（式の型は、変数と違い、あとから決まらない）なので、int と仮定される。
             # 値を保存するメソッドが、別の型の値を渡すと、C++ の型が食い違う

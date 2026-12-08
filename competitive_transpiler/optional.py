@@ -236,10 +236,14 @@ class OptGen:
             return self.unwrap(code, "TypeError", "'NoneType' object is not subscriptable")
         return code
 
-    def recv_code(self, f: ast.Attribute) -> str:
+    def recv_code(self, f: ast.Attribute, mutable: bool = False) -> str:
         """メソッドの呼び出しの受け手のコード。None なら、AttributeError にする。"""
         code = self.cg(f.value)
         if isinstance(self.type_of(f.value), TOpt):
+            if mutable:
+                from .codegen import cpp_str
+                msg = f"'NoneType' object has no attribute '{f.attr}'"
+                return f"rt::UnwrapRef({code}, {cpp_str('AttributeError')}, {cpp_str(msg)})"
             return self.unwrap(code, "AttributeError", f"'NoneType' object has no attribute '{f.attr}'")
         return code
 

@@ -57,6 +57,14 @@ const T& Unwrap(const T& value, const Str&, const Str&) {
   return value;
 }
 
+// Takes a mutable reference out of an Optional (for in-place operations).
+template <typename T>
+T& UnwrapRef(std::optional<T>& value, const Str& exception,
+             const Str& message) {
+  if (!value) Fatal(exception.c_str(), message);
+  return *value;
+}
+
 template <typename T>
 bool IsNone(const std::optional<T>& value) {
   return !value.has_value();
