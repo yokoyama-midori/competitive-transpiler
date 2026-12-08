@@ -208,6 +208,12 @@ class UnionInfer:
             self.union_depth += 1
             try:
                 arm.rtype = self.ty(arm.expr, scope, as_stmt)  # type: ignore[attr-defined,arg-type]
+                if arm.rtype == BOTTOM and isinstance(arm.expr, ast.Subscript):
+                    # An empty list's element type is assumed int; keep the
+                    # arm in the result union instead of dropping it.
+                    bt = unopt(self.tyv(arm.expr.value, scope))
+                    if isinstance(bt, TList) and bt.elem == BOTTOM:
+                        arm.rtype = INT
             except NestedAllError as ex:  # 内側の振り分けの、すべての arm が、実行時の例外: この arm も、その例外
                 arm.error, arm.rtype = ex.error, BOTTOM
                 continue
