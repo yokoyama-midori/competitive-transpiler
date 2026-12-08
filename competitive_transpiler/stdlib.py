@@ -35,7 +35,7 @@ ITERTOOLS = {
     "itertools.permutations", "itertools.combinations", "itertools.combinations_with_replacement",
     "itertools.product", "itertools.accumulate", "itertools.groupby", "itertools.chain",
     "itertools.chain.from_iterable", "itertools.pairwise", "heapq.merge",  # heapq.merge も、結果を list として先に作る
-    "itertools.zip_longest",
+    "itertools.zip_longest", "itertools.compress",
 }
 
 # operator の関数。算術は直接呼べて、関数として key= などにも渡せる。それ以外は、関数として渡す形のみ。

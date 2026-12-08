@@ -486,6 +486,18 @@ List<std::tuple<Ts...>> ZipLongest(const F& fill, const List<Ts>&... lists) {
                         std::index_sequence_for<Ts...>{});
 }
 
+template <typename T, typename U>
+List<T> Compress(const List<T>& data, const List<U>& selectors) {
+  List<T> result;
+  const auto& d = data.vec();
+  const auto& s = selectors.vec();
+  const size_t n = std::min(d.size(), s.size());
+  for (size_t i = 0; i < n; ++i) {
+    if (Truth(s[i])) result.vec().push_back(d[i]);
+  }
+  return result;
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_22_ITERTOOLS_H_

@@ -1729,8 +1729,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 class_identity = (CLASS_REF in (unopt(prev), unopt(ct))
                                   and all(unopt(t) in (CLASS_REF, NONE, BOTTOM) for t in (prev, ct)))
                 text_identity = unopt(prev) == unopt(ct) == STR
+                bool_identity = unopt(prev) == unopt(ct) == BOOL
                 unresolved = not self.final and BOTTOM in (prev, ct)
-                if not (containers or stream_identity or class_identity or text_identity or unresolved or
+                if not (containers or stream_identity or class_identity or text_identity or bool_identity or unresolved or
                         (isinstance(c, ast.Constant) and c.value is None)):
                     raise CompileError("is は None との比較、または list / dict / set 同士の比較のみ対応しています", e.lineno)
             if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and (
@@ -1893,8 +1894,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         t = BOTTOM
         for x in e.elts:
             if isinstance(x, ast.Starred):
-                raise CompileError("星付きの要素は未対応です", e.lineno)
-            xt = self.ty(x, scope)
+                xt = self.ty(x.value, scope)
+                lv = self.as_list_type(xt)
+                if lv is None:
+                    raise CompileError(f"set の星付きの要素を展開できません（{xt}）", e.lineno)
+                xt = lv.elem
+            else:
+                xt = self.ty(x, scope)
             try:
                 t = join(t, xt, self.lossy_cb(e, "set の要素"))
             except JoinError:
@@ -2831,6 +2837,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError(f"{path} の対象を反復できません: {t}", e.lineno)
             return lv.elem
 
+        if name == "compress":
+            if kw or len(args) != 2:
+                raise CompileError("compress の引数は、データとセレクタです", e.lineno)
+            self.ty(args[1], scope)
+            return TList(elem_of(args[0]))
         if name == "zip_longest":
             kw.pop("fillvalue", None)
             if kw or len(args) < 2:
@@ -3364,6 +3375,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return FLOAT
 
     def bi_str(self, e: ast.Call, scope: Scope) -> Type:
+        if e.keywords:
+            if e.args or len(e.keywords) != 1 or e.keywords[0].arg != "object":
+                raise CompileError("str の引数は 1 個です", e.lineno)
+            self.text_of(e.keywords[0].value, scope, e.lineno)
+            return STR
         self.args_exact(e, 1, "str")
         self.text_of(e.args[0], scope, e.lineno)
         return STR
@@ -4038,7 +4054,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if is_intlike(rt) and name in ("bit_length", "bit_count"):
             self.args_exact(e, 0, name)
             return INT
-        if isinstance(rt, (TTuple, TVTuple)) and name == "count":
+        if isinstance(rt, (TTuple, TVTuple)) and name in ("count", "index"):
             self.args_exact(e, 1, name)
             return INT
         raise CompileError(f"{rt} のメソッド {name} は未対応です", e.lineno)

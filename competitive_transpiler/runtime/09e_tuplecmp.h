@@ -38,6 +38,26 @@ int64_t TupleCount(const std::tuple<Ts...>& tuple, const U& x) {
   return count;
 }
 
+template <typename Tuple, typename U, size_t... I>
+int64_t TupleIndexImpl(const Tuple& tuple, const U& x,
+                       std::index_sequence<I...>) {
+  int64_t result = -1;
+  auto check = [&](auto index) {
+    if (result < 0 && TupleElemEq(std::get<decltype(index)::value>(tuple), x)) {
+      result = static_cast<int64_t>(decltype(index)::value);
+    }
+  };
+  (check(std::integral_constant<size_t, I>{}), ...);
+  return result;
+}
+
+template <typename... Ts, typename U>
+int64_t TupleIndex(const std::tuple<Ts...>& tuple, const U& x) {
+  int64_t result = TupleIndexImpl(tuple, x, std::index_sequence_for<Ts...>{});
+  if (result < 0) Fatal("ValueError", "tuple.index(x): x not in tuple");
+  return result;
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_09E_TUPLECMP_H_

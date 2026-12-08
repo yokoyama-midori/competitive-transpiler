@@ -2121,6 +2121,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 # identity expecting the interned value.
                 symbol = "==" if isinstance(op, ast.Is) else "!="
                 return f"({a} {symbol} {b})"
+            if isinstance(op, (ast.Is, ast.IsNot)) and unopt(at) == unopt(bt) == BOOL:
+                symbol = "==" if isinstance(op, ast.Is) else "!="
+                return f"({a} {symbol} {b})"
             if isinstance(op, (ast.Is, ast.IsNot)):
                 res = (at == NONE)
                 if isinstance(op, ast.IsNot):
@@ -2250,6 +2253,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if not isinstance(t, TSet):
             raise CompileError("内部エラー: set 式の型", e.lineno)
         et = self.ct(t.elem, e, ": set の要素型")
+        if any(isinstance(x, ast.Starred) for x in e.elts):
+            parts = []
+            for x in e.elts:
+                if isinstance(x, ast.Starred):
+                    src = self.as_list_code(self.cg(x.value), self.type_of(x.value))
+                    parts.append(f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back(({et})(v_)); }}")
+                else:
+                    parts.append(f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));")
+            return "([&]() { rt::List<" + et + "> r_; " + " ".join(parts) + " return rt::SetOf(r_); })()"
         items = ", ".join(f"({et})({self.cg(x, t.elem)})" for x in e.elts)
         return f"rt::MakeSet<{et}>({{{items}}})"
 
@@ -2845,6 +2857,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def src(x: ast.expr) -> str:
             return self.as_list_code(self.cg(x), self.type_of(x))
 
+        if name == "compress":
+            return f"rt::Compress({src(a[0])}, {src(a[1])})"
         if name == "zip_longest":
             fill = kw.get("fillvalue")
             srcs = [src(x) for x in a]
@@ -3351,7 +3365,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "float":
             return f"rt::ToFloat({cgv(a[0])})"
         if name == "str":
-            return f"rt::Str(rt::ToStr({self.cg(a[0])}))"
+            arg = a[0] if a else next(k.value for k in e.keywords if k.arg == "object")
+            return f"rt::Str(rt::ToStr({self.cg(arg)}))"
         if name == "format":
             if len(a) == 1:
                 return f"rt::Str(rt::ToStr({self.cg(a[0])}))"
@@ -3705,6 +3720,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::ListRemove({recv}, {args[0]})"
         if isinstance(rt, (TTuple, TVTuple)) and n == "count":
             return f"rt::TupleCount({recv}, {args[0]})"
+        if isinstance(rt, (TTuple, TVTuple)) and n == "index":
+            return f"rt::TupleIndex({recv}, {args[0]})"
         if isinstance(rt, TQueue):
             member = {"put": "Put", "put_nowait": "Put", "get": "Get", "get_nowait": "Get", "empty": "Empty", "qsize": "Qsize",
                       "full": "Full", "task_done": "TaskDone", "join": "Join"}[n]

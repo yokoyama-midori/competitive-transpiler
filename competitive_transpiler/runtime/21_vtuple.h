@@ -37,6 +37,14 @@ int64_t TupleCount(const VTuple<T>& tuple, const U& x) {
   return count;
 }
 
+template <typename T, typename U>
+int64_t TupleIndex(const VTuple<T>& tuple, const U& x) {
+  for (int64_t i = 0; i < tuple.size(); ++i) {
+    if (TupleElemEq(tuple.vec()[static_cast<size_t>(i)], x)) return i;
+  }
+  Fatal("ValueError", "tuple.index(x): x not in tuple");
+}
+
 template <typename T>
 struct Hasher<VTuple<T>> {
   size_t operator()(const VTuple<T>& value) const {
