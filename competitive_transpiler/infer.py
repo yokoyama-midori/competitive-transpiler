@@ -52,6 +52,24 @@ def is_negative_int_literal(e: ast.expr) -> bool:
             and e.operand.value > 0)
 
 
+def expand_const_star_args(e: ast.Call) -> None:
+    """Expand a starred constant, such as f(*(1, 2)) or s.replace(*"ab")."""
+    out = []
+    changed = False
+    for a in e.args:
+        if isinstance(a, ast.Starred) and isinstance(a.value, ast.Constant):
+            v = a.value.value
+            if isinstance(v, (str, bytes, tuple, list)) and all(
+                    x is None or isinstance(x, (int, float, bool, str, bytes)) for x in v):
+                for x in v:
+                    out.append(ast.copy_location(ast.Constant(value=x), a))
+                changed = True
+                continue
+        out.append(a)
+    if changed:
+        e.args = out
+
+
 
 
 def is_typevar_decl(s: ast.stmt) -> bool:
@@ -2332,9 +2350,15 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     and self.var_of(f.value.func, scope) is None):
                 return CallTarget(SUPER, f.attr)  # super().method(...)
             return CallTarget(METHOD)
+        if isinstance(f, ast.Subscript):
+            ft = self.ty(f, scope)
+            if isinstance(ft, TFunc):
+                return CallTarget(VALUE)
+            raise CompileError(f"関数ではない値（{ft}）は呼べません", e.lineno)
         raise unsupported(e, "呼び出し")
 
     def ty_Call(self, e: ast.Call, scope: Scope, as_stmt: bool = False) -> Type:
+        expand_const_star_args(e)
         if (len(e.args) >= 2 and isinstance(e.args[1], ast.List) and isinstance(e.args[0], ast.Constant) and e.args[0].value == "d"
                 and (isinstance(e.func, ast.Name) and e.func.id == "array" or isinstance(e.func, ast.Attribute) and e.func.attr == "array")):
             e.args[1]._float_elems = True  # type: ignore[attr-defined]  # array("d", [1, 2.5]) の初期値は、要素を float にそろえる（array が float に変換する）

@@ -17,7 +17,7 @@ from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
-from .infer import Infer
+from .infer import Infer, expand_const_star_args
 from .stream_types import supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
@@ -2591,6 +2591,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"([&]() -> {ret} {{\n{self.capture(build)}\n}})()"
 
     def cg_call(self, e: ast.Call, as_stmt: bool, expected: Type | None = None) -> str:
+        expand_const_star_args(e)
         ud = self.inf.union_memo.get(id(e)) if self.inf.union_seen else None
         if ud is not None:
             return self.cg_dispatch(ud[1], expected, as_stmt)  # type: ignore[arg-type]
