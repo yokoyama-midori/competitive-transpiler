@@ -77,6 +77,29 @@ inline File OpenFile(const Str& path, const Str& mode) {
   return file;
 }
 
+// open(fd, mode): wrap an already-open descriptor (0, 1 and 2 are the standard
+// streams). Like the path version, the mode is r, w, a or x, optionally
+// followed by t.
+inline File OpenFile(int64_t fd, const Str& mode) {
+  auto file = std::make_shared<FileObj>();
+  switch (mode.empty() ? 'r' : mode[0]) {
+    case 'r':
+      file->readable = true;
+      break;
+    case 'w':
+    case 'a':
+      file->writable = true;
+      break;
+    case 'x':
+      Fatal("FileExistsError", "file already exists");
+    default:
+      Fatal("ValueError", "invalid mode: " + Repr(mode));
+  }
+  file->fd = static_cast<int>(fd);
+  file->mode = mode;
+  return file;
+}
+
 inline int64_t FileFileno(const File& f) {
   if (f->closed) Fatal("ValueError", "I/O operation on closed file");
   return f->fd;

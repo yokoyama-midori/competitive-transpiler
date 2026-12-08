@@ -264,6 +264,8 @@ class StrInfer:
     def percent_format(self, node: ast.BinOp, scope, rt: Type) -> Type:
         fmt = node.left.value  # type: ignore[attr-defined]
         right = node.right
+        if rt == BOTTOM:  # 右辺の型が、まだ決まっていない（後の周回で決まる）
+            return STR
         if isinstance(right, ast.Tuple):
             if any(isinstance(x, ast.Starred) for x in right.elts):
                 raise CompileError("% 書式の右辺の星付きの要素は未対応です", node.lineno)

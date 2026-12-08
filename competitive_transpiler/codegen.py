@@ -21,7 +21,7 @@ from .infer import Infer
 from .stream_types import supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
-    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
+    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -1113,6 +1113,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(vt, TOpt):
                 value = self.unwrap(value, "TypeError", "cannot unpack non-iterable NoneType object")
                 vt = unopt(vt)
+            if isinstance(vt, TOpaque) and vt.name == "file":  # ファイルは、行の list として展開する
+                value = f"rt::AsList({value})"
+                vt = TList(STR)
             if (not raw and isinstance(vt, TIter) and isinstance(node, ast.Assign)
                     and len(node.targets) == 1 and node.targets[0] is target
                     and not any(isinstance(el, ast.Starred) for el in target.elts)
@@ -1334,6 +1337,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def st_Delete(self, s: ast.Delete) -> None:
         for t in s.targets:
+            if isinstance(t, ast.Name):
+                continue  # 変数への del は、生成するコードがない（変数の型は、そのまま残る）
             assert isinstance(t, ast.Subscript)
             if isinstance(t.slice, ast.Slice):
                 sl = t.slice
@@ -2646,8 +2651,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return code
         if target.kind == OPEN_STDIN:
             if isinstance(e.args[0], ast.NamedExpr):  # open(x := 0): x に 0 を代入してから、標準入力を読む
-                return f"(static_cast<void>({self.cg(e.args[0])}), rt::StreamReadlines(rt::OriginalStdin()))"
-            return "rt::StreamReadlines(rt::OriginalStdin())"
+                return f"(static_cast<void>({self.cg(e.args[0])}), rt::OpenFile(int64_t(0), rt::Str(\"r\")))"
+            return 'rt::OpenFile(int64_t(0), rt::Str("r"))'
         if target.kind == USER:
             return self.cg_user_call(target.ref, e, as_stmt)
         if target.kind == BUILTIN:
@@ -3157,6 +3162,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "Counter":
             if e.args:
                 src = e.args[0]
+                if isinstance(self.type_of(src), TDict):
+                    return f"rt::CounterFromDict({self.cg(src)})"
                 return f"rt::CounterOf({self.as_list_code(self.cg(src), self.type_of(src))})"
             return f"{self.ct(t, e, ': Counter')}(2)"
         raise CompileError(f"collections.{name} は未対応です", e.lineno)
@@ -3711,6 +3718,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if is_intlike(rt) and n in ("bit_length", "bit_count"):
             return f"rt::{'BitLength' if n == 'bit_length' else 'BitCount'}({self.as_int(recv, rt)})"
         if isinstance(rt, TList):
+            if n == "__iter__":
+                return f"rt::IterOf({recv})"
             if n == "append":
                 return f"rt::Append({recv}, {args[0]})"
             if n == "extend":

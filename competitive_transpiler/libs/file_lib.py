@@ -11,12 +11,14 @@ from __future__ import annotations
 import ast
 
 from ..errors import CompileError
-from ..types import BOOL, BOTTOM, INT, NONE, STR, TDeque, TIter, TList, TSet, TVTuple
+from ..types import BOOL, BOTTOM, INT, NONE, STR, TDeque, TIter, TList, TSet, TVTuple, is_intlike
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, P, Kind, STR_KIND, _plain
 
 LIBS.module("builtins.open", runtime=("47_file",))
 
 FILE = LIBS.opaque_type("file", "rt::File", unionable=True)
+FILE_ARG = Kind("str か int（ファイル記述子）", lambda t: t == STR or is_intlike(t),
+                lambda gen, e, code, t: code if t == STR else gen.as_int(code, t))
 LINES_KIND = Kind(
     "str の反復できる値",
     lambda t: t == BOTTOM or (isinstance(t, (TList, TSet, TDeque, TVTuple, TIter)) and t.elem in (STR, BOTTOM)),
@@ -42,7 +44,7 @@ def check_open(infer, args: dict[str, ast.expr], types, e: ast.Call, scope):
     return None
 
 
-LIBS.func("open", [P("file", STR_KIND), P("mode", STR_KIND, 'rt::Str("r")'), P("buffering", INT_KIND, ""),
+LIBS.func("open", [P("file", FILE_ARG), P("mode", STR_KIND, 'rt::Str("r")'), P("buffering", INT_KIND, ""),
                    P("encoding", Kind("str か None", lambda t: t in (STR, NONE), _plain), ""),
                    P("errors", STR_KIND, ""), P("newline", STR_KIND, ""), P("closefd", Kind("bool", lambda t: t == BOOL, _plain), ""),
                    P("opener", STR_KIND, "")],

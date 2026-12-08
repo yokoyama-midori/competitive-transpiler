@@ -36,7 +36,7 @@ from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
@@ -783,11 +783,14 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError("星付きの代入先は 1 つだけ使えます", target.lineno)
             if stars:
                 if t != BOTTOM and not isinstance(t, (TList, TIter, TTuple, TVTuple, TSet)):
-                    raise CompileError(f"星付きの代入は list の展開のみ対応しています（{t}）", target.lineno)
+                    if not (isinstance(t, TOpaque) and t.name == "file"):
+                        raise CompileError(f"星付きの代入は list の展開のみ対応しています（{t}）", target.lineno)
                 if t == BOTTOM:
                     elem = BOTTOM
                 elif isinstance(t, TTuple):
                     elem = union_of(*t.elems) if t.elems else BOTTOM
+                elif isinstance(t, TOpaque) and t.name == "file":
+                    elem = STR  # ファイルは、行の list として展開する
                 else:
                     elem = t.elem  # type: ignore[union-attr]
                 for i, e in enumerate(target.elts):
@@ -804,6 +807,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             elif isinstance(t, (TList, TVTuple, TIter)):
                 for e in target.elts:
                     self.assign_target(e, t.elem, scope, node)
+            elif isinstance(t, TOpaque) and t.name == "file":
+                for e in target.elts:
+                    self.assign_target(e, STR, scope, node)  # ファイルは、行の list として展開する
             elif t == BOTTOM:
                 for e in target.elts:
                     self.assign_target(e, BOTTOM, scope, node)
@@ -1386,6 +1392,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def st_Delete(self, s: ast.Delete, scope: Scope) -> None:
         for t in s.targets:
+            if isinstance(t, ast.Name):
+                if self.var_of(t, scope) is None:
+                    raise CompileError(f"名前 {t.id} が定義されていません", s.lineno)
+                continue
             if not isinstance(t, ast.Subscript):
                 raise CompileError("del は dict / list の要素の削除のみ対応しています", s.lineno)
             bt = self.ty(t.value, scope)
@@ -2336,7 +2346,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if target.kind == OPEN_STDIN:
             if isinstance(e.args[0], ast.NamedExpr):
                 self.ty(e.args[0], scope)  # x := 0 の代入
-            return TList(STR)
+            self.used_libs.add("builtins.open")  # 標準入力を、ファイルとして開く（47_file）
+            return LIBS.funcs["open"].returns
         if target.kind == USER:
             return self.call_user(target.ref, e, scope)
         if target.kind == BUILTIN:
@@ -2820,7 +2831,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             t = self.ty(e.args[0], scope)
             if t == BOTTOM:
                 return TDict(BOTTOM, INT, "counter")
-            lv = None if isinstance(t, TDict) else self.as_list_type(t)
+            if isinstance(t, TDict):
+                if t.val not in (INT, BOOL):
+                    raise CompileError(f"Counter({t}) は未対応です（値が int の dict のみ）", e.lineno)
+                return TDict(t.key, INT, "counter")
+            lv = self.as_list_type(t)
             if lv is None:
                 raise CompileError(f"Counter({t}) は未対応です（反復できる型のみ）", e.lineno)
             return TDict(lv.elem, INT, "counter")
@@ -4119,6 +4134,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     self.refine(f.value, TArray(t.elem, rt.code), scope)
                 return NONE
         mk = (lambda t: TArray(t, rt.code)) if isinstance(rt, TArray) else TList
+        if name == "__iter__":
+            self.args_exact(e, 0, "__iter__")
+            return TIter(rt.elem)
         if name == "append":
             self.args_exact(e, 1, "append")
             self.refine(f.value, mk(self.ty(a[0], scope)), scope)

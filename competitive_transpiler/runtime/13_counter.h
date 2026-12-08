@@ -17,6 +17,15 @@ Dict<T, Int> CounterOf(const List<T>& list) {
   return counts;
 }
 
+template <typename K, typename V>
+Dict<K, Int> CounterFromDict(const Dict<K, V>& other) {
+  Dict<K, Int> counts(2);
+  other.ForEach([&](const typename Dict<K, V>::Entry& e) {
+    counts.Upsert(e.first, 0) += e.second;
+  });
+  return counts;
+}
+
 template <typename K, typename T>
 void CounterUpdate(const Dict<K, Int>& counts, const List<T>& list) {
   for (const auto& x : list.vec()) counts.Upsert(x, 0) += 1;

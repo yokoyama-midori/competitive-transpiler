@@ -1,0 +1,5 @@
+f = open(0)
+a = int(f.readline())
+g = open(1, 'w')
+g.write(str(a * 2) + "\n")
+g.close()

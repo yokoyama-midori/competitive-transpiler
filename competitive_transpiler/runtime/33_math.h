@@ -187,8 +187,9 @@ inline double VectorNorm(const std::vector<double>& vec, double max,
   return static_cast<double>(root * unit);
 }
 
-inline double MathHypot(double a, double b) {
-  std::vector<double> vec{std::fabs(a), std::fabs(b)};
+template <typename... Args>
+inline double MathHypot(Args... args) {
+  std::vector<double> vec{std::fabs(static_cast<double>(args))...};
   double max = 0.0;
   bool nan = false;
   for (double v : vec) {

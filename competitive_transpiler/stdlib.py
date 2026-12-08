@@ -68,7 +68,7 @@ DECORATOR_ONLY = {"functools.lru_cache", "functools.cache", "functools.cmp_to_ke
 # fractions のクラス（型を作る呼び出し）
 
 # collections のクラス（型を作る呼び出し）
-CTORS = {"collections.defaultdict", "collections.Counter", "collections.deque"}
+CTORS = {"collections.defaultdict", "collections.Counter", "collections.deque", "queue.deque"}
 
 
 # Functions whose result depends on element types: path -> C++ function name.
