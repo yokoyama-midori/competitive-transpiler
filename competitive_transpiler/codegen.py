@@ -21,7 +21,7 @@ from .infer import Infer, expand_const_star_args
 from .stream_types import supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
-    TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
+    TRange, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -1550,6 +1550,21 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             em.emit("}")
             return
 
+        if isinstance(unopt(self.type_of(it)), TRange):
+            n = self.new_tmp("range_it")
+            em.emit("{")
+            em.level += 1
+            em.emit(f"auto {n} = rt::RangeIter({with_scope(iter_scope, lambda: self.cg(it))});")
+            em.emit(f"while (rt::HasNext({n})) {{")
+            em.level += 1
+            self.assign_loop_var(target, f"rt::Next({n})", INT, it)
+            body_cb()
+            em.level -= 1
+            em.emit("}")
+            em.level -= 1
+            em.emit("}")
+            return
+
         enum_start = None
         src = it
         is_enum = isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "enumerate"
@@ -1841,7 +1856,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.func_value_code(e, expected)  # use the function as a value
         return self.cname(self.lookup(e))
 
-    BUILTIN_TYPE_NAMES = {INT: "int", FLOAT: "float", STR: "str", BOOL: "bool", BYTES: "bytes", NONE: "NoneType"}
+    BUILTIN_TYPE_NAMES = {INT: "int", FLOAT: "float", STR: "str", BOOL: "bool", BYTES: "bytes", NONE: "NoneType", TRange(): "range"}
 
     @staticmethod
     def native_func_value(path: str | None) -> str | None:
@@ -1892,6 +1907,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f'((void)({code}), rt::ClassRef{{"{name}"}})'
 
     def cg_Attribute(self, e: ast.Attribute, expected) -> str:
+        if e.attr in ("start", "stop", "step") and isinstance(self.type_v(e.value), TRange):
+            return f"({self.cg(e.value)}).{e.attr}"
         builtin_class = self.inf.builtin_class_refs.get(id(e))
         if builtin_class is not None:
             return f'rt::ClassRef{{"{builtin_class}"}}'
@@ -2209,6 +2226,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.In, ast.NotIn)) and bt == BYTES and at in (INT, BOOL):
                 has = f"rt::BytesHasByte({b}, {a})"
                 return has if isinstance(op, ast.In) else f"(!{has})"
+            if isinstance(op, (ast.In, ast.NotIn)) and isinstance(unopt(bt), TRange):
+                has = f"rt::RangeContains({b}, {a})"
+                return has if isinstance(op, ast.In) else f"(!{has})"
             if isinstance(op, (ast.In, ast.NotIn)) and isinstance(at, TUnion) and isinstance(bt, (TList, TTuple, TVTuple, TSet, TDict)):
                 has = f"rt::UnionIn({a}, {b})"
                 return has if isinstance(op, ast.In) else f"(!{has})"
@@ -2217,6 +2237,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, ast.NotIn):
                 return f"(!rt::In({a}, {b}))"
             if isinstance(op, (ast.Eq, ast.NotEq)):
+                if isinstance(unopt(at), TRange) or isinstance(unopt(bt), TRange):
+                    if isinstance(unopt(at), TRange) and isinstance(unopt(bt), TRange):
+                        eq = f"rt::RangeEqual({a}, {b})"
+                    else:
+                        eq = f"(static_cast<void>({a}), static_cast<void>({b}), false)"
+                    return eq if isinstance(op, ast.Eq) else f"(!{eq})"
                 fa, fb = eq_family(at), eq_family(bt)
                 if fa is not None and fb is not None and fa != fb:
                     # Values of different families are never equal (keep evaluating operands)
@@ -2506,6 +2532,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return LIBS.emit_call(self, LIBS.methods[(bt, "__getitem__")], LIBS.getitem_call(e), receiver=e.value)
         base = self.sub_base(e.value)
         sl = e.slice
+        if isinstance(bt, TRange):
+            if isinstance(sl, ast.Slice):
+                return f"rt::SliceRangeValue({base}, {self.opt(sl.lower)}, {self.opt(sl.upper)}, {self.opt(sl.step)})"
+            if self.type_v(sl) == LIBS.slice_type():
+                s = self.new_tmp("sl")
+                return self.ordered([e.value, sl], [base, self.cg(sl)],
+                                    lambda c: f"([&]() {{ const auto {s} = {c[1]}; return rt::SliceRangeValue({c[0]}, {s}.start, {s}.stop, {s}.step); }})()")
+            return self.ordered([e.value, sl], [base, self.index_code(sl, bt)],
+                                lambda c: f"rt::At({c[0]}, {c[1]})")
         if isinstance(bt, TClass) and (isinstance(sl, ast.Slice) or self.type_v(sl) == LIBS.slice_type()):
             fi = self.inf.dunder(bt, "__getitem__")
             obj = self.obj_code(e.value, "__getitem__")
@@ -3268,6 +3303,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.class_iter_code(code, t)
         if t == BYTES:
             return f"rt::BytesToList({code})"
+        if isinstance(t, TRange):
+            return f"rt::RangeToList({code})"
         if isinstance(t, TUnion):
             return f"rt::UnionToList<{self.ct(self.inf.as_list_type(t).elem, None)}>({code})"  # type: ignore[union-attr]
         return code if isinstance(t, TList) else f"rt::AsList({code})"
@@ -3294,6 +3331,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "int": st == INT, "bool": st == BOOL, "float": st == FLOAT, "str": st == STR, "bytes": st == BYTES,
                 "list": isinstance(st, TList) and not isinstance(st, TArray), "dict": isinstance(st, TDict) and not st.kind,
                 "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)), "slice": st == LIBS.slice_type(),
+                "range": isinstance(st, TRange),
             }[ref]  # type: ignore[index]
             body = "true" if ok else "false"
         if isinstance(raw, TOpt):
@@ -3366,6 +3404,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "int": st in (INT, BOOL), "float": st == FLOAT, "str": st == STR, "bool": st == BOOL, "bytes": st == BYTES,
                 "list": isinstance(st, TList), "dict": isinstance(st, TDict), "set": isinstance(st, TSet),
                 "tuple": isinstance(st, (TTuple, TVTuple)), "slice": st == LIBS.slice_type(),
+                "range": isinstance(st, TRange),
             }[name]
             if match:
                 checks.append("true")
@@ -3586,6 +3625,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::SortedBy({code}, {self.callable_code(key, 1)}, {self.kw(e, 'reverse', 'false')})"
             return f"rt::Sorted({code}, {self.kw(e, 'reverse', 'false')})"
         if name == "reversed":
+            if isinstance(unopt(self.type_v(a[0])), TRange):
+                return f"rt::RangeReversed({cgv(a[0])})"
             if self.type_v(a[0]) == STR:
                 return f"rt::Reversed(rt::AsList({cgv(a[0])}))"
             if isinstance(self.type_v(a[0]), (TTuple, TVTuple)):
@@ -3600,6 +3641,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         f"{self.callable_code(a[0], 0)}, {self.cg(a[1], et)})")
             if isinstance(self.type_v(a[0]), TIter):
                 return cgv(a[0])
+            if isinstance(unopt(self.type_v(a[0])), TRange):
+                return f"rt::RangeIter({cgv(a[0])})"
             return f"rt::IterOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "next":
             if len(a) == 1:
@@ -3665,14 +3708,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
                     code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list element type')}>({code})"  # list(...) builds a new list, so its elements can be converted to the expected element type
                 return code
-            return f"rt::AsList({cgv(a[0])})"
+            return self.as_list_code(cgv(a[0]), self.type_v(a[0]))
         if name == "range":
             args = [self.as_int(cgv(x), self.type_v(x)) for x in a]
             if len(args) == 1:
                 args = ["0", args[0], "1"]
             elif len(args) == 2:
                 args.append("1")
-            return f"rt::RangeList({', '.join(args)})"
+            return f"rt::MakeRange({', '.join(args)})"
         if name in ("zip", "enumerate") and isinstance(self.type_of(e), TIter):
             # With iterators, use a lazy iterator (so infinite generators also terminate)
             def as_iter(x: ast.expr) -> str:
@@ -3768,6 +3811,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if dunder is not None:  # x.__repr__(), x.__add__(y), etc.: emit repr(x), x + y, etc.
             return self.cg_call(dunder, as_stmt) if isinstance(dunder, ast.Call) else self.cg(dunder)
         rt = self.type_v(f.value)
+        if isinstance(rt, TRange) and f.attr in ("count", "index"):
+            fn = "RangeCountValue" if f.attr == "count" else "RangeIndex"
+            return self.ordered(
+                [f.value, e.args[0]],
+                [self.cg(f.value), self.as_int(self.cg(e.args[0]), self.type_of(e.args[0]))],
+                lambda c: f"rt::{fn}({c[0]}, {c[1]})")
         kwargs_pop = self.inf.kwargs_pops.get(id(e))
         if kwargs_pop is not None and len(e.args) == 2:
             if isinstance(rt, TDict) and isinstance(rt.val, TUnion):

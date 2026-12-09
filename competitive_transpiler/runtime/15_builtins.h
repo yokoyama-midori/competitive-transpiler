@@ -20,26 +20,6 @@ inline int64_t RangeNext(int64_t i, int64_t stop, int64_t step) {
   return __builtin_add_overflow(i, step, &next) ? stop : next;
 }
 
-inline List<Int> RangeList(int64_t start, int64_t stop, int64_t step) {
-  if (step == 0) Fatal("ValueError", "range() arg 3 must not be zero");
-  List<Int> result;
-  const __int128 distance = step > 0 ? static_cast<__int128>(stop) - start
-                                     : static_cast<__int128>(start) - stop;
-  const __int128 stride =
-      step > 0 ? static_cast<__int128>(step) : -static_cast<__int128>(step);
-  const __int128 count = distance > 0 ? 1 + (distance - 1) / stride : 0;
-  if (count <= result.vec().max_size())
-    result.vec().reserve(static_cast<size_t>(count));
-  if (step > 0) {
-    for (int64_t i = start; i < stop; i = RangeNext(i, stop, step))
-      result.vec().push_back(i);
-  } else {
-    for (int64_t i = start; i > stop; i = RangeNext(i, stop, step))
-      result.vec().push_back(i);
-  }
-  return result;
-}
-
 // len(range(start, stop, step)):
 // Compute the count without materializing elements (128-bit to avoid overflow).
 inline int64_t RangeLen(int64_t start, int64_t stop, int64_t step) {
@@ -61,6 +41,7 @@ inline void CheckRangeStep(int64_t step) {
 #ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
 struct RangeSlice {
   __int128 first;
+  __int128 stop;
   __int128 step;
   __int128 length;
 };
@@ -88,13 +69,14 @@ inline RangeSlice SliceRange(int64_t start, int64_t stop, int64_t step,
   const __int128 distance = reverse ? first - last : last - first;
   const __int128 count =
       distance <= 0 ? 0 : 1 + (distance - 1) / (reverse ? -stride : stride);
-  return {count == 0 ? 0 : a + first * d, d * stride, count};
+  return {count == 0 ? 0 : a + first * d, a + last * d, d * stride, count};
 }
 #else
 inline Int RangeLen(const Int& start, const Int& stop, const Int& step);
 
 struct RangeSlice {
   Int first;
+  Int stop;
   Int step;
   Int length;
 };
@@ -123,7 +105,8 @@ inline RangeSlice SliceRange(const Int& start, const Int& stop, const Int& step,
   const Int count = distance <= zero
                         ? zero
                         : one + (distance - one) / (reverse ? -stride : stride);
-  return {count == zero ? zero : start + first * step, step * stride, count};
+  return {count == zero ? zero : start + first * step, start + last * step,
+          step * stride, count};
 }
 #endif
 
@@ -309,21 +292,6 @@ inline Int RangeLen(const Int& start, const Int& stop, const Int& step) {
   if (step.sign() > 0)
     return stop > start ? (stop - start + step - Int(1)) / step : Int();
   return start > stop ? (start - stop + (-step) - Int(1)) / (-step) : Int();
-}
-inline List<Int> RangeList(const Int& start, const Int& stop, const Int& step) {
-  if (step.is_zero()) Fatal("ValueError", "range() arg 3 must not be zero");
-  List<Int> result;
-  const Int count = RangeLen(start, stop, step);
-  if (count.fits_i64() &&
-      static_cast<uint64_t>(count.to_i64()) <= result.vec().max_size())
-    result.vec().reserve(static_cast<size_t>(count.to_i64()));
-  Int i = start;
-  if (step.sign() > 0) {
-    for (; i < stop; i = i + step) result.vec().push_back(i);
-  } else {
-    for (; i > stop; i = i + step) result.vec().push_back(i);
-  }
-  return result;
 }
 #endif
 

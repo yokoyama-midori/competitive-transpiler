@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 
 from ..errors import CompileError
-from ..types import BOTTOM, BYTES, FLOAT, FRACTION, INT, NONE, STR, TDeque, TIter, TList, TTuple, TVTuple, Type, is_numeric, unopt
+from ..types import BOTTOM, BYTES, FLOAT, FRACTION, INT, NONE, STR, TRange, TDeque, TIter, TList, TTuple, TVTuple, Type, is_numeric, unopt
 from .registry import INT_KIND, LIBS, Kind, P, _plain
 
 LIBS.module("random", runtime=("27_random",))
@@ -14,6 +14,8 @@ LIBS.module("random", runtime=("27_random",))
 def seq_elem(t: Type) -> Type | None:
     """The element type of an indexable sequence such as list, tuple, str, bytes, or range, or None."""
     t = unopt(t)
+    if isinstance(t, TRange):
+        return INT
     if isinstance(t, (TList, TDeque, TVTuple, TIter)):
         return t.elem
     if t == STR:
@@ -26,11 +28,11 @@ def seq_elem(t: Type) -> Type | None:
 
 
 def _seq_emit(gen, e: ast.expr, code: str, t: Type) -> str:
-    return gen.as_list_code(code, unopt(t))
+    return code if isinstance(unopt(t), TRange) else gen.as_list_code(code, unopt(t))
 
 
 def _choice_emit(gen, e: ast.expr, code: str, t: Type) -> str:
-    return code if unopt(t) == STR else gen.as_list_code(code, unopt(t))
+    return code if unopt(t) == STR or isinstance(unopt(t), TRange) else gen.as_list_code(code, unopt(t))
 
 
 SEQ_KIND = Kind("a sequence such as list, range, or str", lambda t: seq_elem(t) is not None, _seq_emit)

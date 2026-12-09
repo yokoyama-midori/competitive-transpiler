@@ -64,6 +64,14 @@ class TArray(TList):
 
 
 @dataclass(frozen=True)
+class TRange(Type):
+    """A range value. Unlike TArray it is not a list and keeps start/step/length."""
+
+    def __str__(self) -> str:
+        return "range"
+
+
+@dataclass(frozen=True)
 class TTuple(Type):
     elems: tuple
 
@@ -600,6 +608,8 @@ def ctype(t: Type) -> str:
         return "rt::Bytes"
     if t == EXC:
         return "rt::PyException"
+    if isinstance(t, TRange):
+        return "rt::Range"
     if isinstance(t, TList):
         return f"rt::List<{ctype(t.elem)}>"
     if isinstance(t, TFrozenSet):
@@ -640,6 +650,8 @@ def eq_family(t: Type) -> str | None:
         return "none"
     if t == STR:
         return "str"
+    if isinstance(t, TRange):
+        return "range"
     if t == BYTES:
         return "bytes"
     if isinstance(t, TList) and not isinstance(t, TArray):

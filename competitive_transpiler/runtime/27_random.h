@@ -6,6 +6,7 @@
 #include <numeric>
 #include <unordered_set>
 #include "00_prelude.h"
+#include "19b_range.h"
 #include "37_misc.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
@@ -185,6 +186,11 @@ inline Str Choice(const Str& s) {
   return Str(1, s[RandBelow(static_cast<int64_t>(s.size()))]);
 }
 
+inline Int Choice(const Range& r) {
+  if (r.n == 0) Fatal("IndexError", "Cannot choose from an empty sequence");
+  return r.start + Int(RandBelow(r.n)) * r.step;
+}
+
 // Pick positions, so repeated values are still distinct population entries.
 template <typename T>
 List<T> Sample(const List<T>& population, Idx k) {
@@ -227,6 +233,44 @@ List<T> Sample(const List<T>& population, Idx k) {
   return result;
 }
 
+inline List<Int> Sample(const Range& r, Idx k) {
+  const int64_t n = r.n;
+  if (k < 0 || k > n)
+    Fatal("ValueError", "Sample larger than population or is negative");
+  List<Int> result;
+  auto& out = result.vec();
+  if (k == 0) return result;
+  out.reserve(static_cast<size_t>(k));
+
+  unsigned __int128 dense_limit = 21;
+  if (k > 5) {
+    const auto target = static_cast<unsigned __int128>(k) * 3;
+    unsigned __int128 power = 1;
+    while (power < target) power *= 4;
+    dense_limit += power;
+  }
+  if (static_cast<unsigned __int128>(n) <= dense_limit) {
+    std::vector<size_t> positions(static_cast<size_t>(n));
+    std::iota(positions.begin(), positions.end(), size_t{0});
+    while (out.size() < static_cast<size_t>(k)) {
+      const auto slot = static_cast<size_t>(
+          RandBelow(static_cast<int64_t>(positions.size())));
+      const size_t selected = positions[slot];
+      positions[slot] = positions.back();
+      positions.pop_back();
+      out.push_back(r.start + Int(static_cast<int64_t>(selected)) * r.step);
+    }
+  } else {
+    std::unordered_set<size_t> used;
+    while (out.size() < static_cast<size_t>(k)) {
+      const auto selected = static_cast<size_t>(RandBelow(n));
+      if (used.insert(selected).second)
+        out.push_back(r.start + Int(static_cast<int64_t>(selected)) * r.step);
+    }
+  }
+  return result;
+}
+
 // random.choices(population, k=k) without weights.
 template <typename T>
 List<T> Choices(const List<T>& population, Idx k) {
@@ -236,6 +280,17 @@ List<T> Choices(const List<T>& population, Idx k) {
     if (n == 0) Fatal("IndexError", "list index out of range");
     result.vec().push_back(
         population.vec()[static_cast<int64_t>(std::floor(RandomFloat() * n))]);
+  }
+  return result;
+}
+
+inline List<Int> Choices(const Range& r, Idx k) {
+  List<Int> result;
+  for (int64_t i = 0; i < k; i++) {
+    if (r.n == 0) Fatal("IndexError", "list index out of range");
+    result.vec().push_back(
+        r.start +
+        Int(static_cast<int64_t>(std::floor(RandomFloat() * r.n))) * r.step);
   }
   return result;
 }

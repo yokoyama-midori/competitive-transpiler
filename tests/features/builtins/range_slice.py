@@ -1,0 +1,8 @@
+r = range(10)
+print(repr(r[2:5]))
+print(repr(r[::-1]))
+print(repr(r[1:9:3]))
+print(repr(range(10)[5:1:-2]))
+print(list(range(20)[3:15:4]))
+print(repr(range(5)[-3:]))
+print(repr(range(5)[:-2]))

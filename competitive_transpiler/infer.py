@@ -36,7 +36,7 @@ from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TRange, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
@@ -1293,7 +1293,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             m = {"int": st == INT or (not exact and st == BOOL), "float": st == FLOAT, "str": st == STR, "bool": st == BOOL,
                  "bytes": st == BYTES, "list": isinstance(st, TList) and not isinstance(st, TArray) or (not exact and isinstance(st, TArray)),
                  "dict": isinstance(st, TDict), "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)),
-                 "slice": st == LIBS.slice_type()}[ref]
+                 "slice": st == LIBS.slice_type(), "range": isinstance(st, TRange)}[ref]
             results.append(bool(m))
         if isinstance(raw, TOpt):  # Optional can be true only with a value: decide only when false is certain
             return False if all(r is False for r in results) else None
@@ -1815,10 +1815,6 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return BYTES
         if isinstance(op, ast.Add):
             if isinstance(lt, TArray) or isinstance(rt, TArray):
-                if any(isinstance(x, TArray) and x.code == "range" for x in (lt, rt)):
-                    if isinstance(node, ast.AugAssign) and isinstance(lt, TList) and not isinstance(lt, TArray):
-                        return TList(self.concat_elem(lt.elem, rt.elem, node, "list concatenation"))  # list += range is extend
-                    raise CompileError("range values cannot be concatenated (TypeError in Python)", ln)
                 if isinstance(lt, TArray) and isinstance(rt, TArray) and lt.code == rt.code:
                     return TArray(join(lt.elem, rt.elem, self.lossy_cb(node, "array concatenation")), lt.code)
                 raise CompileError(f"{lt} and {rt} cannot be concatenated (arrays can be concatenated only with the same typecode)", ln)
@@ -1912,8 +1908,6 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     or (isinstance(prev, TTuple) and isinstance(ct, TVTuple))):
                 raise CompileError("ordering comparisons between variable-length tuples (e.g. permutations) and fixed-length tuples are not supported", e.lineno)
             self.class_compare(op, prev, ct, e)
-            if isinstance(op, (ast.Eq, ast.NotEq)) and "range" in (self.array_codes(prev) | self.array_codes(ct)):
-                raise CompileError("== and != on range values are not supported (compare list(range(...)) instead)", e.lineno)
             if isinstance(op, (ast.Eq, ast.NotEq)) and {eq_family(unopt(prev)), eq_family(unopt(ct))} == {"list", "set"}:
                 # dict.keys() and items() are treated as lists; == with a set can be True in Python
                 raise CompileError("comparison between a list and a set is not supported (it may be a comparison of dict.keys()/items() with a set)",
@@ -2065,6 +2059,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         """list/dict/set cannot be dict keys or set elements (TypeError in Python)."""
         if t == LIBS.slice_type():  # hashing slice (Python 3.12+) is not supported
             raise CompileError(f"using a slice as {what} is not supported", getattr(node, "lineno", None))
+        if isinstance(t, TRange):
+            raise CompileError(f"using a range as {what} is not supported (range hashing is not implemented)",
+                               getattr(node, "lineno", None))
         bad = is_unhashable(t)
         self.touch_cmp(t, "__eq__", node)  # using a class value as a key uses __eq__ and __hash__
         if isinstance(t, TClass):
@@ -2137,6 +2134,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             for part in (sl.lower, sl.upper, sl.step):
                 if part is not None:
                     self.expect_int(self.ty(part, scope), part)
+            if isinstance(bt, TRange):
+                return TRange()
             if isinstance(bt, TClass):
                 self.used_libs.add("slice")
                 return self.class_getitem(bt, LIBS.slice_type(), e)
@@ -2152,6 +2151,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError("deque cannot be sliced (TypeError in Python)", e.lineno)
             raise CompileError(f"slicing {bt} is not supported", e.lineno)
         if not isinstance(sl, ast.Slice) and self.tyv(sl, scope) == LIBS.slice_type():  # a[slice(1, 3)]
+            if isinstance(bt, TRange):
+                return TRange()
             if isinstance(bt, TClass):
                 return self.class_getitem(bt, LIBS.slice_type(), e)
             if (isinstance(bt, TTuple) and isinstance(sl, ast.Call)
@@ -2206,6 +2207,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return STR
         if bt == BYTES:
             return INT  # indexing bytes yields int
+        if isinstance(bt, TRange):
+            return INT
         if isinstance(bt, (TList, TDeque, TVTuple)):
             return bt.elem
         raise CompileError(f"subscription of {bt} is not supported", e.lineno)
@@ -2245,6 +2248,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return None
 
     def ty_Attribute(self, e: ast.Attribute, scope: Scope) -> Type:
+        if e.attr in ("start", "stop", "step"):
+            bt = unopt(self.ty(e.value, scope))
+            if isinstance(bt, TRange):
+                return INT
         path = self.native_path(e, scope)
         if path in LIBS.consts:
             return LIBS.consts[path][0]
@@ -2374,6 +2381,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.union_list_type(t)  # list of the union of arm element types (non-iterable numeric arms raise TypeError at runtime)
         if isinstance(t, TClass):
             return self.class_iter(t)
+        if isinstance(t, TRange):
+            return TList(INT)
         if isinstance(t, TList):
             return TList(t.elem) if isinstance(t, TArray) else t  # iterating an array or sorted(array) yields a list
         if isinstance(t, (TSet, TDeque, TVTuple, TIter)):
@@ -3438,6 +3447,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def text_of(self, e: ast.expr, scope: Scope, line: int | None) -> Type:
         """The type of a displayed value (print, str, repr, format, f-strings). array is unsupported because its display differs from list (array('i', ...))."""
         t = self.ty(e, scope)
+        if isinstance(t, TRange):
+            return t
         if self.contains_array(t):
             if "range" in self.array_codes(t):
                 raise CompileError("printing a range is not supported (use list(range(...)) or extract its elements)", line)
@@ -3637,7 +3648,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         t = self.tyv(e.args[0], scope)
         if isinstance(t, TClass):
             return self.class_len(t, e)
-        if t not in (BOTTOM, STR, BYTES, MEMORYVIEW) and not isinstance(t, (TList, TTuple, TDict, TSet, TDeque, TVTuple)):
+        if t not in (BOTTOM, STR, BYTES, MEMORYVIEW) and not isinstance(t, (TRange, TList, TTuple, TDict, TSet, TDeque, TVTuple)):
             raise CompileError(f"len({t}) is not supported", e.lineno)
         return INT
 
@@ -3839,6 +3850,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         t = self.tyv(e.args[0], scope)
         if t == BOTTOM or isinstance(t, TList):
             return t
+        if isinstance(t, TRange):
+            return TIter(INT)
         if t == STR:
             return TList(STR)  # list of one-character strings in reverse order
         if isinstance(t, TVTuple):
@@ -3955,7 +3968,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError("range takes 1 to 3 arguments", e.lineno)
         for a in e.args:
             self.expect_int(self.tyv(a, scope), a)
-        return TArray(INT, "range")  # range as a value (same rt::List as list; display/comparison/mutation differ from Python, so unusable)
+        return TRange()
 
     def bi_any(self, e: ast.Call, scope: Scope) -> Type:
         self.args_exact(e, 1, "any")
@@ -4001,8 +4014,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             for arm in t.arms:
                 self.class_reference_type(arm, node)
         elif t not in (INT, FLOAT, BOOL, STR, BYTES, NONE, CLASS_REF, EXC) and not isinstance(
-                t, (TClass, TList, TDict, TSet, TTuple, TVTuple, TDeque)):
-            raise CompileError(f"Class references for {t} are not supported", getattr(node, "lineno", None))
+                t, (TClass, TRange, TList, TDict, TSet, TTuple, TVTuple, TDeque)):
+            raise CompileError(f"Class references for {t} ({type(t).__name__}) are not supported", getattr(node, "lineno", None))
         return CLASS_REF
 
     def bi_type(self, e: ast.Call, scope: Scope) -> Type:
@@ -4060,7 +4073,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return self.tyv(e.args[0], scope)
 
     # built-in type names allowed as the second isinstance argument
-    ISINSTANCE_BUILTINS = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice"}
+    ISINSTANCE_BUILTINS = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice", "range"}
 
     def isinstance_specs(self, spec: ast.expr, scope: Scope, node: ast.AST) -> list[tuple[str, object]]:
         """Turn the second isinstance argument (class name, built-in type name, or tuple of them) into ('class', ClassInfo) / ('builtin', name) items."""
@@ -4301,6 +4314,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.ty(node, scope)
         if isinstance(rt, TQueue):
             return self.queue_method(e, scope, rt, name)
+        if isinstance(rt, TRange):
+            if name not in ("count", "index"):
+                raise CompileError(f"method {name} of range is not supported", e.lineno)
+            self.args_exact(e, 1, name)
+            self.expect_int(self.tyv(e.args[0], scope), e.args[0])
+            return INT
         if isinstance(rt, TList):
             return self.list_method(e, scope, rt, name)
         if isinstance(rt, TDict):

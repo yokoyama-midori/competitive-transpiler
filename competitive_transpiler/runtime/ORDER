@@ -28,6 +28,7 @@
 17_str_methods optional triggers=Find,Count
 18_generator optional
 19_iterators optional triggers=In
+19b_range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue
 20_copy optional
 21_vtuple optional triggers=VTuple
 22_itertools optional
