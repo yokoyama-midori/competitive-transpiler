@@ -3303,7 +3303,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.class_iter_code(code, t)
         if t == BYTES:
             return f"rt::BytesToList({code})"
-        if isinstance(t, TRange) or "rt::MakeRange(" in code:
+        if isinstance(t, TRange):
             return f"rt::RangeToList({code})"
         if isinstance(t, TArray) and t.code == "range":
             print("RANGE ARRAY ASLIST", code, flush=True)

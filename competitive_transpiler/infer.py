@@ -2338,7 +2338,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if self.final and isinstance(it, ast.Call) and isinstance(it.func, ast.Name) \
                 and it.func.id in ("range", "enumerate", "zip"):
             # Record the types of these calls themselves for nested iterators (e.g. enumerate(zip(...)))
-            self.expr_types[id(it)] = TIter(r) if self.is_lazy_iter(it, scope) else TList(r)
+            if it.func.id == "range":
+                self.expr_types[id(it)] = TRange()
+            else:
+                self.expr_types[id(it)] = TIter(r) if self.is_lazy_iter(it, scope) else TList(r)
         return r
 
     def is_lazy_iter(self, it: ast.Call, scope: Scope) -> bool:

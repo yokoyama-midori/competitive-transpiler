@@ -484,6 +484,16 @@ List<T> ChainFrom(const Outer& outer) {
 }
 
 template <typename T>
+List<T> ChainFrom(const List<Range>& outer) {
+  List<T> result;
+  for (const auto& r : outer.vec()) {
+    List<Int> values = RangeToList(r);
+    for (const auto& value : values.vec()) result.vec().push_back(value);
+  }
+  return result;
+}
+
+template <typename T>
 List<std::tuple<T, T>> Pairwise(const List<T>& list) {
   List<std::tuple<T, T>> result;
   const auto& v = list.vec();
