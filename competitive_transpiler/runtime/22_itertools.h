@@ -276,6 +276,25 @@ List<VTuple<T>> ZipStar(const Outer& outer) {
   return result;
 }
 
+template <typename T>
+class Iter;
+
+// zip(*[iter(x)] * k): the same iterator may appear several times.  Pull one
+// item from each entry in turn; copies of an Iter share their position.
+template <typename T>
+List<VTuple<T>> ZipStar(const List<Iter<T>>& outer) {
+  List<VTuple<T>> result;
+  if (outer.vec().empty()) return result;
+  while (true) {
+    std::vector<T> column;
+    for (const auto& it : outer.vec()) {
+      if (!it.HasNext()) return result;
+      column.push_back(static_cast<T>(it.Next()));
+    }
+    result.vec().push_back(VTuple<T>(std::move(column)));
+  }
+}
+
 // heapq.merge(*iterables): repeatedly takes the smallest head (the earlier
 // iterable wins a tie), as CPython does.
 template <typename T, typename... Us>
