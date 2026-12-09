@@ -994,7 +994,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"rt::Extend({left}, {right});")
             return
         if isinstance(lt, TSet) and isinstance(s.op, ast.BitOr):
-            self.em.emit(f"rt::SetUpdate({left}, rt::AsList({right}));")
+            self.em.emit(f"rt::SetUpdate({left}, {self.as_list_code(right, rt)});")
             return
         if isinstance(lt, TList) and isinstance(s.op, ast.Mult):
             self.em.emit(f"rt::RepeatInPlace({left}, {self.as_int(right, rt)});")
@@ -3303,8 +3303,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.class_iter_code(code, t)
         if t == BYTES:
             return f"rt::BytesToList({code})"
-        if isinstance(t, TRange):
+        if isinstance(t, TRange) or "rt::MakeRange(" in code:
             return f"rt::RangeToList({code})"
+        if isinstance(t, TArray) and t.code == "range":
+            print("RANGE ARRAY ASLIST", code, flush=True)
         if isinstance(t, TUnion):
             return f"rt::UnionToList<{self.ct(self.inf.as_list_type(t).elem, None)}>({code})"  # type: ignore[union-attr]
         return code if isinstance(t, TList) else f"rt::AsList({code})"
@@ -3980,7 +3982,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return args[i] if isinstance(t, TSet) else f"rt::SetOf({self.as_list_code(args[i], t)})"
 
             if n == "update":
-                calls = [f"rt::SetUpdate({recv}, rt::AsList({args[i]}))" for i in range(len(a))]
+                calls = [f"rt::SetUpdate({recv}, {self.as_list_code(args[i], self.type_of(a[i]))})" for i in range(len(a))]
                 return calls[0] if len(calls) == 1 else "(" + ", ".join(calls) + ")"
             if n in ("difference_update", "intersection_update", "symmetric_difference_update"):
                 fn = {"difference_update": "DifferenceUpdate", "intersection_update": "IntersectionUpdate",

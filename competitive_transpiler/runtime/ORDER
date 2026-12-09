@@ -17,7 +17,7 @@
 09d_membership optional triggers=In
 09e_tuplecmp optional
 10_iter_helpers
-11_list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse
+11_list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse,Reversed
 11b_erase optional
 12_dict_methods optional triggers=Update
 12b_dict_items optional

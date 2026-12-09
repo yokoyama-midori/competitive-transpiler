@@ -4,7 +4,7 @@ Functions taking numbers accept int, float, bool, and types convertible to float
 
 from __future__ import annotations
 
-from ..types import BOOL, FLOAT, INT, TList, TTuple, TVTuple
+from ..types import BOOL, FLOAT, INT, TRange, TList, TTuple, TVTuple
 from .registry import INT_FULL_KIND, INT_KIND, LIBS, NUM_KIND, Kind, P
 
 LIBS.module("math")
@@ -39,6 +39,8 @@ LIBS.func("math.isclose",
 
 def _numeric_sequence(t) -> bool:
     """A list or tuple whose elements all have the same numeric type."""
+    if isinstance(t, TRange):
+        return True
     if isinstance(t, TList):  # includes array and range
         return t.elem in (INT, FLOAT, BOOL)
     if isinstance(t, TVTuple):
@@ -55,7 +57,7 @@ START_KIND = Kind("int or float", lambda t: t in (INT, FLOAT, BOOL), lambda gen,
 
 
 def _elem_type(t):
-    return t.elems[0] if isinstance(t, TTuple) else t.elem
+    return INT if isinstance(t, TRange) else (t.elems[0] if isinstance(t, TTuple) else t.elem)
 
 
 LIBS.func("math.prod", [P("iterable", POINT_KIND), P("start", START_KIND, "rt::Int(1)", True)],

@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 
 from ..errors import CompileError
-from ..types import BOOL, BOTTOM, FLOAT, INT, STR, TArray, TDeque, TIter, TList, TTuple, TVTuple, Type, is_intlike, unopt
+from ..types import BOOL, BOTTOM, FLOAT, INT, STR, TRange, TArray, TDeque, TIter, TList, TTuple, TVTuple, Type, is_intlike, unopt
 from .registry import LIBS, Kind, P, STR_KIND
 
 LIBS.module("array", "array.array", runtime=("44_array",))
@@ -20,6 +20,8 @@ ITEMSIZE = {"b": 1, "B": 1, "h": 2, "H": 2, "i": 4, "I": 4, "l": 8, "L": 8, "q":
 def seq_elem(t: Type) -> Type | None:
     """The element type of an iterable (list, tuple, range, set, deque, array); None for str and bytes (cannot initialize an array)."""
     t = unopt(t)
+    if isinstance(t, TRange):
+        return INT
     if isinstance(t, (TList, TDeque, TVTuple, TIter)):
         return t.elem
     if isinstance(t, TTuple) and t.elems and all(e == t.elems[0] for e in t.elems):

@@ -6,6 +6,7 @@
 #include "36_numeric_misc.h"
 #include "09c_concat.h"
 #include "14_set_methods.h"
+#include "19b_range.h"
 #include "21_vtuple.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
@@ -153,6 +154,13 @@ List<VTuple<T>> ProductOfLists(const List<List<T>>& lists) {
     if (pos < 0) break;
   }
   return result;
+}
+
+inline List<VTuple<Int>> ProductOfLists(const List<Range>& ranges) {
+  List<List<Int>> lists;
+  lists.vec().reserve(ranges.vec().size());
+  for (const auto& r : ranges.vec()) lists.vec().push_back(RangeToList(r));
+  return ProductOfLists(lists);
 }
 
 // product(a, repeat=n) with a run-time n.

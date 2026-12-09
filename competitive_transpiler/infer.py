@@ -3048,9 +3048,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if name == "product" and len(e.args) == 1 and isinstance(e.args[0], ast.Starred) and not e.keywords:
             # product(*list of lists): the count is decided at runtime; elements are tuples with runtime length
             outer = self.as_list_type(self.ty(e.args[0].value, scope))
-            if outer is not None and outer.elem != BOTTOM and not (isinstance(outer.elem, TList)):
+            if outer is not None and outer.elem != BOTTOM and not isinstance(outer.elem, (TList, TRange)):
                 raise CompileError(f"product(*x) requires x to be a list of lists ({outer})", e.lineno)
-            return TList(TVTuple(BOTTOM if outer is None or outer.elem == BOTTOM else outer.elem.elem))
+            elem = BOTTOM if outer is None or outer.elem == BOTTOM else (
+                INT if isinstance(outer.elem, TRange) else outer.elem.elem)
+            return TList(TVTuple(elem))
         if name == "chain" and len(e.args) == 1 and isinstance(e.args[0], ast.Starred) and not e.keywords:
             outer = self.as_list_type(self.ty(e.args[0].value, scope))
             if outer is None or outer.elem == BOTTOM:
