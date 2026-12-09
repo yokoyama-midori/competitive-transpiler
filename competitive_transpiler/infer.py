@@ -4192,6 +4192,17 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     ARRAY_METHODS = {"append", "extend", "insert", "pop", "remove", "reverse", "count", "index", "tolist", "fromlist"}
     BYTEARRAY_METHODS = {"append", "extend", "insert", "pop", "remove", "reverse", "count", "index", "clear", "copy", "decode", "hex"}
 
+    def warn_list_union(self, expr: ast.expr, elem: Type, node: ast.AST, scope: Scope) -> None:
+        if not isinstance(expr, ast.Name):
+            return
+        v = self.var_of(expr, scope)
+        cur = unopt(v.raw) if v is not None else None
+        if isinstance(cur, TList) and {unopt(cur.elem), unopt(elem)} == {INT, FLOAT}:
+            self.diag.warn(
+                f"list {v.name}: int and float elements are stored as a union"
+                " (the element type is checked on access)",
+                getattr(node, "lineno", None))
+
     def list_method(self, e: ast.Call, scope: Scope, rt: TList, name: str) -> Type:
         f = e.func
         assert isinstance(f, ast.Attribute)
@@ -4225,6 +4236,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return TIter(rt.elem)
         if name == "append":
             self.args_exact(e, 1, "append")
+            self.warn_list_union(f.value, self.ty(a[0], scope), e, scope)
             self.refine(f.value, mk(self.ty(a[0], scope)), scope)
             return NONE
         if name == "extend":
@@ -4234,11 +4246,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if t != BOTTOM and lv is None:
                 raise CompileError(f"extend の引数が反復できません: {t}", e.lineno)
             if lv is not None:
+                self.warn_list_union(f.value, lv.elem, e, scope)
                 self.refine(f.value, mk(lv.elem), scope)  # 引数が range、array、tuple、str などでも、要素の型だけを使う
             return NONE
         if name == "insert":
             self.args_exact(e, 2, "insert")
             self.expect_int(self.ty(a[0], scope), a[0])
+            self.warn_list_union(f.value, self.ty(a[1], scope), e, scope)
             self.refine(f.value, mk(self.ty(a[1], scope)), scope)
             return NONE
         if name == "pop":
