@@ -1069,7 +1069,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         flush = member("flush", [])
         read_expr = f"[{obj}](rt::StreamSize n) -> rt::Str {{ return {read}; }}" if read else "{}"
         readline_expr = f"[{obj}](rt::StreamSize n) -> rt::Str {{ return {readline}; }}" if readline else "{}"
-        write_expr = f"[{obj}](const rt::Str& s) -> int64_t {{ return {write}; }}" if write else "{}"
+        write_expr = f"[{obj}](const rt::Str& s) -> int64_t {{ return rt::IdxOf({write}); }}" if write else "{}"
         flush_expr = f"[{obj}] {{ {flush}; }}" if flush else "[] {}"
         return f"rt::MakeTextStream({read_expr}, {readline_expr}, {write_expr}, {flush_expr}, {obj}.get())"
 
