@@ -1,9 +1,9 @@
-"""`type(x)` の比較の、書き換え（AST）。
+"""Rewrite comparisons of `type(x)` (AST).
 
-`type(x) is T`、`type(x) == T`、`type(x) is not T`、`type(x) != T`（T の側が左でもよい）を、`__type_is(x, T)`（と、その `not`）にする。
+Rewrite `type(x) is T`, `type(x) == T`, `type(x) is not T`, and `type(x) != T` (with T on either side) to `__type_is(x, T)` (and its negation).
 Only comparisons against statically named classes use this narrowing pass.
-isinstance と違い、型が完全に一致するときだけ真になる（`type(True) is int` は偽、派生クラスの値は、基底クラスでは偽）。
-ユーザーが `type` という名前を定義しているときは、書き換えない。
+Unlike isinstance, this is true only for an exact type match (`type(True) is int` is false, and a derived-class value is false for its base).
+The rewrite is skipped when the user defines a name `type`.
 """
 
 from __future__ import annotations

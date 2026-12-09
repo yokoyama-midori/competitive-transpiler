@@ -46,7 +46,7 @@
 
 #if defined(COMPETITIVE_TRANSPILER_INT_PROMOTE) && defined(__x86_64__) && \
     defined(__GNUC__) && !defined(__clang__)
-#include <immintrin.h>  // 多倍長整数の NTT が、AVX2 を使う（00b_bigint）
+#include <immintrin.h>  // The big-integer NTT uses AVX2 (00b_bigint)
 #endif
 #include <sys/mman.h>
 #include <sys/stat.h>

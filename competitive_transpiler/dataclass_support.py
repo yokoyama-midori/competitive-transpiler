@@ -1,10 +1,10 @@
-"""`@dataclass` のクラスを、フィールドから生成したメソッドを持つ、普通のクラスに書き換える（AST の書き換え）。
+"""Rewrite `@dataclass` classes into ordinary classes with methods generated from fields (an AST rewrite).
 
-生成するもの: `__init__`（`__post_init__` があれば、最後に呼ぶ）、`__repr__`、`__eq__`、`order=True` の
-`__lt__` / `__le__` / `__gt__` / `__ge__`、`frozen=True` または `unsafe_hash=True` の `__hash__`。
-クラスがすでに定義しているメソッドは、生成しない（Python と同じ）。
-`frozen=True` で、代入が FrozenInstanceError になる動作と、`asdict` などの関数は、未対応。
-対象は、モジュール直下のクラス。`from dataclasses import dataclass, field` の import は、取り除く。
+Generated: `__init__` (calling `__post_init__` last if present), `__repr__`, `__eq__`, `__lt__` / `__le__` /
+`__gt__` / `__ge__` for `order=True`, and `__hash__` for `frozen=True` or `unsafe_hash=True`.
+Methods already defined by the class are not generated (as in Python).
+Assignment raising FrozenInstanceError for `frozen=True`, and functions such as `asdict`, are not supported.
+Targets are module-level classes. Imports `from dataclasses import dataclass, field` are removed.
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ from dataclasses import dataclass as _dataclass
 class Field:
     name: str
     annotation: ast.expr | None
-    default: ast.expr | None = None  # 既定値の式
+    default: ast.expr | None = None  # default value expression
     factory: ast.expr | None = None  # default_factory
     init: bool = True
 
 
 def dataclass_decorator(d: ast.expr, names: set[str], modules: set[str]) -> ast.Call | bool:
-    """デコレータが dataclass なら、そのキーワード引数を持つ Call（引数なしなら True）。違えば False。"""
+    """If the decorator is dataclass, a Call with its keyword arguments (True when no arguments); otherwise False."""
     target = d.func if isinstance(d, ast.Call) else d
     ok = (isinstance(target, ast.Name) and target.id in names) or (
         isinstance(target, ast.Attribute) and target.attr == "dataclass" and isinstance(target.value, ast.Name)
@@ -74,7 +74,7 @@ def parse_field(stmt: ast.AnnAssign, field_names: set[str], modules: set[str]) -
 
 
 def desugar_dataclasses(tree: ast.Module) -> ast.Module:
-    names: set[str] = set()  # `from dataclasses import dataclass as dc` の dc
+    names: set[str] = set()  # dc from `from dataclasses import dataclass as dc`
     field_names: set[str] = set()
     modules: set[str] = set()
     drop: list[ast.stmt] = []
@@ -89,7 +89,7 @@ def desugar_dataclasses(tree: ast.Module) -> ast.Module:
             drop.append(s)
     if not names and not modules:
         return tree
-    registry: dict[str, tuple[list[Field], bool]] = {}  # dataclass の名前 -> (フィールド, __post_init__ があるか)
+    registry: dict[str, tuple[list[Field], bool]] = {}  # dataclass name -> (fields, whether __post_init__ exists)
     for s in tree.body:
         if not isinstance(s, ast.ClassDef) or len(s.decorator_list) != 1:
             continue
@@ -104,7 +104,7 @@ def desugar_dataclasses(tree: ast.Module) -> ast.Module:
 def convert(cls: ast.ClassDef, opts, field_names: set[str], modules: set[str], registry) -> None:
     fields: list[Field] = []
     post_init = False
-    for b in cls.bases:  # 基底クラスが dataclass なら、そのフィールドを先に並べる
+    for b in cls.bases:  # if a base is a dataclass, list its fields first
         if isinstance(b, ast.Name) and b.id in registry:
             fields = [Field(f.name, f.annotation, f.default, f.factory, f.init) for f in registry[b.id][0]]
             post_init = registry[b.id][1]
@@ -114,7 +114,7 @@ def convert(cls: ast.ClassDef, opts, field_names: set[str], modules: set[str], r
                 and not is_classvar(stmt.annotation)):
             f = parse_field(stmt, field_names, modules)
             fields = [x for x in fields if x.name != f.name] + [f] if any(x.name == f.name for x in fields) else fields + [f]
-            continue  # フィールドの宣言は、__init__ へ移す
+            continue  # field declarations move to __init__
         body.append(stmt)
     defined = {s.name for s in body if isinstance(s, ast.FunctionDef)}
     post_init = post_init or "__post_init__" in defined
@@ -134,7 +134,7 @@ def convert(cls: ast.ClassDef, opts, field_names: set[str], modules: set[str], r
             if f.factory is not None:
                 params.append(f"{f.name}{ann} = None")
                 fac = f.factory
-                literal = {"list": "[]", "dict": "{}", "set": "set()"}  # 型は、注釈と、条件式の合成から決まる
+                literal = {"list": "[]", "dict": "{}", "set": "set()"}  # the type is decided by the annotation and conditional-expression join
                 if isinstance(fac, ast.Lambda):
                     call = ast.unparse(fac.body)
                 elif isinstance(fac, ast.Name) and fac.id in literal:

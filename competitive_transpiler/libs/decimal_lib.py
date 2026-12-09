@@ -1,8 +1,7 @@
-"""decimal: Decimal（有限の値のみ。Infinity と NaN は未対応）。C++ の実装は runtime/42_decimal.h。
+"""decimal: Decimal (finite values only; Infinity and NaN are unsupported). C++ implementation: runtime/42_decimal.h.
 
 Context assignments to prec, rounding, Emax and Emin are rewritten to setter calls.
-丸めの種類（`decimal.ROUND_HALF_UP` など）は、CPython と同じ、str の値。
-"""
+Rounding modes (e.g. `decimal.ROUND_HALF_UP`) are str values as in CPython."""
 
 from __future__ import annotations
 
@@ -14,10 +13,10 @@ LIBS.module("decimal", "decimal.Decimal", runtime=("42_decimal",))
 DECIMAL = LIBS.opaque_type("decimal.Decimal", "rt::Decimal", unionable=True)
 D = DECIMAL
 
-# Decimal(値): int、bool、float（正確な値）、str、Decimal
+# Decimal(value): int, bool, float (exact value), str, Decimal
 NEW_KIND = Kind("int、bool、float、str、Decimal", lambda t: t in (INT, BOOL, FLOAT, STR, D),
                 lambda gen, e, code, t: gen.as_int(code, t))
-# 演算の相手（int は、正確な Decimal として扱う）
+# arithmetic operands (int is treated as an exact Decimal)
 OPERAND_KIND = Kind("int、Decimal", lambda t: t == D or t in (INT, BOOL), lambda gen, e, code, t: gen.as_int(code, t))
 
 LIBS.func("decimal.Decimal", [P("value", NEW_KIND, "")], D, "rt::DecNew({value})")
@@ -31,7 +30,7 @@ for name in ("ROUND_UP", "ROUND_DOWN", "ROUND_CEILING", "ROUND_FLOOR", "ROUND_HA
              "ROUND_HALF_EVEN", "ROUND_05UP"):
     LIBS.const(f"decimal.{name}", STR, f'rt::Str("{name}")')
 
-# ---- メソッド
+# ---- methods
 LIBS.method(D, "quantize", [P("exp", OPERAND_KIND), P("rounding", STR_KIND, "std::string()")], D,
             "rt::DecQuantize({self}, {exp}, {rounding})")
 LIBS.method(D, "sqrt", [], D, "rt::DecSqrt({self})")
@@ -41,9 +40,9 @@ LIBS.method(D, "normalize", [], D, "rt::DecNormalizeValue({self})")
 
 for dunder, mode in (("__ceil__", "ROUND_CEILING"), ("__floor__", "ROUND_FLOOR"), ("__trunc__", "ROUND_DOWN")):
     LIBS.method(D, dunder, [], INT, f'rt::DecToInt(rt::DecToIntegral({{self}}, "{mode}"))')
-LIBS.formattable(D)  # 書式指定は、f 型のみ（実行時に検査する）
+LIBS.formattable(D)  # only f format specs are supported (checked at runtime)
 
-# ---- 演算（int は、正確な Decimal として扱う。float との演算は、CPython と同じく未対応）
+# ---- arithmetic (int is an exact Decimal; float arithmetic is unsupported, as in CPython)
 for op, fn in (("+", "DecAdd"), ("-", "DecSub"), ("*", "DecMul"), ("/", "DecDiv"), ("//", "DecFloorDiv"), ("%", "DecMod")):
     for a, b in ((D, D), (D, "int"), ("int", D)):
         LIBS.binop(a, op, b, D, f"rt::{fn}({{l}}, {{r}})")

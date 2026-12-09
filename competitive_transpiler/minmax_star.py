@@ -1,9 +1,9 @@
-"""max / min の星付き引数を、反復可能な 1 引数の形に書き換える（AST の書き換え）。
+"""Rewrite max/min with starred arguments to the one-iterable form (an AST rewrite).
 
     max(a, *b, key=f)  ->  max([a, *b], key=f)
 
-星付きの引数があると、位置引数の個数が実行時に決まる。組み込みの max / min は、1 引数なら反復可能な値、
-2 引数以上なら値の並びとして扱うので、値を list にまとめれば同じ結果になる。
+With a starred argument the number of positional arguments is decided at runtime. Built-in max/min treat one argument as
+an iterable and two or more arguments as values, so collecting the values into a list gives the same result.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ NAMES = ("max", "min")
 
 
 def _shadowed(tree: ast.Module) -> bool:
-    """max / min が、組み込み以外の名前として使われていないか（保守的に調べる）。"""
+    """Check conservatively whether max/min are used as non-builtin names."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in NAMES and isinstance(node.ctx, (ast.Store, ast.Del)):
             return True

@@ -1,14 +1,16 @@
-"""モジュール直下の `if` / `for` / `while` などの中にある `def` を、その文の直前へ移す（AST の書き換え）。
+"""Move `def` statements inside module-level `if` / `for` / `while` etc. to just before that statement (an AST rewrite).
 
     for a, b in pairs:                    def func(p):
         def func(p):               →          return p * n
             return p * n                  for a, b in pairs:
         ...                                   ...
 
-モジュール直下では、`def` の本体が参照する外側の変数は、すべてグローバル変数なので、定義を繰り返しても、
-同じ関数になる。移すのは、次の条件を満たす `def` だけ（満たさないものは、そのまま残し、従来どおり変換エラー）。
-  - 同じ名前が、モジュール内のほかの場所で、定義も代入もされていない（`if` の両側で別の本体を定義する形は、移せない）
-  - デコレータがない、既定値がない（既定値は、`def` の実行時の値で決まるため）
+At module level, variables referenced by a `def` body are all globals, so repeating the definition still yields the
+same function. Only defs satisfying the following conditions are moved (others are left as-is and still produce a
+compile error):
+  - The same name is not defined or assigned elsewhere in the module (different bodies on both sides of an `if`
+    cannot be moved).
+  - There are no decorators and no defaults (defaults depend on the value at def execution time).
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ def hoist_module_defs(tree: ast.Module) -> ast.Module:
     count = module_binding_counts(tree)
 
     def extract(body: list[ast.stmt], out: list[ast.stmt]) -> list[ast.stmt]:
-        """body の中の、移せる def を out に集め、残りを返す。"""
+        """Collect movable defs from body into out and return the rest."""
         rest: list[ast.stmt] = []
         for s in body:
             if (isinstance(s, ast.FunctionDef) and not s.decorator_list and not has_defaults(s)
@@ -56,7 +58,7 @@ def hoist_module_defs(tree: ast.Module) -> ast.Module:
     for s in tree.body:
         if isinstance(s, COMPOUND):
             moved: list[ast.stmt] = []
-            extract([s], moved)  # s 自身は残す（中身だけ書き換わる）
+            extract([s], moved)  # keep s itself (only its contents are rewritten)
             new_body += moved
         new_body.append(s)
     tree.body = new_body
@@ -65,7 +67,7 @@ def hoist_module_defs(tree: ast.Module) -> ast.Module:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 関数の中の class を、関数の直前（モジュール直下）へ移す
+# Move classes inside functions to just before the function (module level)
 
 def descendants(table: "symtable.SymbolTable"):  # type: ignore[name-defined]
     for c in table.get_children():
@@ -74,15 +76,17 @@ def descendants(table: "symtable.SymbolTable"):  # type: ignore[name-defined]
 
 
 def hoist_local_classes(tree: ast.Module, gen: NameGen | None = None) -> ast.Module:
-    """関数の中の class を、モジュール直下へ移す。
+    """Move classes inside functions to module level.
 
-    外側の関数の変数を参照するクラスは、次の条件を満たすときだけ移す（満たさないものは、そのまま残し、従来どおり
-    変換エラー）。
-      - 関数は、モジュール直下で定義され、呼び出しが 1 回以下で、自分自身を呼ばない（`main` のような関数）
-      - 参照される外側の変数は、その関数の変数（引数か、代入される変数）で、モジュール直下に同じ名前がない
-      - クラスの定義の時点（本体、基底クラス）では、その変数を読まない
-    参照される変数は、関数の先頭に `global` を付けて、グローバル変数にする（関数が 1 回しか実行されないので、
-    意味は変わらない）。引数は、別名のグローバル変数に代入して、クラスの中の参照を、その別名にする。
+    A class that references variables of the enclosing function is moved only when all of the following hold
+    (otherwise it is left as-is and still produces a compile error):
+      - The function is defined at module level, is called at most once, and does not call itself (e.g. main).
+      - Each referenced outer variable is that function's variable (a parameter or an assigned variable) and there
+        is no module-level variable with the same name.
+      - The variable is not read at class definition time (body or base classes).
+    Referenced variables are made global by adding `global` at the start of the function (behavior is unchanged
+    because the function runs at most once). Parameters are assigned to aliased globals, and references inside the
+    class use the aliases.
     """
     funcs = [s for s in tree.body if isinstance(s, ast.FunctionDef) and not s.decorator_list]
     if not any(isinstance(st, ast.ClassDef) for f in funcs for st in f.body):
@@ -104,7 +108,7 @@ def hoist_local_classes(tree: ast.Module, gen: NameGen | None = None) -> ast.Mod
             new_body.append(s)
             continue
         ftable = func_tables[s.name]
-        if load_count[s.name] > 1:  # 2 回以上呼ばれる、または自分自身を呼ぶ
+        if load_count[s.name] > 1:  # called more than once, or calls itself
             new_body.append(s)
             continue
         params = {a.arg for a in s.args.args + s.args.kwonlyargs + s.args.posonlyargs}
@@ -125,7 +129,7 @@ def hoist_local_classes(tree: ast.Module, gen: NameGen | None = None) -> ast.Mod
             if len(ctables) != 1:
                 continue
             all_tables = [ctables[0], *descendants(ctables[0])]
-            # 外側の関数の変数を参照している名前
+            # names that reference variables of the enclosing function
             captured: set[str] = set()
             nonlocal_used = False
             shadowed = False
@@ -142,12 +146,12 @@ def hoist_local_classes(tree: ast.Module, gen: NameGen | None = None) -> ast.Mod
             for name in captured:
                 try:
                     sym = ftable.lookup(name)
-                except KeyError:  # クラスの中のメソッドの変数を、その中の関数が参照している（外側の関数のものではない）
+                except KeyError:  # a nested function references a method variable of the class, not an outer-function variable
                     continue
                 if not (sym.is_local() or sym.is_parameter()) or module_bound[name] > 0 or name in declared_global_names(tree):
                     ok = False
                     break
-                # 関数の中の def、class、import で束縛される名前は、グローバル変数にできない
+                # names bound by def, class, or import inside the function cannot become globals
                 if any(isinstance(x, (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))
                        and (getattr(x, "name", None) == name
                             or (isinstance(x, (ast.Import, ast.ImportFrom))
@@ -155,7 +159,7 @@ def hoist_local_classes(tree: ast.Module, gen: NameGen | None = None) -> ast.Mod
                        for x in ast.walk(s)):
                     ok = False
                     break
-                # クラスの中のメソッドなどが、同じ名前を、自分の変数として持つときは、改名できない
+                # renaming is impossible when a method in the class has the same name as its own variable
                 for t in all_tables:
                     if t is not ctables[0] or True:
                         try:
@@ -167,7 +171,7 @@ def hoist_local_classes(tree: ast.Module, gen: NameGen | None = None) -> ast.Mod
                 continue
             if class_definition_loads(st) & captured:
                 continue
-            # 移す
+            # move
             s.body.remove(st)
             for name in sorted(captured):
                 if name in params:

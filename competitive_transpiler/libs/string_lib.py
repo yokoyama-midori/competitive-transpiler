@@ -1,4 +1,4 @@
-"""string: 文字の定数。"""
+"""string: character constants."""
 
 from __future__ import annotations
 

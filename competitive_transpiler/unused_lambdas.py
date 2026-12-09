@@ -1,12 +1,14 @@
-"""どこからも読まれない `名前 = lambda ...` の代入を取り除く（AST の書き換え）。
+"""Remove assignments `name = lambda ...` that are never read (an AST rewrite).
 
-lambda を作る文は、既定値を持たなければ、副作用がない。その名前を、プログラム全体で一度も読まなければ（`Name` の Load がなければ）、代入は、
-実行結果に影響しない。関数の中や、`if` の中の代入も、対象にする（変換器は、呼ばれない lambda の本体の型を決められず、関数の値の変数として
-出力できないため）。
-  - 取り除くと、別の lambda が読まれなくなることがあるので、変わらなくなるまで繰り返す。
-  - クラス本体の `名前 = lambda ...` は、メソッドになり、属性として読まれるので、対象にしない。
-  - `global`、`nonlocal`、`del` に現れる名前は、対象にしない。
-  - `a, b = lambda: 1, lambda: 2` のような、lambda だけのタプルの代入は、先に、1 つずつの代入に分ける（lambda を作る順序は、結果に影響しない）。
+A statement creating a lambda has no side effects if it has no defaults. If the name is never read in the program
+(no `Name` load), the assignment does not affect the result. Assignments inside functions or if statements are also
+targets (the transpiler cannot determine the type of the uncalled lambda body and cannot emit it as a function-valued
+variable).
+  - Removing one lambda may make another unread, so repeat until no change.
+  - `name = lambda ...` in a class body becomes a method and is read as an attribute, so it is not targeted.
+  - Names appearing in `global`, `nonlocal`, or `del` are not targeted.
+  - Tuple assignments of only lambdas, such as `a, b = lambda: 1, lambda: 2`, are first split into individual
+    assignments (the order of lambda creation does not affect the result).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ def removable(s: ast.stmt) -> str | None:
 
 
 def split_lambda_tuples(tree: ast.Module) -> None:
-    """`a, b = lambda ..., lambda ...`（左辺は、重複しない名前。lambda は、既定値なし）を、1 つずつの代入に分ける。"""
+    """Split `a, b = lambda ..., lambda ...` (distinct target names; lambdas without defaults) into individual assignments."""
     for _, _, sub in walk_stmt_lists(tree):
         out: list[ast.stmt] = []
         for s in sub:
@@ -47,14 +49,14 @@ def used_names(tree: ast.Module) -> set[str]:
     used: set[str] = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Store):
-            used.add(n.id)  # Load と Del
+            used.add(n.id)  # Load and Del
         elif isinstance(n, (ast.Global, ast.Nonlocal)):
             used.update(n.names)
     return used
 
 
 def sweep(body: list[ast.stmt], used: set[str], in_class: bool) -> bool:
-    """body（と、その中の文）から、読まれない lambda の代入を取り除く。取り除いたら True。"""
+    """Remove unread lambda assignments from body (and nested statements). Return True if anything was removed."""
     changed = False
     for i, s in enumerate(body):
         name = None if in_class else removable(s)
@@ -65,7 +67,7 @@ def sweep(body: list[ast.stmt], used: set[str], in_class: bool) -> bool:
         if isinstance(s, ast.ClassDef):
             changed |= sweep(s.body, used, True)
             continue
-        inner = False if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) else in_class  # メソッドの本体は、ローカル
+        inner = False if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) else in_class  # method bodies are local
         for sub in stmt_lists(s):
             changed |= sweep(sub, used, inner)
     return changed

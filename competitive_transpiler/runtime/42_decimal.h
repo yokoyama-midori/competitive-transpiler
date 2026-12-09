@@ -310,7 +310,8 @@ struct Decimal {
   Decimal(bool n, std::string d, int64_t e)
       : neg(n), digits(std::move(d)), exp(e) {}
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-  Decimal(const Int& v) {  // NOLINT: 任意の大きさの整数も、正確に表せる
+  Decimal(const Int& v) {  // NOLINT: arbitrary-precision integers are
+                           // represented exactly
     neg = v.sign() < 0;
     digits = abs(v).to_string();
   }

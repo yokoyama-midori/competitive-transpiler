@@ -1,24 +1,24 @@
-"""呼び出し（`Call` ノード）が何を呼ぶかの解決結果。
+"""Resolution result for what a call (`Call` node) invokes.
 
-型推論とコード生成は、どちらも同じ `Infer.resolve_call` の結果を見て分岐する。
-判定の条件（クラス名か、標準ライブラリか、ユーザーの関数か、組み込みか、メソッドか）を 1 か所に置くことで、
-片方だけを変えて食い違うことを防ぐ。
+Type inference and code generation both branch on the same `Infer.resolve_call` result. Keeping the decision
+conditions (class name, standard library, user function, builtin, method) in one place prevents one side from
+changing without the other.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# 呼び出しの種類
-CLASS = "class"            # クラス名の呼び出し（インスタンスの生成）。ref は ClassInfo
-NATIVE = "native"          # 標準ライブラリの関数。ref は "math.sqrt" のようなパス
-OPEN_STDIN = "open_stdin"  # open(0) など、標準入力を開く呼び出し
-USER = "user"              # def で定義した関数。ref は FuncInfo
-BUILTIN = "builtin"        # 組み込み関数。ref は関数名
-METHOD = "method"          # メソッドの呼び出し（obj.f(...)）
-VALUE = "value"            # 変数や引数に入っている関数の呼び出し（op(a, b)）
-SUPER = "super"            # super().method(...)。ref はメソッド名
-EXCEPTION = "exception"    # 組み込みの例外の生成（ValueError("msg")）。ref は例外の型名
+# call kinds
+CLASS = "class"            # call of a class name (instance creation). ref is ClassInfo
+NATIVE = "native"          # standard-library function. ref is a path such as "math.sqrt"
+OPEN_STDIN = "open_stdin"  # a call opening stdin, such as open(0)
+USER = "user"              # function defined with def. ref is FuncInfo
+BUILTIN = "builtin"        # builtin function. ref is the function name
+METHOD = "method"          # method call (obj.f(...))
+VALUE = "value"            # call of a function held in a variable or parameter (op(a, b))
+SUPER = "super"            # super().method(...). ref is the method name
+EXCEPTION = "exception"    # creation of a built-in exception (ValueError("msg")). ref is the exception type name
 
 
 @dataclass(frozen=True)

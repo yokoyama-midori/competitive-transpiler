@@ -1,9 +1,9 @@
-"""型の整合の検査: 値の型が、その値を受け取る側（変数、引数、戻り値、コンテナの要素）の型へ、そのまま渡せるか。
+"""Type compatibility checks: whether a value type can be passed as-is to the receiving side (variable, argument, return value, container element).
 
-list / dict / set は、実体を参照で共有する。要素の型が決まっていない空のコンテナ（`a = []`）は、
-最終的に int と仮定される（`fill_default`）が、同じ実体を指す別の式が `list[str]` と決まっていると、
-生成される C++ の型が食い違う。そのまま出力すると g++ のエラーになり、利用者は原因を読み取れない。
-この検査は、食い違いを、行番号付きの変換エラーにする。
+list / dict / set share their contents by reference. An empty container with an undecided element type (`a = []`)
+is eventually assumed to hold int (`fill_default`), but if another expression referring to the same object is
+decided to be `list[str]`, the generated C++ types differ. Emitting that directly would produce a g++ error that
+users cannot interpret. This check turns the mismatch into a compile error with a line number.
 """
 
 from __future__ import annotations
@@ -16,44 +16,43 @@ CONTAINERS = (TList, TDict, TSet, TDeque, TTuple, TVTuple, TIter)
 
 
 def family(t: Type):
-    """コンテナの種類（list、dict など）。コンテナでなければ None。"""
+    """The container kind (list, dict, etc.), or None if not a container."""
     t = unopt(t)
     return next((k for k in CONTAINERS if isinstance(t, k)), None)
 
 
 def emitted(t: Type) -> Type:
-    """C++ に出力される型（未決定の要素は int と仮定される）。"""
+    """The type emitted to C++ (undecided elements are assumed to be int)."""
     d = fill_default(t)
     return t if d is None else d
 
 
 def compatible(s: Type, d: Type, by_value: bool = True) -> bool:
-    """型 s の値を、型 d の入れ物へそのまま渡せるか（int から float など、変換が入る場合は、渡せるとみなす）。
+    """Whether a value of type s can be passed as-is to a place of type d (conversions such as int to float are allowed).
 
-    by_value: 値のコピーで渡る位置（変数そのもの、タプルの要素）。値は、それを arm に持つユニオン型に、変換して渡せる。
-    list などの要素の位置では、実体を共有するので、要素の型が違うものは、渡せない。
-    """
-    if s == d or s == NONE or d == NONE:  # None だけの型は、まだ決まっていない（または、渡す先の型の目安）ので、検査しない
+    by_value: positions passed by value (a variable itself, tuple elements). A value can be converted to a union containing it as an arm.
+    In element positions of list and similar, the contents are shared, so mismatched element types cannot be passed."""
+    if s == d or s == NONE or d == NONE:  # a None-only type is not yet decided (or is a hint for the destination), so do not check
         return True
     if by_value and isinstance(d, TUnion) and (s in d.arms or (isinstance(s, TUnion) and all(a in d.arms for a in s.arms))):
         return True
     if isinstance(d, TOpt):
         return s == NONE or compatible(unopt(s), d.inner)
     if isinstance(s, TOpt):
-        return compatible(s.inner, d)  # 値の取り出しは、別の仕組みが検査する
+        return compatible(s.inner, d)  # unwrapping is checked by another mechanism
     if s in (INT, BOOL, FLOAT) and d in (INT, BOOL, FLOAT):
         return True
     if s == NONE and isinstance(d, TClass):
         return True
     if isinstance(s, TClass) and isinstance(d, TClass):
-        return is_subclass(s.name, d.name)  # 派生クラスの値は、基底クラスの変数に入れられる
+        return is_subclass(s.name, d.name)  # a derived-class value can be stored in a base-class variable
     if isinstance(s, TTuple) and isinstance(d, TTuple):
-        # 代入先のタプル（`(p, q), r = [1, 2], 3`）の型は、分解の目安なので、要素の種類が違う（list と tuple）ものは見ない
+        # The type of a tuple target (`(p, q), r = [1, 2], 3`) is a hint for unpacking, so different element kinds (list vs tuple) are ignored
         return len(s.elems) == len(d.elems) and all(
             compatible(a, b, by_value) or (family(a) is not None and family(b) is not None and family(a) is not family(b))
             for a, b in zip(s.elems, d.elems))
     if isinstance(s, (TTuple, TVTuple)) and isinstance(d, (TTuple, TVTuple)):
-        return by_value or type(s) is type(d)  # list などの要素の位置では、tuple を tuple[T, ...] へ、そのまま渡せない（作り直しが要る）
+        return by_value or type(s) is type(d)  # in element positions, tuple cannot be passed as tuple[T, ...] without rebuilding it
     for kind in (TList, TSet, TDeque, TIter):
         if isinstance(s, kind) and isinstance(d, kind):
             return compatible(s.elem, d.elem, False)
@@ -63,10 +62,9 @@ def compatible(s: Type, d: Type, by_value: bool = True) -> bool:
 
 
 def mismatch(src: Type, dst: Type) -> bool:
-    """同じ種類のコンテナ（list どうし、dict どうしなど）の、要素の型の食い違い。
+    """Element-type mismatch for containers of the same kind (list vs list, dict vs dict, etc.).
 
-    それ以外の組み合わせは見ない。式の型の「期待される型」には、`x in s` の s のように、値の行き先ではなく、
-    空のリテラルの型を決めるための目安として渡されるものがあり、そこでの種類の違いは食い違いではない。
-    """
+    Other combinations are ignored. An expression's "expected type" may be a hint for deciding an empty literal's type, as with s in `x in s`,
+    rather than the value's destination; kind differences there are not mismatches."""
     s, d = unopt(emitted(src)), unopt(emitted(dst))
     return any(isinstance(s, k) and isinstance(d, k) for k in CONTAINERS) and not compatible(s, d)

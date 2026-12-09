@@ -1,8 +1,9 @@
-"""`typing.cast(型, 値)` を、値に置き換える。`isinstance` の第 2 引数の `typing.List` などを、`list` などに置き換える（AST の書き換え）。
+"""Replace `typing.cast(type, value)` with the value and typing aliases in `isinstance` (e.g. `typing.List`) with `list`, etc. (an AST rewrite).
 
-`cast` は、型検査器への指示で、実行時には何もせず、値をそのまま返す。型の引数は評価されるが、型の式は副作用を持たない。
-`from typing import cast`（別名を含む）と、`typing.cast(...)`（`import typing as t` の別名を含む）の、2 つの引数の呼び出しを対象にする。
-`cast` を、ほかの形（関数の値として渡すなど）で使うときは、そのまま残す。
+`cast` is a type-checker directive that does nothing at runtime and returns the value as-is. The type argument is
+evaluated, but type expressions have no side effects.
+Targets are two-argument calls `from typing import cast` (including aliases) and `typing.cast(...)` (including
+`import typing as t`). Other uses of cast (e.g. passing it as a function value) are left as-is.
 """
 
 from __future__ import annotations
@@ -13,8 +14,8 @@ from .scopes import walk_stmt_lists
 
 
 def rewrite_typing_cast(tree: ast.Module) -> ast.Module:
-    names: set[str] = set()  # `from typing import cast` で持ち込んだ名前
-    modules: set[str] = set()  # `import typing` の名前
+    names: set[str] = set()  # names introduced by `from typing import cast`
+    modules: set[str] = set()  # name introduced by `import typing`
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.module == "typing" and not n.level:
             names |= {a.asname or a.name for a in n.names if a.name == "cast"}
@@ -34,12 +35,12 @@ def rewrite_typing_cast(tree: ast.Module) -> ast.Module:
             return node
 
     V().visit(tree)
-    if names:  # 使われなくなった cast の import を取り除く
+    if names:  # remove an unused cast import
         still = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in names}
         for n in ast.walk(tree):
             if isinstance(n, ast.ImportFrom) and n.module == "typing" and not n.level:
                 n.names = [a for a in n.names if not (a.name == "cast" and (a.asname or a.name) not in still)] or n.names[:0]
-        # 空になった import は、typing の import を残さなくてよいので、Pass にする
+        # an emptied import becomes Pass, so the typing import need not remain
         for _, _, sub in walk_stmt_lists(tree):
             for i, s in enumerate(sub):
                 if isinstance(s, ast.ImportFrom) and s.module == "typing" and not s.names:
@@ -49,16 +50,15 @@ def rewrite_typing_cast(tree: ast.Module) -> ast.Module:
 
 
 
-# isinstance の第 2 引数に使える typing の別名（添字なし）と、同じ意味の組み込みの型
+# typing aliases usable as the second isinstance argument (without subscript) and the equivalent built-in types
 ISINSTANCE_ALIASES = {"List": "list", "Tuple": "tuple", "Dict": "dict", "Set": "set"}
 
 
 def rewrite_typing_isinstance(tree: ast.Module) -> ast.Module:
-    """`isinstance(x, List)`（`from typing import List`、`typing.List`）を、`isinstance(x, list)` にする（Dict、Set、Tuple も同じ）。
+    """Rewrite `isinstance(x, List)` (`from typing import List`, `typing.List`) to `isinstance(x, list)` (also Dict, Set, Tuple).
 
-    第 2 引数は、別名の名前か、その名前の tuple。組み込みの名前（`list` など）が、プログラムの中で束縛されているときは、何もしない。
-    """
-    names: dict[str, str] = {}  # `from typing import List [as L]` で持ち込んだ名前 -> 組み込みの型の名前
+    The second argument may be an alias name or a tuple of such names. Do nothing when a built-in name (e.g. `list`) is bound in the program."""
+    names: dict[str, str] = {}  # name from `from typing import List [as L]` -> built-in type name
     modules: set[str] = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.module == "typing" and not n.level:

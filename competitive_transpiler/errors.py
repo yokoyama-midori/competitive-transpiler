@@ -1,10 +1,10 @@
-"""コンパイルエラーと警告。"""
+"""Compile errors and warnings."""
 
 from __future__ import annotations
 
 
 class CompileError(Exception):
-    """変換できないコード、または型が決まらないコード。"""
+    """Code that cannot be transpiled, or whose type cannot be determined."""
 
     def __init__(self, message: str, lineno: int | None = None):
         super().__init__(message)
@@ -17,7 +17,7 @@ class CompileError(Exception):
 
 
 class Diagnostics:
-    """警告の収集先。"""
+    """Collects warnings."""
 
     def __init__(self) -> None:
         self.warnings: list[tuple[int | None, str]] = []

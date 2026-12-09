@@ -1,26 +1,31 @@
-"""遅延評価が必要な位置のジェネレータ式を、ジェネレータ関数の呼び出しに書き換える（AST の書き換え）。
+"""Rewrite generator expressions that need lazy evaluation to generator function calls (an AST rewrite).
 
-型推論は、ジェネレータ式を、リスト内包表記と同じ内容として、先にリストへ評価する。CPython は、要素が取り出されるたびに 1 つずつ計算するので、
-要素の計算が副作用を持つ場合や、取り出す側の処理が、要素の元のデータを書き換える場合に、結果が変わる。
+Type inference evaluates a generator expression eagerly as a list, like a list comprehension. CPython computes one
+element at a time when it is consumed, so results differ when element computation has side effects, or when the
+consumer mutates the source data of the elements.
 
-  `(式 for 変数 in 反復 if 条件)` を、次の関数と、その呼び出しに書き換える。
+Rewrite `(expr for var in iterable if cond)` to the following function and call.
+
       def __genexpr(__it):
-          for 変数 in __it:
-              if 条件:
-                  yield 式
-      __genexpr(反復)
-  最初の反復対象は、ジェネレータを作った時点で評価する（CPython と同じ）。ほかの反復対象と条件は、要素を取り出すときに評価する。
+          for var in __it:
+              if cond:
+                  yield expr
+      __genexpr(iterable)
+The first iterable is evaluated when the generator is created (as in CPython). Other iterables and conditions are
+evaluated when elements are consumed.
 
-対象にする位置（これ以外の位置のジェネレータ式は、そのまま残す。すぐに最後まで取り出す消費者（sum、min、list など）では、先にリストへ評価しても、結果が同じため）:
-  - 名前への代入（`g = (...)`）と、型注釈つきの代入の右辺
-  - return の値
-  - for 文の反復対象
-  - zip、map、filter、enumerate、iter と、ユーザー定義の関数の引数
-内包表記、lambda、クラス本体の中にあるものは、その変数を参照できなくなるので、対象にしない。
-`:=`、yield、await を含むものも、対象にしない。
+Positions that are rewritten (generator expressions elsewhere are left as-is; eager consumers that immediately take
+everything, such as sum, min, and list, produce the same result either way):
+  - assignments to a name (`g = (...)`) and the right side of an annotated assignment
+  - return values
+  - the iterable of a for statement
+  - arguments of zip, map, filter, enumerate, iter, and user-defined functions
+Generator expressions inside comprehensions, lambdas, or class bodies are not rewritten because their variables
+would no longer be visible. Expressions containing `:=`, yield, or await are also not rewritten.
 
-書き換えた関数は、その位置を含む、関数（かモジュール）の本体の直下の文の前に置く。ジェネレータ式の中にあるジェネレータ式は、
-書き換えた関数の本体に入るので、書き換えを繰り返して、外側から順に処理する。
+The rewritten function is placed before the top-level statement containing the position, in the enclosing function
+(or module). A generator expression inside a generator expression goes into the rewritten function's body, so the
+rewrite repeats from the outside in.
 """
 
 from __future__ import annotations
@@ -44,7 +49,7 @@ class Lowerer:
     def __init__(self, tree: ast.Module, names: NameGen) -> None:
         self.names = names
         self.changed = False
-        self.pending: list[ast.stmt] = []  # いま処理している文の前に置く関数
+        self.pending: list[ast.stmt] = []  # functions to place before the statement being processed
         self.user_funcs: set[str] = set()
         for n in ast.walk(tree):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -52,9 +57,9 @@ class Lowerer:
             elif isinstance(n, ast.Assign) and isinstance(n.value, ast.Lambda):
                 self.user_funcs |= {t.id for t in n.targets if isinstance(t, ast.Name)}
 
-    # ------------------------------------------------------------ 文
+    # ------------------------------------------------------------ statements
     def block(self, body: list[ast.stmt]) -> None:
-        """関数（かモジュール）の本体の、直下の文ごとに処理して、必要な関数を、その文の前に置く。"""
+        """Process each top-level statement of a function (or module), placing needed functions before it."""
         out: list[ast.stmt] = []
         for s in body:
             self.pending = []
@@ -66,11 +71,11 @@ class Lowerer:
     def stmt(self, s: ast.stmt) -> None:
         if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
             saved = self.pending
-            self.block(s.body)  # 関数の本体は、別の範囲として処理する
+            self.block(s.body)  # function bodies are processed as a separate scope
             self.pending = saved
             return
         if isinstance(s, ast.ClassDef):
-            for m in s.body:  # クラス本体の文は、そのまま。メソッドの本体だけ処理する
+            for m in s.body:  # keep class-body statements; process only method bodies
                 if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     self.stmt(m)
             return
@@ -88,7 +93,7 @@ class Lowerer:
                         self.stmt(v)
                     elif isinstance(v, ast.expr):
                         value[i] = self.expr(v, False)
-                    elif isinstance(v, ast.AST):  # with の項目、except の節など
+                    elif isinstance(v, ast.AST):  # with items, except clauses, etc.
                         self.generic(v)
             elif isinstance(value, ast.expr):
                 setattr(s, field, self.expr(value, field in lazy_fields))
@@ -96,7 +101,7 @@ class Lowerer:
                 self.generic(value)
 
     def generic(self, n: ast.AST) -> None:
-        """文でも式でもない節（except、with の項目、match の場合）の中を処理する。"""
+        """Process a clause that is neither a statement nor an expression (except, with item, match case)."""
         for field, value in ast.iter_fields(n):
             if isinstance(value, list):
                 for i, v in enumerate(value):
@@ -111,12 +116,12 @@ class Lowerer:
             elif isinstance(value, ast.AST):
                 self.generic(value)
 
-    # ------------------------------------------------------------ 式
+    # ------------------------------------------------------------ expressions
     def expr(self, e: ast.expr, lazy: bool) -> ast.expr:
         if isinstance(e, ast.GeneratorExp):
             if lazy and lowerable(e):
                 return self.lower(e)
-            return e  # 内側は、書き換えた関数の本体に入ってから処理する（残す場合は、そのまま）
+            return e  # process the inside after it enters the rewritten function body (leave it as-is if kept)
         if isinstance(e, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp)):
             return e
         if isinstance(e, ast.Call):

@@ -146,7 +146,7 @@ inline Int ToIntBase(const Bytes& b, Idx base) {
 }
 inline double ToFloat(const Bytes& b) { return ToFloat(Str(b)); }
 
-// bytes(): bytes()、bytes(n)、bytes(bytes)、bytes(整数の並び)、bytes(str,
+// bytes(): bytes(), bytes(n), bytes(bytes), bytes(sequence of ints), bytes(str,
 // encoding)
 inline Bytes BytesOf() { return Bytes(); }
 

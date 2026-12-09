@@ -1,17 +1,17 @@
-"""クラスの中のクラス（`Outer.Inner`）を、モジュール直下へ移す（AST の書き換え）。
+"""Move nested classes (`Outer.Inner`) to module level (an AST rewrite).
 
-`Outer.Inner` の参照を、`Inner` に書き換えて、`class Inner` を、`class Outer` の直前へ移す。名前（`Inner`）は、そのまま保つ
-（`NamedTuple` の表示 `Inner(x=1)` や、`type(x).__name__` が、変わらないため）。次の条件をすべて満たすときだけ移す
-（満たさないものは、そのまま残し、従来どおり変換エラー）。
-  - 外側のクラスは、モジュール直下にあり、その名前は、モジュールの中で、1 回だけ束縛される。
-  - 内側のクラスに、デコレータがない（`@dataclass` の表示は、`Outer.Inner(...)` になるため、移すと出力が変わる）。
-  - 内側のクラスの名前は、プログラムのどこでも、ほかに束縛されない（クラス、関数、変数、引数、import）。
-  - 属性としての `.Inner` は、すべて `Outer.Inner` の形か、`Outer` のメソッドの受け手（第 1 引数。`self.Inner(...)`）の形である。
-    受け手の形は、`Outer` を継承するクラスがないときだけ移す（継承したクラスが、`Inner` を上書きし得るため）。
-  - 内側のクラスの定義の時点（本体、基底クラス）で、外側のクラスの名前と、外側のクラス本体の名前を読まない。
-    （兄弟のクラスを基底クラスにする場合は、兄弟を先に移す）
-外側のクラスの本体で、`-> Inner` のように、名前だけで内側のクラスを参照している箇所は、移したあとも、モジュールの名前として解決される。
-内側のクラスの中に、さらにクラスがある場合は、繰り返して移す。
+Rewrite references to `Outer.Inner` as `Inner` and move `class Inner` just before `class Outer`. Keep the name
+(`Inner`) unchanged so that NamedTuple's display `Inner(x=1)` and `type(x).__name__` do not change. Move only when
+all of the following hold (otherwise leave it as-is and still produce a compile error):
+  - The outer class is at module level and its name is bound exactly once in the module.
+  - The inner class has no decorator (a `@dataclass` display would become `Outer.Inner(...)`, changing the output).
+  - The inner class's name is not bound anywhere else (class, function, variable, parameter, import).
+  - Every `.Inner` attribute use is either `Outer.Inner` or a receiver of an `Outer` method (first argument,
+    `self.Inner(...)`). The receiver form is moved only when no class inherits from `Outer` (a subclass could override `Inner`).
+  - At the inner class's definition time (body, base classes), neither the outer class name nor names from the outer
+    class body are read. (If a sibling class is a base, move the sibling first.)
+Inside the outer class body, bare references such as `-> Inner` still resolve as module names after the move.
+If the inner class contains further classes, repeat the move.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from .scopes import class_definition_loads, module_binding_counts
 
 
 def binds_name(tree: ast.Module, name: str, own: ast.ClassDef) -> bool:
-    """own 以外に、name を束縛する文や引数があるか。"""
+    """Whether a statement or parameter other than own binds name."""
     for n in ast.walk(tree):
         if n is own:
             continue
@@ -51,7 +51,7 @@ def class_scope_names(outer: ast.ClassDef) -> set[str]:
 
 
 def method_receivers(outer: ast.ClassDef) -> dict[int, str]:
-    """outer のメソッド（staticmethod を除く）の中の、受け手（第 1 引数）の属性のノードの id -> 受け手の名前。"""
+    """For methods of outer (excluding staticmethods): id of a receiver (first argument) attribute node -> receiver name."""
     out: dict[int, str] = {}
     for m in outer.body:
         if not isinstance(m, ast.FunctionDef) or not m.args.args:
@@ -68,7 +68,7 @@ def method_receivers(outer: ast.ClassDef) -> dict[int, str]:
 def try_hoist(tree: ast.Module, index: int, outer: ast.ClassDef, inner: ast.ClassDef, counts) -> bool:
     if inner.decorator_list or counts[outer.name] != 1 or binds_name(tree, inner.name, inner):
         return False
-    receivers = method_receivers(outer)  # 属性 `.Inner` のノード -> そのメソッドの受け手の名前
+    receivers = method_receivers(outer)  # node of a `.Inner` attribute -> receiver name of that method
     subclassed = any(isinstance(c, ast.ClassDef) and c is not outer
                      and any(isinstance(b, ast.Name) and b.id == outer.name for b in c.bases) for c in ast.walk(tree))
     attrs = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == inner.name]
@@ -77,16 +77,16 @@ def try_hoist(tree: ast.Module, index: int, outer: ast.ClassDef, inner: ast.Clas
             return False
         if a.value.id == outer.name:
             continue
-        if subclassed or receivers.get(id(a)) != a.value.id:  # メソッドの受け手の形でない
+        if subclassed or receivers.get(id(a)) != a.value.id:  # not the method-receiver form
             return False
     siblings = class_scope_names(outer) - {inner.name}
     if class_definition_loads(inner) & (siblings | {outer.name}):
         return False
-    # 書き換える（`Outer.Inner` → `Inner`）
+    # rewrite (`Outer.Inner` -> `Inner`)
     class Rewrite(ast.NodeTransformer):
         def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
             self.generic_visit(node)
-            if node.attr == inner.name and isinstance(node.value, ast.Name):  # 上の検査で、Outer か、受け手だけが残っている
+            if node.attr == inner.name and isinstance(node.value, ast.Name):  # the checks above leave only Outer or a receiver
                 return ast.copy_location(ast.Name(id=inner.name, ctx=node.ctx), node)
             return node
 

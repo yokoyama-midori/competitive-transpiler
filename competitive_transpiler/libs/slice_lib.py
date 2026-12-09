@@ -1,8 +1,7 @@
-"""slice: 組み込みの slice オブジェクト（slice(stop)、slice(start, stop[, step])）。C++ の実装は runtime/46_slice.h（rt::SliceObj）。
+"""slice: the built-in slice object (slice(stop), slice(start, stop[, step])). C++ implementation: runtime/46_slice.h (rt::SliceObj).
 
-start、stop、step は、int か None（それ以外は未対応）。属性 start、stop、step、メソッド indices(length)、==、!=、表示に対応している。
-list、str、bytes、tuple の添字（`a[slice(1, 3)]`）に使える（読み出しのみ）。hash、辞書のキーと set の要素、添字への代入と削除は未対応。
-"""
+start, stop, and step are int or None (others unsupported). Attributes start/stop/step, the indices(length) method, ==, !=, and display are supported.
+Usable for subscripts of list, str, bytes, and tuple (`a[slice(1, 3)]`; read-only). hash, dict keys/set elements, and item assignment/deletion are unsupported."""
 
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
-// 多倍長整数（--int-overflow=promote のときだけ使う）。
-//   BigInt: 符号と大きさ（基数 2^32 の limb）。Python の int の意味（床除算、2
-//   の補数のビット演算、CPython と同じハッシュ）。 Int:    Python の int を表す
-//   1 語の値。下位ビット 1 は、63 ビットの小さい整数、0 は、参照カウントつきの
-//   BigInt へのポインタ。
-// 単体の差分テスト（Python の int と比べる）で確認済み。生成したコードが
-// COMPETITIVE_TRANSPILER_INT_PROMOTE を定義するとき、Int はこのクラスになる。
+// Arbitrary-precision integers (used only with --int-overflow=promote).
+//   BigInt: sign and magnitude (base 2^32 limbs), with Python int semantics
+//   (floor division, two's-complement bit operations, CPython-compatible hash).
+//   Int: a one-word value representing a Python int. The low bit is 1 for a
+//   63-bit small integer, or 0 for a pointer to a reference-counted BigInt.
+// Verified by standalone differential tests against Python int. When generated
+// code defines COMPETITIVE_TRANSPILER_INT_PROMOTE, Int becomes this class.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_00B_BIGINT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_00B_BIGINT_H_
 #include "00_prelude.h"
@@ -18,7 +18,7 @@ using u32 = uint32_t;
 using u64 = uint64_t;
 using i64 = int64_t;
 using u128 = unsigned __int128;
-// "ErrorName: メッセージ" の形の文字列から、Python の例外を起こす
+// Raise a Python exception from an "ErrorName: message" string
 [[noreturn]] inline void PyRaise(const char* what) {
   const std::string m = what;
   const size_t p = m.find(": ");
@@ -30,13 +30,13 @@ using u128 = unsigned __int128;
   Fatal(m.substr(0, p).c_str(), m.substr(p + 2));
 }
 
-using Mag = std::vector<u32>;  // 大きさ。小さい limb が先頭。上位の 0 の limb
-                               // を持たない。0 は空
+using Mag = std::vector<u32>;  // Magnitude. Least-significant limb first; no
+                               // high zero limbs. Zero is empty.
 
 constexpr size_t KARATSUBA_THRESHOLD = 32;
 
 // ------------------------------------------------------------------
-// 大きさ（符号なし）の演算
+// Magnitude (unsigned) operations
 inline void trim(Mag& a) {
   while (!a.empty() && a.back() == 0) a.pop_back();
 }
@@ -101,19 +101,20 @@ inline Mag shl_limbs(const Mag& a, size_t k) {
 inline Mag mul_mag(const Mag& a, const Mag& b);
 
 // ------------------------------------------------------------------
-// 大きな数の乗算（NTT） limb を 16 ビットずつに分けて、2 つの素数（998244353 と
-// 469762049）の NTT で畳み込み、中国剰余定理で戻す。 畳み込みの 1 項は 2^32 *
-// (項数) 未満で、2 つの素数の積（約 2^58.7）に収まる（項数が 2^26
-// 以下のとき）。
+// Multiplication of large numbers (NTT). Split limbs into 16-bit pieces and
+// convolve with NTTs modulo two primes (998244353 and 469762049), then
+// reconstruct with CRT. Each convolution term is below 2^32 * (number of terms)
+// and fits the product of the two primes (about 2^58.7) when there are at most
+// 2^26 terms).
 constexpr size_t NTT_THRESHOLD =
-    500;  // 短い方の limb 数がこれ以上なら、NTT で掛ける
+    500;  // use NTT when the shorter operand has at least this many limbs
 
 #if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
 #define COMPETITIVE_TRANSPILER_NTT_AVX2 1
 struct NttCpu {
   static bool avx2() {
-    static const bool v = __builtin_cpu_supports(
-        "avx2");  // 実行する CPU が AVX2 を持つときだけ使う
+    static const bool v =
+        __builtin_cpu_supports("avx2");  // use only when the CPU supports AVX2
     return v;
   }
 };
@@ -136,7 +137,7 @@ struct NttMod {
   struct Tables {
     std::vector<u32> roots, shoup;
   };
-  // 大きさ n（2 の累乗）の変換の表。一度作ったものは、使い回す
+  // Tables for transforms of size n (a power of two); built once and reused
   static const Tables& tables(size_t n, bool inv) {
     static std::vector<std::unique_ptr<Tables>> cache[2];
     size_t lg = 0;
@@ -162,11 +163,10 @@ struct NttMod {
     }
     return *c[lg];
   }
-  // 順方向（inv が偽）: 周波数の順を、ビット反転にする
-  // DIF（置換なし）。逆方向（inv が真）: ビット反転の順を、元に戻す DIT（1/N
-  // はかけない）。 2
-  // つを、この順で使えば、置換は要らない（点ごとの積は、順に依らない）。a.size()
-  // は 2 の累乗
+  // Forward (inv false): convert frequency order to bit-reversed order
+  // DIF (no permutation). Inverse (inv true): DIT restoring bit-reversed order
+  // (without 1/N scaling). Using both in this order requires no permutation
+  // (pointwise products are order-independent). a.size() is a power of two
   static void transform(std::vector<u32>& a, bool inv) {
     const size_t n = a.size();
     if (n < 2) return;
@@ -187,14 +187,14 @@ struct NttMod {
       inverse_scalar(data, n, tb);
   }
 
-  // Shoup の方法: w を固定した t * w mod P（結果は 0 <= v < 2P。w_shoup =
+  // Shoup's method: t * w mod P with fixed w (result 0 <= v < 2P; w_shoup =
   // floor(w * 2^32 / P)）
   static u32 shoup(u32 t, u32 w, u32 ws) {
     return t * w - static_cast<u32>((static_cast<u64>(t) * ws) >> 32) * P;
   }
   static u32 red(u32 x) {
     return std::min(x, x - P);
-  }  // x < 2P を、0..P-1 に（分岐を使わない）
+  }  // reduce x < 2P to 0..P-1 without a branch
 
   static void forward_scalar(u32* a, size_t n, const Tables& tb) {
     for (size_t len = n; len >= 2; len >>= 1) {
@@ -230,16 +230,16 @@ struct NttMod {
     }
   }
 #if defined(COMPETITIVE_TRANSPILER_NTT_AVX2)
-  // 8 要素ずつ。half が 8 未満の段は、スカラーで行う
+  // Eight elements at a time; stages with half < 8 are scalar
   __attribute__((target("avx2"))) static __m256i shoup8(__m256i t, __m256i w,
                                                         __m256i ws) {
     const __m256i p = _mm256_set1_epi32(static_cast<int>(P));
     __m256i even = _mm256_srli_epi64(_mm256_mul_epu32(t, ws),
-                                     32);  // 偶数番の lane の上位 32 ビット
+                                     32);  // high 32 bits of even lanes
     __m256i odd = _mm256_mul_epu32(
         _mm256_srli_epi64(t, 32),
         _mm256_srli_epi64(
-            ws, 32));  // 奇数番の lane の積（上位 32 ビットが奇数番に入る）
+            ws, 32));  // products of odd lanes (high 32 bits land in odd lanes)
     __m256i q = _mm256_blend_epi32(even, odd, 0xAA);
     __m256i v =
         _mm256_sub_epi32(_mm256_mullo_epi32(t, w), _mm256_mullo_epi32(q, p));
@@ -249,8 +249,8 @@ struct NttMod {
     const __m256i p = _mm256_set1_epi32(static_cast<int>(P));
     return _mm256_min_epu32(x, _mm256_sub_epi32(x, p));
   }
-  // 1 つの段（長さ len のブロックを、a から count 個）を、AVX2 で処理する（half
-  // < 8 は、スカラー）
+  // Process one stage (count blocks of length len from a) with AVX2 (half
+  // < 8 uses the scalar path)
   __attribute__((target("avx2"))) static void stage_fwd(u32* a, size_t len,
                                                         size_t count,
                                                         const Tables& tb) {
@@ -322,8 +322,9 @@ struct NttMod {
       }
     }
   }
-  // キャッシュに収まらない大きさ（len > 4096）の段は、全体を 1
-  // 回通したあと、半分ずつに、再帰する（段ごとに全体を読み書きしない）
+  // For stages too large for cache (len > 4096), make one
+  // pass over everything, then recurse on halves (avoid reading/writing
+  // everything per stage)
   static constexpr size_t BLOCK = 4096;
   __attribute__((target("avx2"))) static void forward_rec(u32* a, size_t len,
                                                           const Tables& tb) {
@@ -356,8 +357,9 @@ struct NttMod {
 #endif
 };
 
-// NTT の入力（16 ビットの係数）を、長さ n で作り、2
-// つの素数で順変換したもの。同じ数に何度も掛けるとき、変換を 1 回で済ませる
+// Build the NTT input (16-bit coefficients) of length n and apply forward
+// transforms for the two primes. When multiplying the same number repeatedly,
+// transform only once.
 struct NttOperand {
   size_t n = 0;
   std::vector<u32> f1, f2;
@@ -383,13 +385,14 @@ inline size_t ntt_size_for(size_t limbs_a, size_t limbs_b) {
   return n;
 }
 
-// a * b。bt が null でなければ、b の変換済みの結果（bt->n
-// が、積に足りるとき）を使う
+// a * b. If bt is non-null, use the precomputed transform of b (when bt->n
+// is sufficient for the product).
 inline Mag mul_ntt_impl(const Mag& a, const Mag& b, const NttOperand* bt) {
   using M1 = NttMod<998244353, 3>;
   using M2 = NttMod<469762049, 3>;
   const u32 P1 = 998244353, P2 = 469762049;
-  const size_t na = a.size() * 2, nb = b.size() * 2;  // 16 ビットの係数の数
+  const size_t na = a.size() * 2,
+               nb = b.size() * 2;  // number of 16-bit coefficients
   const size_t n =
       (bt && bt->n >= na + nb) ? bt->n : ntt_size_for(a.size(), b.size());
   if (bt && bt->n != n) bt = nullptr;
@@ -415,11 +418,11 @@ inline Mag mul_ntt_impl(const Mag& a, const Mag& b, const NttOperand* bt) {
   const u32 inv1 = M1::power(static_cast<u32>(n % P1), P1 - 2),
             inv2 = M2::power(static_cast<u32>(n % P2), P2 - 2);
   const u32 p1_inv_p2 = M2::power(P1 % P2, P2 - 2);
-  // 1/n と、中国剰余定理の係数を、まとめる: x = x1 + P1 * ((x2 - x1) * P1^-1
+  // Combine 1/n with the CRT coefficient: x = x1 + P1 * ((x2 - x1) * P1^-1
   // mod P2)
   Mag r(a.size() + b.size() + 1, 0);
   u64 carry = 0;
-  size_t out = 0;  // 16 ビット単位の出力位置
+  size_t out = 0;  // output position in 16-bit units
   for (size_t i = 0; i < na + nb; i++) {
     const u32 x1 = M1::mul(a1[i], inv1), x2 = M2::mul(a2[i], inv2);
     const u32 d = x2 + P2 - x1 % P2;  // x2 - (x1 mod P2) + P2。0 < d < 2 * P2
@@ -459,8 +462,8 @@ inline Mag mul_mag(const Mag& a, const Mag& b) {
     return mul_school(a.data(), na, b.data(), nb);
   if (std::min(na, nb) >= NTT_THRESHOLD) return mul_ntt(a, b);
   const size_t h = std::max(na, nb) / 2;
-  if (std::min(na, nb) <=
-      h) {  // 長さが、大きく違う: 長い方を、短い方の長さごとに分けて掛ける
+  if (std::min(na, nb) <= h) {  // Very different lengths: split the longer side
+                                // by the shorter length
     const Mag& big = na >= nb ? a : b;
     const Mag& small = na >= nb ? b : a;
     Mag r;
@@ -490,9 +493,8 @@ inline void divmod_small(const Mag& a, u32 d, Mag& q, u32& r) {
   r = static_cast<u32>(rem);
 }
 
-inline Mag shl_bits_mag(
-    const Mag& a, unsigned s,
-    size_t extra) {  // 0 <= s < 32。上位に、extra 個の limb を足す
+inline Mag shl_bits_mag(const Mag& a, unsigned s,
+                        size_t extra) {  // 0 <= s < 32; append extra high limbs
   Mag r(a.size() + extra, 0);
   if (s == 0) {
     std::copy(a.begin(), a.end(), r.begin());
@@ -507,7 +509,7 @@ inline Mag shl_bits_mag(
   return r;
 }
 
-// Knuth のアルゴリズム D（Hacker's Delight の形）。b は 0 でない
+// Knuth's algorithm D (Hacker's Delight form). b is nonzero
 inline void divmod_knuth(const Mag& a, const Mag& b, Mag& q, Mag& r) {
   if (cmp_mag(a, b) < 0) {
     q.clear();
@@ -550,7 +552,7 @@ inline void divmod_knuth(const Mag& a, const Mag& b, Mag& q, Mag& r) {
     i64 t = static_cast<i64>(u[j + n]) - borrow - static_cast<i64>(carry);
     u[j + n] = static_cast<u32>(t);
     q[j] = static_cast<u32>(qhat);
-    if (t < 0) {  // 引きすぎた: 1 つ戻す
+    if (t < 0) {  // subtracted too much: add one back
       q[j]--;
       u64 c = 0;
       for (size_t i = 0; i < n; i++) {
@@ -586,7 +588,7 @@ inline Mag shl_mag(const Mag& a, u64 n) {
   return shl_limbs(r, limbs);
 }
 
-inline Mag shr_mag(const Mag& a, u64 n) {  // 切り捨て
+inline Mag shr_mag(const Mag& a, u64 n) {  // truncating
   size_t limbs = n / 32;
   unsigned bits = n % 32;
   if (limbs >= a.size()) return Mag();
@@ -601,14 +603,17 @@ inline Mag shr_mag(const Mag& a, u64 n) {  // 切り捨て
 }
 
 // ------------------------------------------------------------------
-// 大きな数の除算（ニュートン法） 逆数 X ≈ B^(2k) / b（B =
-// 2^32）を、ニュートン法で求め、商を乗算だけで見積もる。見積もりの誤差は数単位で、
-// 最後に、厳密な剰余を計算して、補正する。除数が大きく、商も大きいときだけ使う（それ以外は、アルゴリズム
+// Division of large numbers (Newton iteration). Compute X ≈ B^(2k) / b (B =
+// 2^32) by Newton iteration and estimate the quotient with multiplication
+// alone. The error is a few units; finally compute the exact remainder and
+// correct. Used only for large divisors and quotients (otherwise algorithm
 // D）。
-constexpr size_t NEWTON_DIV_THRESHOLD = 4000;  // 除数の limb 数がこれ以上
+constexpr size_t NEWTON_DIV_THRESHOLD =
+    4000;  // divisor limb count must be at least this
 constexpr size_t NEWTON_DIV_THRESHOLD_CACHED =
-    1000;  // 除数の入れ物（逆数を使い回す）があるときの、除数の limb 数の下限
-constexpr size_t NEWTON_QUOT_MIN = 64;  // 商の limb 数がこれ以上
+    1000;  // minimum divisor limbs when a reusable reciprocal context exists
+constexpr size_t NEWTON_QUOT_MIN =
+    64;  // quotient limb count must be at least this
 
 inline Mag shr_limbs(const Mag& a, size_t k) {
   return k >= a.size()
@@ -621,8 +626,8 @@ inline Mag pow_limbs(size_t k) {
   return r;
 }  // B^k
 
-// b は、ちょうど k 個の limb で、最上位のビットが立っている。戻り値は、B^(2k) /
-// b に近い（k + 1 個の limb、誤差は数単位）
+// b has exactly k limbs with the top bit set. The result approximates B^(2k) /
+// b (k + 1 limbs, error a few units).
 inline Mag recip_mag(const Mag& b) {
   const size_t k = b.size();
   if (k <= 32) {
@@ -631,7 +636,7 @@ inline Mag recip_mag(const Mag& b) {
     return q;
   }
   const size_t h = k / 2 + 1;
-  Mag xh = recip_mag(shr_limbs(b, k - h));  // 上位 h 個の limb の逆数
+  Mag xh = recip_mag(shr_limbs(b, k - h));  // reciprocal of the top h limbs
   Mag x0 = shl_limbs(xh, k - h);
   Mag t = mul_mag(b, x0);  // ≈ B^(2k)
   const Mag one = pow_limbs(2 * k);
@@ -652,14 +657,14 @@ inline Mag recip_mag(const Mag& b) {
   return x1;
 }
 
-// 同じ除数で、何度も割るとき（10 進への変換）、除数の正規化と、逆数を、1
-// 回だけ作るための入れ物
+// When dividing repeatedly by the same divisor (decimal conversion), compute
+// normalization and the reciprocal once.
 struct NewtonDivisor {
-  Mag b;        // 除数
-  unsigned sh;  // 最上位のビットを立てるための、左シフト量
-  Mag bn;       // 正規化した除数（b << sh）
-  Mag x;        // bn の逆数（B^(2nb) / bn）
-  // 乗算の被乗数 x と bn を、NTT で変換した結果（最初に使うときに作る）
+  Mag b;        // divisor
+  unsigned sh;  // left shift to set the top bit
+  Mag bn;       // normalized divisor (b << sh)
+  Mag x;        // reciprocal of bn (B^(2nb) / bn)
+  // NTT transforms of the multiplicands x and bn (built on first use)
   mutable NttOperand xt, bt;
   mutable bool prepared = false;
 };
@@ -670,10 +675,10 @@ inline void make_newton_divisor(NewtonDivisor& d, const Mag& b) {
   d.x = recip_mag(d.bn);
 }
 
-// a.size() <= 2 * b.size() - 1、b.size() >= 2、商が 2 limb
-// 以上。最上位のビットが立つように、両方を左へずらして計算する。 cd
-// があり、商が十分に長い（逆数を、除数の全体で使える）ときは、cd
-// の正規化と逆数を使う
+// a.size() <= 2 * b.size() - 1, b.size() >= 2, quotient at least 2 limbs.
+// Shift both left so the top bit is set. When cd
+// exists and the quotient is long enough (the reciprocal covers the whole
+// divisor), use cd normalization and reciprocal.
 inline void divmod_newton_core(const Mag& a, const Mag& b, Mag& q, Mag& r,
                                const NewtonDivisor* cd = nullptr) {
   const size_t nb = b.size();
@@ -683,7 +688,7 @@ inline void divmod_newton_core(const Mag& a, const Mag& b, Mag& q, Mag& r,
   const Mag& bn = cd ? cd->bn : bn_local;
   Mag an = shl_bits_mag(a, sh, 1);
   trim(an);
-  const size_t p = an.size() - nb + 1;  // 商の limb 数（上限）
+  const size_t p = an.size() - nb + 1;  // quotient limb count (upper bound)
   const size_t k = std::min(nb, p + 2);
   const size_t drop = nb - k;
   Mag x_local;
@@ -692,8 +697,8 @@ inline void divmod_newton_core(const Mag& a, const Mag& b, Mag& q, Mag& r,
   const Mag ah = shr_limbs(an, drop);
   const bool use_cache = cd && k == nb && nb >= NTT_THRESHOLD;
   if (use_cache && !cd->prepared) {
-    // 商 q0（p 個以下の limb）と ah（2 * nb 個以下の
-    // limb）を掛けられる大きさで、被乗数を変換しておく
+    // Transform the multiplicand to hold q0 (at most p limbs) times ah (at most
+    // 2 * nb limbs).
     ntt_prepare(cd->xt, cd->x, ntt_size_for(2 * nb + 2, nb + 1));
     ntt_prepare(cd->bt, cd->bn, ntt_size_for(nb + 2, nb));
     cd->prepared = true;
@@ -701,11 +706,11 @@ inline void divmod_newton_core(const Mag& a, const Mag& b, Mag& q, Mag& r,
   Mag q0 = shr_limbs(use_cache ? mul_ntt_impl(ah, x, &cd->xt) : mul_mag(ah, x),
                      2 * k);
   trim(q0);
-  // 厳密な剰余で、補正する
+  // Correct using the exact remainder
   Mag t = use_cache ? mul_ntt_impl(q0, bn, &cd->bt) : mul_mag(q0, bn);
   trim(t);
   int guard = 0;
-  while (cmp_mag(t, an) > 0) {  // 商が大きすぎた
+  while (cmp_mag(t, an) > 0) {  // quotient too large
     q0 = sub_mag(q0, Mag{1});
     trim(q0);
     t = sub_mag(t, bn);
@@ -717,7 +722,7 @@ inline void divmod_newton_core(const Mag& a, const Mag& b, Mag& q, Mag& r,
   }
   Mag rem = sub_mag(an, t);
   trim(rem);
-  while (cmp_mag(rem, bn) >= 0) {  // 商が小さすぎた
+  while (cmp_mag(rem, bn) >= 0) {  // quotient too small
     q0 = add_mag(q0, Mag{1});
     trim(q0);
     rem = sub_mag(rem, bn);
@@ -728,7 +733,7 @@ inline void divmod_newton_core(const Mag& a, const Mag& b, Mag& q, Mag& r,
     }
   }
   q = std::move(q0);
-  // 剰余を、右へ、sh ビットずらして戻す
+  // Shift the remainder right by sh
   r.assign(rem.size(), 0);
   for (size_t i = 0; i < rem.size(); i++) {
     u64 cur =
@@ -746,8 +751,8 @@ inline void divmod_mag(const Mag& a, const Mag& b, Mag& q, Mag& r,
     divmod_knuth(a, b, q, r);
     return;
   }
-  // 被除数が長いときは、除数の長さごとのブロックに分けて、上から、割っていく（各ブロックは、2
-  // * nb - 1 limb 以下）
+  // For a long dividend, split into blocks the size of the divisor and divide
+  // from the top (each block has at most 2 * nb - 1 limbs).
   q.assign(na, 0);
   Mag rem;
   size_t pos = na;
@@ -773,14 +778,15 @@ inline void divmod_mag(const Mag& a, const Mag& b, Mag& q, Mag& r,
 }
 
 // ------------------------------------------------------------------
-// 文字列との変換の部品 基数 base の累乗の表。base^(T * 2^j)
-// を、必要になったときに、二乗で作る
+// String conversion helpers. A table of powers of base: base^(T * 2^j)
+// is built by squaring when needed.
 struct DigitPows {
   int base;
-  static constexpr size_t T = 2048;  // これ以下の桁数は、素朴に変換する
+  static constexpr size_t T =
+      2048;  // digit counts up to this use the naive conversion
   std::vector<Mag> p;
   std::vector<std::unique_ptr<NewtonDivisor>>
-      dv;  // 水準ごとの、除数の入れ物（大きい水準だけ）
+      dv;  // per-level divisor context (only large levels)
   explicit DigitPows(int b) : base(b) {}
   const NewtonDivisor* divisor(size_t j) {
     if (get(j).size() < NEWTON_DIV_THRESHOLD_CACHED) return nullptr;
@@ -808,7 +814,7 @@ struct DigitPows {
   }
 };
 
-// 1 つの u32 に収まる桁数 k（base^k <= 2^32）
+// Number of digits k fitting in one u32 (base^k <= 2^32)
 inline int digits_per_limb(int base) {
   u64 c = base;
   int k = 1;
@@ -819,7 +825,7 @@ inline int digits_per_limb(int base) {
   return k;
 }
 
-// 桁（0..base-1 の値）d[0..n) を、素朴に、Mag にする（n が小さいとき）
+// Convert digits d[0..n) (values 0..base-1) to Mag naively when n is small
 inline Mag small_digits_to_mag(const unsigned char* d, size_t n, int base) {
   const int k = digits_per_limb(base);
   Mag r;
@@ -847,8 +853,8 @@ inline Mag small_digits_to_mag(const unsigned char* d, size_t n, int base) {
   return r;
 }
 
-// 桁を、前半と後半に分けて、前半 * base^m + 後半 を作る。m = T *
-// 2^j（後半の桁数）。O(M(n) log n)
+// Split digits into halves and compute first * base^m + second, with m = T *
+// 2^j (number of digits in the second half). O(M(n) log n).
 inline Mag digits_to_mag(const unsigned char* d, size_t n, DigitPows& P) {
   if (n <= DigitPows::T) return small_digits_to_mag(d, n, P.base);
   size_t j = 0;
@@ -861,7 +867,8 @@ inline Mag digits_to_mag(const unsigned char* d, size_t n, DigitPows& P) {
   return r;
 }
 
-// 基数が 2 の累乗のとき: 1 桁が bits ビット。ビットを並べるだけ（O(n)）
+// When the base is a power of two: one digit is bits wide. Just place bits
+// (O(n)).
 inline Mag pow2_digits_to_mag(const unsigned char* d, size_t n, int bits) {
   Mag r((n * bits + 31) / 32 + 1, 0);
   size_t pos = 0;
@@ -875,7 +882,7 @@ inline Mag pow2_digits_to_mag(const unsigned char* d, size_t n, int bits) {
 }
 
 inline int pow2_bits(
-    int base) {  // base が 2 の累乗なら、そのビット数。違えば 0
+    int base) {  // bit width if base is a power of two; otherwise 0
   switch (base) {
     case 2:
       return 1;
@@ -892,13 +899,13 @@ inline int pow2_bits(
   }
 }
 
-// x を、基数 base の桁（文字）に、ちょうど nd 桁で（上位は 0 で埋めて）書く。x
-// < base^nd。O(M(n) log n)
+// Write x as exactly nd base-base digits/characters (zero-padded on the left).
+// x < base^nd。O(M(n) log n)
 inline void mag_to_digits_padded(const Mag& x, size_t nd, DigitPows& P,
                                  std::string& out) {
   static const char* digits = "0123456789abcdefghijklmnopqrstuvwxyz";
   if (nd <= DigitPows::T) {
-    // 素朴に、u32 に収まる桁数ずつ、割っていく
+    // Naively divide by the number of digits fitting in u32
     const int k = digits_per_limb(P.base);
     u32 chunk = 1;
     for (int i = 0; i < k; i++) chunk *= P.base;
@@ -930,7 +937,7 @@ inline void mag_to_digits_padded(const Mag& x, size_t nd, DigitPows& P,
   mag_to_digits_padded(r, m, P, out);
 }
 
-// 基数が 2 の累乗のとき: ビットを取り出すだけ（O(n)）
+// When the base is a power of two: just extract bits (O(n)).
 inline std::string pow2_mag_to_string(const Mag& x, int bits) {
   static const char* digits = "0123456789abcdefghijklmnopqrstuvwxyz";
   size_t total = x.size() * 32 - (x.empty() ? 0 : __builtin_clz(x.back()));
@@ -951,10 +958,10 @@ inline std::string pow2_mag_to_string(const Mag& x, int bits) {
 class BigInt {
  public:
   bool neg = false;
-  Mag mag;  // 大きさ
+  Mag mag;  // magnitude
 
   BigInt() {}
-  BigInt(i64 v) {  // NOLINT: 暗黙の変換を許す
+  BigInt(i64 v) {  // NOLINT: allow implicit conversion
     neg = v < 0;
     u64 m = neg ? (~static_cast<u64>(v) + 1) : static_cast<u64>(v);
     while (m) {
@@ -987,21 +994,21 @@ class BigInt {
     for (size_t i = mag.size(); i-- > 0;) m = (m << 32) | mag[i];
     return neg ? m <= (u64(1) << 63) : m < (u64(1) << 63);
   }
-  i64 to_i64() const {  // fits_i64() のとき
+  i64 to_i64() const {  // valid when fits_i64()
     u64 m = 0;
     for (size_t i = mag.size(); i-- > 0;) m = (m << 32) | mag[i];
     return neg ? static_cast<i64>(~m + 1) : static_cast<i64>(m);
   }
   size_t bit_length() const { return bit_length_mag(mag); }
-  // (x >> k) & 1（割り当てなしで、k ビット目を調べる。負の数は、2
-  // の補数の無限桁として）
+  // (x >> k) & 1 (test bit k without allocation; negative numbers use infinite
+  // two's-complement representation)
   int bit_at(u64 k) const {
     auto mag_bit = [&](u64 i) -> int {
       return i / 32 < mag.size() ? (mag[i / 32] >> (i % 32)) & 1 : 0;
     };
     if (!neg) return mag_bit(k);
-    // -m の 2 の補数のビットは、(m - 1) のビットの反転。m - 1 は、m の最下位の
-    // 1 のビットと、それより下のビットが反転したもの
+    // The two's-complement bits of -m are the bits of (m - 1) inverted. m - 1
+    // flips the lowest set bit of m and all lower bits.
     u64 tz = 0;
     while (tz / 32 < mag.size() && mag[tz / 32] == 0) tz += 32;
     while (!((mag[tz / 32] >> (tz % 32)) & 1)) tz++;
@@ -1014,7 +1021,7 @@ class BigInt {
     return c;
   }
 
-  // ---- 比較
+  // ---- comparison
   friend int compare(const BigInt& a, const BigInt& b) {
     if (a.neg != b.neg) return a.neg ? -1 : 1;
     int c = cmp_mag(a.mag, b.mag);
@@ -1037,7 +1044,7 @@ class BigInt {
     return compare(a, b) >= 0;
   }
 
-  // ---- 算術
+  // ---- arithmetic
   friend BigInt operator-(const BigInt& a) {
     BigInt r = a;
     if (!r.mag.empty()) r.neg = !r.neg;
@@ -1060,16 +1067,17 @@ class BigInt {
     return make(a.neg != b.neg, mul_mag(a.mag, b.mag));
   }
 
-  // 床除算（Python の // と %、divmod）。b が 0 なら std::domain_error
+  // Floor division (Python //, %, divmod). b == 0 raises std::domain_error
   static void floordivmod(const BigInt& a, const BigInt& b, BigInt& q,
                           BigInt& r) {
     if (b.is_zero()) PyRaise("ZeroDivisionError");
     Mag qm, rm;
     divmod_mag(a.mag, b.mag, qm, rm);
-    q = make(a.neg != b.neg, std::move(qm));  // 0 方向への丸め
+    q = make(a.neg != b.neg, std::move(qm));  // truncation toward zero
     r = make(a.neg, std::move(rm));
     if (!r.is_zero() &&
-        (r.neg != b.neg)) {  // 余りが 0 でなく、符号が除数と違う: 床へ補正
+        (r.neg != b.neg)) {  // nonzero remainder with a different sign from the
+                             // divisor: adjust to floor
       q = q - BigInt(1);
       r = r + b;
     }
@@ -1085,20 +1093,21 @@ class BigInt {
     return r;
   }
 
-  // ---- シフト（Python と同じ。右シフトは床）
+  // ---- shifts (as in Python; right shift is floor)
   friend BigInt operator<<(const BigInt& a, u64 n) {
     return make(a.neg, shl_mag(a.mag, n));
   }
   friend BigInt operator>>(const BigInt& a, u64 n) {
     if (!a.neg) return make(false, shr_mag(a.mag, n));
-    // 負の数: -(((|a| - 1) >> n) + 1)
+    // Negative: -(((|a| - 1) >> n) + 1)
     Mag m1 = sub_mag(a.mag, Mag{1});
     return make(true, add_mag(shr_mag(m1, n), Mag{1}));
   }
 
-  // ---- ビット演算（2 の補数の、無限桁として）
+  // ---- bit operations (infinite-width two's complement)
   static Mag twos(const BigInt& a,
-                  size_t limbs) {  // limbs 個の limb に、符号拡張した 2 の補数
+                  size_t limbs) {  // sign-extended two's complement in the
+                                   // given number of limbs
     Mag r(limbs, 0);
     for (size_t i = 0; i < a.mag.size() && i < limbs; i++) r[i] = a.mag[i];
     if (a.neg) {
@@ -1111,7 +1120,7 @@ class BigInt {
     }
     return r;
   }
-  static BigInt from_twos(Mag r) {  // 最上位ビットが 1 なら負
+  static BigInt from_twos(Mag r) {  // negative when the top bit is 1
     bool negv = !r.empty() && (r.back() >> 31);
     if (negv) {
       u64 c = 1;
@@ -1125,9 +1134,8 @@ class BigInt {
   }
   template <class F>
   static BigInt bitop(const BigInt& a, const BigInt& b, F f) {
-    if (!a.neg &&
-        !b.neg) {  // どちらも 0 以上: limb ごとに、そのまま計算する（2
-                   // の補数への変換は、要らない）
+    if (!a.neg && !b.neg) {  // both nonnegative: compute limb by limb directly
+                             // (no two's-complement conversion needed)
       const size_t na = a.mag.size(), nb = b.mag.size(), n = std::max(na, nb);
       Mag r(n);
       for (size_t i = 0; i < n; i++)
@@ -1151,7 +1159,7 @@ class BigInt {
   }
   friend BigInt operator~(const BigInt& a) { return -a - BigInt(1); }
 
-  // ---- 累乗
+  // ---- powers
   static BigInt pow(const BigInt& base, const BigInt& e) {  // e >= 0
     BigInt r(1), b = base;
     size_t n = e.bit_length();
@@ -1170,7 +1178,7 @@ class BigInt {
     }
     return a;
   }
-  // 拡張ユークリッド: a の、法 |m| での逆元（[0, |m|) の値）。なければ
+  // Extended Euclid: inverse of a modulo |m| (a value in [0, |m|)), or
   // std::domain_error
   static BigInt modinv(const BigInt& a, const BigInt& m) {
     BigInt M = abs(m), r0 = M, r1 = a % M, s0(0), s1(1);
@@ -1212,16 +1220,16 @@ class BigInt {
     }
   }
 
-  // ---- 文字列
+  // ---- strings
   std::string to_string(
-      int base = 10) const {  // 符号つきの数字列（接頭辞なし）
+      int base = 10) const {  // signed digit string (no prefix)
     if (mag.empty()) return "0";
     std::string out;
     if (const int pb = pow2_bits(base)) {
       out = pow2_mag_to_string(mag, pb);
     } else {
-      // 桁数の上限（ビット数 * log(2) / log(base)。余裕を持たせる）。先頭の 0
-      // は、あとで取る
+      // Upper bound on digits (bit count * log(2) / log(base), with margin).
+      // Leading zeros are stripped later
       const size_t bitlen = mag.size() * 32 - __builtin_clz(mag.back());
       const size_t nd =
           static_cast<size_t>(static_cast<double>(bitlen) * 0.6931471805599453 /
@@ -1237,8 +1245,8 @@ class BigInt {
     if (neg) out.insert(out.begin(), '-');
     return out;
   }
-  // Python の int(s, base): 空白、符号、下線、接頭辞（base が 0
-  // か、一致するとき）。不正なら std::invalid_argument
+  // Python int(s, base): whitespace, sign, underscores, and prefix (when base
+  // is 0 or matches). Invalid input raises std::invalid_argument
   static BigInt from_string(std::string_view s, int base = 10) {
     auto bad = [&]() { PyRaise("ValueError: invalid literal for int()"); };
     size_t i = 0, n = s.size();
@@ -1265,8 +1273,8 @@ class BigInt {
     if (base == 0) base = 10;
     if (i >= n) bad();
     BigInt r;
-    bool prev_us = true;              // 先頭の下線は不正
-    std::vector<unsigned char> digs;  // 桁（値）
+    bool prev_us = true;              // a leading underscore is invalid
+    std::vector<unsigned char> digs;  // digit values
     digs.reserve(n - i);
     for (; i < n; i++) {
       char c = s[i];
@@ -1293,8 +1301,8 @@ class BigInt {
     return r;
   }
 
-  // ---- ハッシュ（CPython と同じ: 2^61 - 1 での剰余。負は符号を付ける。-1 は
-  // -2）
+  // ---- hash (CPython-compatible: remainder modulo 2^61 - 1; negatives get a
+  // sign; -1 is -2）
   i64 hash() const {
     const u64 P = (u64(1) << 61) - 1;
     u64 acc = 0;
@@ -1309,9 +1317,9 @@ class BigInt {
     return h;
   }
 
-  // ---- float との変換
+  // ---- conversion to/from float
   double to_double()
-      const {  // 丸めは最近接偶数。大きすぎれば std::overflow_error
+      const {  // round to nearest even; too large raises std::overflow_error
     size_t n = bit_length();
     if (n == 0) return 0.0;
     double v;
@@ -1334,8 +1342,8 @@ class BigInt {
       PyRaise("OverflowError: int too large to convert to float");
     return neg ? -v : v;
   }
-  static BigInt from_double(
-      double d) {  // int(d): 0 方向に切り捨て。nan、inf は std::domain_error
+  static BigInt from_double(double d) {  // int(d): truncate toward zero; nan
+                                         // and inf raise std::domain_error
     if (std::isnan(d) || std::isinf(d))
       PyRaise("ValueError: cannot convert float to integer");
     bool negv = d < 0;
@@ -1343,7 +1351,7 @@ class BigInt {
     if (d < 1) return BigInt();
     int e;
     double f = std::frexp(d, &e);                 // d = f * 2^e、0.5 <= f < 1
-    u64 m = static_cast<u64>(std::ldexp(f, 53));  // 53 ビットの仮数
+    u64 m = static_cast<u64>(std::ldexp(f, 53));  // 53-bit mantissa
     BigInt r = from_u64(m);
     int sh = e - 53;
     r = sh >= 0 ? (r << static_cast<u64>(sh)) : (r >> static_cast<u64>(-sh));
@@ -1352,12 +1360,12 @@ class BigInt {
   }
 };
 
-// Int: Python の int（promote モード）。1 語（8 バイト）の値 w。
-//   下位ビットが 1: 小さい整数（63 ビット。値は w を右へ 1
-//   ビット算術シフトしたもの） 下位ビットが 0:
-//   大きい整数へのポインタ（参照カウントつきの BigInt）
-// 不変条件: ヒープ上の値は、63
-// ビットに収まらない（収まる値は、必ず小さい整数で持つ）。
+// Int: Python int in promote mode. A one-word (8-byte) value w.
+//   Low bit 1: a small integer (63-bit; the value is w arithmetic-shifted
+//   right by one). Low bit 0:
+//   a pointer to a large integer (reference-counted BigInt).
+// Invariant: heap values do not fit in 63
+// bits (anything that fits is always held as a small integer).
 
 class Int {
   using word = uintptr_t;
@@ -1383,9 +1391,9 @@ class Int {
   __attribute__((always_inline)) inline void retain() const {
     if (!(w_ & 1)) ++rep()->refc;
   }
-  // 解放した Rep を、少数だけ取っておき、次に作るときに、使い回す（64〜128
-  // ビットの値を、繰り返し作るとき、malloc を避ける。 取っておく Rep は、limb
-  // 配列の容量も、そのまま残す）
+  // Keep a few freed Reps and reuse them on the next allocation (avoid malloc
+  // for repeated 64-128 bit values). Cached Reps keep their limb array
+  // capacity.
   static std::vector<Rep*>& pool() {
     static std::vector<Rep*> p;
     return p;
@@ -1417,8 +1425,8 @@ class Int {
     return r;
   }
 
-  // 128 ビットの符号つき整数に収まる値（絶対値が 2^127
-  // 未満）なら、取り出す。64〜128 ビットの演算を、BigInt を作らずに行うため
+  // Extract a value fitting a signed 128-bit integer (absolute value below
+  // 2^127) to perform 64-128 bit arithmetic without creating a BigInt.
   using i128 = __int128;
   bool get128(i128& out) const {
     if (small()) {
@@ -1446,12 +1454,12 @@ class Int {
     }
     Int r;
     r.w_ = reinterpret_cast<word>(
-        rp);  // 小さい整数の範囲の外なので、不変条件は、保たれる
+        rp);  // outside the small-integer range, so the invariant holds
     return r;
   }
 
-  // 小さい整数なら、tmp に BigInt
-  // を作って返す。大きい整数なら、そのまま参照を返す
+  // For a small integer, put a BigInt
+  // in tmp and return it; for a large integer, return the reference as-is
   const BigInt& big(BigInt& tmp) const {
     if (small()) {
       tmp = BigInt(sv());
@@ -1463,7 +1471,7 @@ class Int {
  public:
   __attribute__((always_inline)) inline Int() : w_(1) {}
   __attribute__((always_inline)) inline Int(
-      i64 v) {  // NOLINT: 暗黙の変換を許す
+      i64 v) {  // NOLINT: allow implicit conversion
     if (fits_small(v)) {
       w_ = mk_small(v);
       return;
@@ -1473,7 +1481,7 @@ class Int {
     w_ = reinterpret_cast<word>(rp);
   }
   __attribute__((always_inline)) inline Int(int v) : Int(static_cast<i64>(v)) {}
-  Int(BigInt b) {  // NOLINT: 63 ビットに収まれば、小さい整数にする
+  Int(BigInt b) {  // NOLINT: use a small integer when it fits in 63 bits
     if (b.fits_i64()) {
       i64 v = b.to_i64();
       if (fits_small(v)) {
@@ -1507,8 +1515,9 @@ class Int {
   }
   __attribute__((always_inline)) inline ~Int() { release(); }
 
-  // 明示的な変換:
-  // (double)x、(int64_t)x、static_cast<size_t>(x)、(bool)x。範囲を超える値は、OverflowError
+  // Explicit conversions:
+  // (double)x, (int64_t)x, static_cast<size_t>(x), (bool)x. Out-of-range values
+  // raise OverflowError
   template <typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
   explicit operator T() const {
     if constexpr (std::is_same_v<T, bool>)
@@ -1536,9 +1545,9 @@ class Int {
   }
   __attribute__((always_inline)) inline i64 to_i64() const {
     return small() ? sv() : rep()->v.to_i64();
-  }  // fits_i64() のとき
+  }  // valid when fits_i64()
 
-  // ---- 算術
+  // ---- arithmetic
   friend __attribute__((always_inline)) inline Int operator+(const Int& a,
                                                              const Int& b) {
     if (a.w_ & b.w_ & 1) {
@@ -1570,8 +1579,8 @@ class Int {
   }
   friend Int operator-(const Int& a) {
     if (a.small())
-      return Int(
-          -a.sv());  // -(-2^62) は小さい整数に収まらないので、Int(i64) が扱う
+      return Int(-a.sv());  // -(-2^62) does not fit a small integer; Int(i64)
+                            // handles it
     return Int(-a.rep()->v);
   }
   friend Int abs(const Int& a) { return a.sign() < 0 ? -a : a; }
@@ -1615,13 +1624,14 @@ class Int {
     return r;
   }
 
-  // ---- 比較
+  // ---- comparison
   friend int compare(const Int& a, const Int& b) {
     if (a.w_ & b.w_ & 1) {
       i64 x = static_cast<i64>(a.w_), y = static_cast<i64>(b.w_);
       return (x > y) - (x < y);
     }
-    // 大きい整数は、小さい整数の範囲の外にある（不変条件）ので、符号だけで決まる
+    // Large integers are outside the small-integer range (invariant), so the
+    // sign decides
     if (a.small()) return b.rep()->v.sign() > 0 ? -1 : 1;
     if (b.small()) return a.rep()->v.sign() > 0 ? 1 : -1;
     return compare(a.rep()->v, b.rep()->v);
@@ -1630,7 +1640,7 @@ class Int {
                                                                const Int& b) {
     if (a.w_ & b.w_ & 1) return a.w_ == b.w_;
     if (a.small() != b.small())
-      return false;  // 不変条件: 大きい整数は、小さい整数と等しくない
+      return false;  // invariant: a large integer never equals a small one
     return a.rep()->v == b.rep()->v;
   }
   friend __attribute__((always_inline)) inline bool operator!=(const Int& a,
@@ -1655,7 +1665,7 @@ class Int {
     return !(a < b);
   }
 
-  // ---- シフトとビット演算
+  // ---- shifts and bit operations
   friend Int operator<<(const Int& a, const Int& n) {
     if (n.sign() < 0) PyRaise("ValueError: negative shift count");
     if (a.is_zero()) return Int();
@@ -1666,10 +1676,11 @@ class Int {
       i64 v = a.sv();
       i64 r = static_cast<i64>(static_cast<u64>(v) << c);
       if ((r >> c) == v)
-        return Int(r);  // 63 ビットに収まるかは、Int(i64) が判断する
+        return Int(r);  // Int(i64) decides whether it fits in 63 bits
     }
     i128 x;
-    if (c < 126 && a.get128(x)) {  // 128 ビットに収まるなら、BigInt を作らない
+    if (c < 126 &&
+        a.get128(x)) {  // if it fits in 128 bits, avoid creating a BigInt
       const i128 lim = i128(1) << (126 - c);
       if (x > -lim && x < lim)
         return from128(static_cast<i128>(static_cast<u128>(x) << c));
@@ -1681,7 +1692,8 @@ class Int {
     if (n.sign() < 0) PyRaise("ValueError: negative shift count");
     if (a.is_zero()) return Int();
     if (!n.small())
-      return a.sign() < 0 ? Int(-1) : Int();  // 巨大なシフト: 0（負なら -1）
+      return a.sign() < 0 ? Int(-1)
+                          : Int();  // huge shift: 0 (or -1 when negative)
     u64 c = static_cast<u64>(n.sv());
     if (a.small()) return Int(a.sv() >> (c > 63 ? 63 : c));
     i128 x;
@@ -1692,8 +1704,7 @@ class Int {
   friend __attribute__((always_inline)) inline Int operator&(const Int& a,
                                                              const Int& b) {
     if (a.w_ & b.w_ & 1)
-      return raw(a.w_ &
-                 b.w_);  // 符号つき 63 ビットの AND は、符号化のままでよい
+      return raw(a.w_ & b.w_);  // signed 63-bit AND works on the encoding as-is
     i128 x, y;
     if (a.get128(x) && b.get128(y)) return from128(x & y);
     BigInt t1, t2;
@@ -1919,7 +1930,7 @@ class Int {
     return Int(~a.rep()->v);
   }
 
-  // ---- 累乗と、数論
+  // ---- powers and number theory
   static Int pow(const Int& a, const Int& e) {  // e >= 0
     if (e.sign() < 0) PyRaise("ValueError: negative exponent");
     BigInt t1, t2;
@@ -1929,14 +1940,16 @@ class Int {
     return Int(BigInt::pow(a.big(t1), e.big(t2)));
   }
   static Int powmod(const Int& a, const Int& e, const Int& m) {
-    // 法が 63 ビットに収まる正の数で、指数が 0 以上の 64 ビットの整数なら、128
-    // ビットの積で計算する（BigInt を作らない）
+    // For a positive modulus fitting 63 bits and a nonnegative 64-bit exponent,
+    // compute with 128-bit products (without creating a BigInt)
     if (m.fits_i64() && m.sign() > 0 && e.fits_i64() && e.sign() >= 0) {
       const u64 mod = static_cast<u64>(m.to_i64());
       u64 base = static_cast<u64>((a % m).to_i64());  // 0 <= base < mod
       u64 exp = static_cast<u64>(e.to_i64());
-      if (mod & 1) {  // 奇数の法: モンゴメリ乗算（128 ビットの剰余を使わない）
-        u64 inv = mod;  // mod^-1 mod 2^64（ニュートン法で、桁数を倍にしていく）
+      if (mod & 1) {  // odd modulus: Montgomery multiplication (avoids 128-bit
+                      // remainders)
+        u64 inv =
+            mod;  // mod^-1 mod 2^64 (double the bit count by Newton iteration)
         for (int i = 0; i < 6; i++) inv *= 2 - mod * inv;
         const u64 ninv = 0 - inv;  // -mod^-1 mod 2^64
         auto redc = [&](u128 t) -> u64 {
@@ -1968,7 +1981,7 @@ class Int {
     return Int(BigInt::powmod(a.big(t1), e.big(t2), m.big(t3)));
   }
   static Int gcd(const Int& a, const Int& b) {
-    // 64 ビットに収まるなら、2 進のユークリッドの互除法（BigInt を作らない）
+    // If it fits in 64 bits, use binary Euclid (without creating a BigInt)
     if (a.fits_i64() && b.fits_i64()) {
       const i64 x = a.to_i64(), y = b.to_i64();
       u64 u = x < 0 ? (u64(0) - static_cast<u64>(x)) : static_cast<u64>(x);
@@ -1993,7 +2006,7 @@ class Int {
     return Int(BigInt::isqrt(a.big(t)));
   }
 
-  // ---- 変換
+  // ---- conversions
   std::string to_string(int base = 10) const {
     if (small() && base == 10) return std::to_string(sv());
     BigInt t;
@@ -2016,11 +2029,11 @@ class Int {
     return rep()->v.to_double();
   }
   static Int from_double(double d) { return Int(BigInt::from_double(d)); }
-  // (x >> k) & 1。k は、0 以上
+  // (x >> k) & 1, with k >= 0
   Int bit_at(const Int& k) const {
     if (k.sign() < 0) PyRaise("ValueError: negative shift count");
     if (!k.small() || k.sv() >= (i64(1) << 62))
-      return Int(sign() < 0 ? 1 : 0);  // 巨大なシフト: 符号だけが残る
+      return Int(sign() < 0 ? 1 : 0);  // huge shift: only the sign remains
     const u64 c = static_cast<u64>(k.sv());
     if (small()) return Int(static_cast<i64>((sv() >> (c > 63 ? 63 : c)) & 1));
     return Int(static_cast<i64>(rep()->v.bit_at(c)));
@@ -2041,7 +2054,8 @@ class Int {
     }
     return rep()->v.bit_count();
   }
-  // int64_t への変換（範囲外なら std::overflow_error。添字、range などで使う）
+  // Conversion to int64_t (out of range raises std::overflow_error; used for
+  // indices, range, etc.)
   i64 checked_i64() const {
     if (small()) return sv();
     if (rep()->v.fits_i64()) return rep()->v.to_i64();

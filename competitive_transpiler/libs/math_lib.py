@@ -1,7 +1,6 @@
-"""math: 数学関数と定数。C++ の実装は runtime/33_math.h ほか。
+"""math: mathematical functions and constants. C++ implementation: runtime/33_math.h etc.
 
-引数が数値の関数は、int、float、bool と、Fraction のように float に直せる型（`LIBS.unary("float", 型, ...)` を登録した型）を受け取る。
-"""
+Functions taking numbers accept int, float, bool, and types convertible to float such as Fraction (types registered with `LIBS.unary("float", type, ...)`)."""
 
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ LIBS.module("math")
 
 X = [P("x", NUM_KIND)]
 
-# 引数 1 個の、float を返す関数
+# one-argument functions returning float
 for name, cpp in (("sqrt", "rt::Sqrt({x})"), ("exp", "std::exp({x})"), ("log2", "rt::Log2({x})"), ("log10", "rt::Log10({x})"),
                   ("sin", "std::sin({x})"), ("cos", "std::cos({x})"), ("tan", "std::tan({x})"), ("asin", "std::asin({x})"),
                   ("acos", "std::acos({x})"), ("atan", "std::atan({x})"), ("sinh", "std::sinh({x})"),
@@ -39,8 +38,8 @@ LIBS.func("math.isclose",
 
 
 def _numeric_sequence(t) -> bool:
-    """要素が、すべて同じ数値の型の、list と tuple。"""
-    if isinstance(t, TList):  # array と range を含む
+    """A list or tuple whose elements all have the same numeric type."""
+    if isinstance(t, TList):  # includes array and range
         return t.elem in (INT, FLOAT, BOOL)
     if isinstance(t, TVTuple):
         return t.elem in (INT, FLOAT, BOOL)
@@ -49,10 +48,10 @@ def _numeric_sequence(t) -> bool:
     return False
 
 
-POINT_KIND = Kind("数値の list か tuple", _numeric_sequence, lambda gen, e, code, t: gen.as_list_code(code, t))
+POINT_KIND = Kind("a list or tuple of numbers", _numeric_sequence, lambda gen, e, code, t: gen.as_list_code(code, t))
 LIBS.func("math.dist", [P("p", POINT_KIND), P("q", POINT_KIND)], FLOAT, "rt::MathDist({p}, {q})")
 
-START_KIND = Kind("int か float", lambda t: t in (INT, FLOAT, BOOL), lambda gen, e, code, t: code)  # 型を変えずに渡す
+START_KIND = Kind("int or float", lambda t: t in (INT, FLOAT, BOOL), lambda gen, e, code, t: code)  # pass without changing the type
 
 
 def _elem_type(t):

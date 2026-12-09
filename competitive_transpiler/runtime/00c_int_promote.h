@@ -1,6 +1,7 @@
-// --int-overflow=promote のときの、Int（多倍長整数）を受ける、Python の int
-// の演算。 check と wrap では、Int が int64_t の別名なので、この chunk
-// は使わない（int64_t の版が、03_int_arith と 04_numbers にある）。
+// Python int operations accepting Int (arbitrary-precision integers) with
+// --int-overflow=promote. With check and wrap, Int is an alias for int64_t, so
+// this chunk is unused (the int64_t versions are in 03_int_arith and
+// 04_numbers).
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_00C_INT_PROMOTE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_00C_INT_PROMOTE_H_
 #include "00_prelude.h"
@@ -9,8 +10,9 @@
 namespace pyrt {
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-namespace big {  // 演算子は、ADL（引数の名前空間の探索）で見つかるように、Int
-                 // と同じ名前空間に置く
+namespace big {  // Operators live in the same namespace as Int so ADL finds
+                 // them.
+                 //
 inline Int& operator+=(Int& a, const Int& b) {
   a = a + b;
   return a;
@@ -43,7 +45,7 @@ inline Int& operator^=(Int& a, const Int& b) {
   a = a ^ b;
   return a;
 }
-// Int と double の比較（Python と同じく、厳密。-1, 0, 1。nan は 2）
+// Compare Int and double exactly as Python does (-1, 0, 1; nan gives 2).
 inline int compare_double(const Int& a, double d) {
   if (std::isnan(d)) return 2;
   if (std::isinf(d)) return d > 0 ? -1 : 1;
@@ -116,19 +118,19 @@ inline Int& operator--(Int& a) {
 }
 }  // namespace big
 
-// 添字と個数に使う int64_t への変換（範囲を超える値は、OverflowError。Python
-// では、IndexError か、スライスの端の丸め）
+// Conversion to int64_t for indices and counts (out-of-range raises
+// OverflowError; Python raises IndexError or clamps slice ends).
 __attribute__((always_inline)) inline int64_t IdxOf(const Int& x) {
   if (!x.fits_i64())
     Fatal("OverflowError", "cannot fit 'int' into an index-sized integer");
   return x.to_i64();
 }
-// 添字、個数、位置を表す、ランタイムの関数の引数。int64_t と Int
-// の、どちらからも作れる（範囲を超える Int は、OverflowError）
+// Runtime function argument for indices, counts, and positions. Constructible
+// from int64_t and Int, (an out-of-range Int raises OverflowError).
 struct Idx {
   int64_t v;
   __attribute__((always_inline)) Idx(int64_t x)
-      : v(x) {}         // NOLINT: 暗黙の変換を許す
+      : v(x) {}         // NOLINT: allow implicit conversion
   Idx(int x) : v(x) {}  // NOLINT
   __attribute__((always_inline)) Idx(const Int& x) : v(IdxOf(x)) {}  // NOLINT
   operator int64_t() const { return v; }                             // NOLINT
@@ -214,8 +216,8 @@ inline Int IntPow(const Int& base, const Int& exp) {
   return Int::pow(base, exp);
 }
 inline Int Abs(const Int& x) { return abs(x); }
-// a / b（整数どうしの真の除算）。Python と同じく、正しく丸めた double（double
-// にしてから割ると、2^53 を超える値で、最後の桁が違う）
+// a / b (true division of integers). A correctly rounded double as in Python
+// (dividing as double first gives a wrong last digit above 2^53).
 inline double TrueDiv(const Int& a, const Int& b) {
   if (b.is_zero()) Fatal("ZeroDivisionError", "division by zero");
   if (a.is_small() && b.is_small()) {
@@ -229,7 +231,7 @@ inline double TrueDiv(const Int& a, const Int& b) {
   Int x = abs(a), y = abs(b);
   const int64_t shift =
       56 + static_cast<int64_t>(y.bit_length()) -
-      static_cast<int64_t>(x.bit_length());  // 商が 56 ビット以上
+      static_cast<int64_t>(x.bit_length());  // quotient has 56+ bits
   if (shift > 0)
     x = x << Int(shift);
   else if (shift < 0)
@@ -238,10 +240,10 @@ inline double TrueDiv(const Int& a, const Int& b) {
   Int::floordivmod(x, y, q, r);
   const Int qq =
       (q << Int(1)) +
-      Int(r.is_zero()
-              ? 0
-              : 1);  // 余りがあることを、最下位のビットに残す（丸めの向きを、正しくするため）
-  const double d = qq.to_double();  // 56 ビット以上の整数を、最も近い double へ
+      Int(r.is_zero() ? 0 : 1);  // record a nonzero remainder in the lowest bit
+                                 // (to round in the right direction)
+  const double d =
+      qq.to_double();  // round a 56+-bit integer to the nearest double
   const int e = static_cast<int>(
       std::max<int64_t>(-100000, std::min<int64_t>(100000, -(shift + 1))));
   const double res = std::ldexp(d, e);
@@ -249,8 +251,9 @@ inline double TrueDiv(const Int& a, const Int& b) {
     Fatal("OverflowError", "integer division result too large for a float");
   return neg ? -res : res;
 }
-// 定数 k（0 でない int64_t）での // と %。k が定数として見えるように、inline
-// にする（コンパイラが、除算を乗算にする）。a が小さい整数のときだけ、速い経路
+// // and % by a constant k (nonzero int64_t). Marked inline so k is visible as
+// a constant (the compiler can turn division into multiplication). The fast
+// path is used only for small a.
 __attribute__((always_inline)) inline Int FloorDivK(const Int& a, int64_t k) {
   if (a.is_small()) {
     const int64_t x = a.to_i64();
@@ -269,12 +272,12 @@ __attribute__((always_inline)) inline Int ModK(const Int& a, int64_t k) {
   }
   return Mod(a, Int(k));
 }
-// (x >> k) & 1（コード生成が、この形を見つけたとき。割り当てをしない）
+// (x >> k) & 1 (when codegen detects this form; no allocation).
 inline Int BitAt(const Int& x, const Int& k) { return x.bit_at(k); }
 inline std::string ToStr(const Int& x) { return x.to_string(); }
 inline std::string Repr(const Int& x) { return x.to_string(); }
 inline bool Truth(const Int& x) { return !x.is_zero(); }
-// スライスの端: 範囲を超える値は、端に丸める
+// Slice ends: out-of-range values clamp to the ends.
 inline std::optional<int64_t> BoundOf(const std::optional<Int>& x) {
   if (!x) return std::nullopt;
   if (x->fits_i64()) return x->to_i64();

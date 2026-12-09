@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // Built-in functions
 
-// range のループの次の値。i + step
-// がオーバーフローするときは、ループを終える値（stop）にする
+// Next value of a range loop. i + step
+// would overflow, use the loop-ending value (stop).
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_15_BUILTINS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_15_BUILTINS_H_
 #include "00_prelude.h"
@@ -41,7 +41,7 @@ inline List<Int> RangeList(int64_t start, int64_t stop, int64_t step) {
 }
 
 // len(range(start, stop, step)):
-// 要素を並べずに、個数を計算する（オーバーフローしないように 128 ビットで）
+// Compute the count without materializing elements (128-bit to avoid overflow).
 inline int64_t RangeLen(int64_t start, int64_t stop, int64_t step) {
   if (step == 0) Fatal("ValueError", "range() arg 3 must not be zero");
   const __int128 s = start, e = stop, d = step;
@@ -130,7 +130,7 @@ inline RangeSlice SliceRange(const Int& start, const Int& stop, const Int& step,
 template <typename R, typename T>
 R Sum(const List<T>& list) {
   if constexpr (std::is_floating_point_v<R>) {
-    // CPython 3.12 以降と同じ、補償付き（Neumaier）加算。
+    // Compensated (Neumaier) addition, as in CPython 3.12+.
     R total = 0.0;
     R comp = 0.0;
     for (const auto& v : list.vec()) {
@@ -160,8 +160,8 @@ R Sum(const List<T>& list) {
   }
 }
 
-// 2 つの数の型の共通の型（Int と double
-// は、double。それ以外は、std::common_type）
+// Common type of two number types (Int and double
+// gives double; otherwise std::common_type).
 template <typename A, typename B, typename = void>
 struct CommonNumImpl {
   using type = std::common_type_t<A, B>;

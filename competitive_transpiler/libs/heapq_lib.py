@@ -1,8 +1,7 @@
-"""heapq（heappush、heappop、heapify、heappushpop、heapreplace）と、bisect。C++ の実装は runtime/24_heapq_bisect.h。
+"""heapq (heappush, heappop, heapify, heappushpop, heapreplace) and bisect. C++ implementation: runtime/24_heapq_bisect.h.
 
-第 1 引数は list で、要素の型は、渡した値の型から決まる（空の list に最初に push した値の型など）。
-heapq.merge は、itertools と同じ形で、stdlib.py の ITERTOOLS にある。
-"""
+The first argument is a list; its element type comes from the passed value (e.g. the first push into an empty list).
+heapq.merge has the same form as itertools and lives in ITERTOOLS in stdlib.py."""
 
 from __future__ import annotations
 
@@ -14,11 +13,11 @@ from .registry import INT_KIND, LIBS, Kind, P, _plain
 LIBS.module("heapq", runtime=("24_heapq_bisect",))
 
 LIST_KIND = Kind("list", lambda t: isinstance(t, TList), _plain)
-ANY_KIND = Kind("値", lambda t: True, _plain)
+ANY_KIND = Kind("value", lambda t: True, _plain)
 
 
 def elem_of(heap: str, item: str | None):
-    """第 1 引数の list の要素の型（型が決まっていなければ、渡した値の型）。"""
+    """The element type of the first list argument (or the passed value's type if undecided)."""
     def returns(types: dict[str, Type]) -> Type:
         t = types[heap]
         if t == BOTTOM:
@@ -28,7 +27,7 @@ def elem_of(heap: str, item: str | None):
 
 
 def refine_list(heap: str, item: str):
-    """list の要素の型を、渡した値の型で決める。"""
+    """Decide the list element type from the passed value type."""
     def check(infer, args, types, e: ast.Call, scope) -> None:
         infer.refine(args[heap], TList(types[item]), scope)
     return check

@@ -1,4 +1,4 @@
-"""random: 乱数（Python と同じ MT19937 の系列）。C++ の実装は runtime/27_random.h。"""
+"""random: random numbers (the same MT19937 sequence as Python). C++ implementation: runtime/27_random.h."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ LIBS.module("random", runtime=("27_random",))
 
 
 def seq_elem(t: Type) -> Type | None:
-    """list、tuple、str、bytes、range のような、添字で取り出せる並びの要素の型（そうでなければ None）。"""
+    """The element type of an indexable sequence such as list, tuple, str, bytes, or range, or None."""
     t = unopt(t)
     if isinstance(t, (TList, TDeque, TVTuple, TIter)):
         return t.elem
@@ -33,10 +33,10 @@ def _choice_emit(gen, e: ast.expr, code: str, t: Type) -> str:
     return code if unopt(t) == STR else gen.as_list_code(code, unopt(t))
 
 
-SEQ_KIND = Kind("list、range、str のような並び", lambda t: seq_elem(t) is not None, _seq_emit)
-CHOICE_KIND = Kind("list、range、str のような並び", lambda t: seq_elem(t) is not None, _choice_emit)
+SEQ_KIND = Kind("a sequence such as list, range, or str", lambda t: seq_elem(t) is not None, _seq_emit)
+CHOICE_KIND = Kind("a sequence such as list, range, or str", lambda t: seq_elem(t) is not None, _choice_emit)
 LIST_KIND = Kind("list", lambda t: isinstance(t, TList), _plain)
-REAL_OR_FRACTION_KIND = Kind("数値", lambda t: is_numeric(t) or t == FRACTION, lambda gen, e, code, t: gen.as_double(code))
+REAL_OR_FRACTION_KIND = Kind("a number", lambda t: is_numeric(t) or t == FRACTION, lambda gen, e, code, t: gen.as_double(code))
 
 
 def _elem_of(name: str):
@@ -57,7 +57,7 @@ LIBS.func("random.choice", [P("seq", CHOICE_KIND)], _elem_of("seq"), "rt::Choice
 LIBS.func("random.shuffle", [P("x", LIST_KIND)], NONE, "rt::Shuffle({x})")
 LIBS.func("random.sample", [P("population", SEQ_KIND), P("k", INT_KIND)], _list_of("population"),
           "rt::Sample({population}, {k})")
-# weights と cum_weights は未対応（引数にないので、変換エラー）
+# weights and cum_weights are unsupported (not present as arguments, so a compile error)
 LIBS.func("random.choices", [P("population", SEQ_KIND), P("k", INT_KIND, "1", True)], _list_of("population"),
           "rt::Choices({population}, {k})")
 
@@ -70,7 +70,7 @@ LIBS.func("random.uniform", [P("a", REAL_OR_FRACTION_KIND), P("b", REAL_OR_FRACT
 
 def check_randrange(infer, args, types, e: ast.Call, scope) -> None:
     if "step" in args and "stop" not in args:
-        raise CompileError("random.randrange は、step を渡すとき、stop も必要です", e.lineno)
+        raise CompileError("random.randrange requires stop when step is passed", e.lineno)
 
 
 def build_randrange(v: dict[str, str]) -> str:

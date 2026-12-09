@@ -1,25 +1,28 @@
-"""C++ のランタイムの読み込みと、使う機能の選択。
+"""Loading the C++ runtime and selecting the features to use.
 
-ランタイムは、`competitive_transpiler/runtime/` の下に、機能ごとのファイルに分けて置く。順序と種類は `ORDER` に書く。
-ファイルは、それぞれ自己完結のヘッダーである（インクルードガード、必要なファイルへの `#include "…"`、`namespace pyrt { … }`）。
-単一ファイルにするときは、選んだファイルを ORDER の順に連結し、ランタイムのファイルへの `#include` を除く（ガードは、そのまま残る）。
+The runtime lives under `competitive_transpiler/runtime/`, split into files by feature. `ORDER` defines their order
+and kind. Each file is a self-contained header (include guard, `#include "..."` for dependencies, `namespace pyrt { ... }`).
+For a single-file output, the selected files are concatenated in ORDER, with includes of runtime files removed
+(the guards remain).
 
-`ORDER` の 1 行は「ファイル名 [optional] [triggers=名前,名前] [notriggers=名前,名前]」。
-  - 何も付けないファイルは、常に出力する（core）。
-  - `optional` は、生成した C++ がその機能の名前を使うときだけ出力する。
-    「その機能の名前」は、ファイルが宣言する名前（型、関数、定数）のうち、core のファイルに現れない、大文字で始まるもの。
-    ただし、複数のファイルが宣言する名前（`At` や `Len` のような、型ごとのオーバーロードを足しているだけの操作）は、
-    名前だけでは持ち主を決められないので、自動では使わない。その操作の汎用の実装を持つファイルは `triggers=` で明示する。
-  - 一緒に出力するファイルは、ファイルの先頭の `#include "名前.h"`（`#if` の外のもの）で決まる（optional のものだけ）。
-  - `notriggers=` は、機能の名前から外す名前（ほかのファイルの関数に、オーバーロードを足しているだけの名前）。
-  - `triggers=` は、機能の名前を明示する。core のファイルにも同じ名前（オーバーロード）があるときや、
-    複数のファイルが同じ名前を宣言しているときに書く。
+An `ORDER` line is "file [optional] [triggers=name,name] [notriggers=name,name]".
+  - A file with no annotation is always emitted (core).
+  - `optional` files are emitted only when the generated C++ uses one of the feature's names.
+    Feature names are names declared by the file (types, functions, constants) that do not appear in core files and
+    start with an uppercase letter. Names declared by several files (operations that only add per-type overloads,
+    such as `At` or `Len`) cannot be attributed by name alone, so they are not selected automatically; the file with
+    the generic implementation of such an operation must be named with `triggers=`.
+  - Files emitted together are determined by the file's leading `#include "name.h"` lines (outside `#if`), for
+    optional files only.
+  - `notriggers=` removes names from the feature names (names that only add overloads to functions in another file).
+  - `triggers=` explicitly marks feature names. Use it when a core file also has the same name (overloads), or when
+    several files declare the same name.
 
-  - `libs/` のライブラリが、`LIBS.module(..., runtime=(...))` で宣言したファイルは、名前からは選ばない（`triggers=` と
-    `notriggers=` は不要）。そのライブラリの関数やメソッドを使ったときだけ、変換器が、C++ の末尾に `// pyrt-runtime: ファイル…`
-    の行を置き、`select` がそこから読む。
+  - Files declared by a `libs/` library through `LIBS.module(..., runtime=(...))` are not selected by name
+    (`triggers=` and `notriggers=` are unnecessary). Only when that library's functions or methods are used, the
+    transpiler appends a `// pyrt-runtime: file...` line to the C++ and `select` reads it.
 
-出力するファイルは、`ORDER` の順に連結する。
+Selected files are concatenated in ORDER.
 """
 
 from __future__ import annotations
@@ -34,11 +37,11 @@ from pathlib import Path
 from .libs import LIBS
 
 RUNTIME_DIR = Path(__file__).with_name("runtime")
-RUNTIME_MARK = "// pyrt-runtime:"  # 生成した C++ の末尾に置く、宣言で選んだファイルの一覧
+RUNTIME_MARK = "// pyrt-runtime:"  # appended to generated C++; lists files selected by declarations
 
 WORD_RE = re.compile(r"[A-Za-z_]\w*")
 COMMENT_RE = re.compile(r"//[^\n]*")
-# 名前空間の直下で宣言される名前（型、using、関数、定数）。インデントのない行だけを見る
+# Names declared directly in the namespace (types, using, functions, constants). Only unindented lines are considered.
 TYPE_DECL_RE = re.compile(r"^(?:struct|class|union|enum class|enum)\s+(\w+)", re.M)
 USING_RE = re.compile(r"^using\s+(\w+)\s*=", re.M)
 FUNC_DECL_RE = re.compile(r"^(?!\s)(?!return\b|template\b|namespace\b|#|//|\}|using\b|struct\b|class\b|union\b|enum\b)"
@@ -51,8 +54,8 @@ class Module:
     name: str
     optional: bool = False
     requires: list[str] = field(default_factory=list)
-    extra_triggers: list[str] = field(default_factory=list)  # core にも同じ名前がある（オーバーロード）ときの、明示の指定
-    no_triggers: list[str] = field(default_factory=list)  # 機能の名前から外す（ほかのファイルの関数に、オーバーロードを足しているだけの名前）
+    extra_triggers: list[str] = field(default_factory=list)  # explicit triggers when a core file has the same name (overloads)
+    no_triggers: list[str] = field(default_factory=list)  # names excluded from feature names (only add overloads to another file)
 
     @property
     def text(self) -> str:
@@ -60,13 +63,13 @@ class Module:
 
 
 def unconditional_includes(text: str) -> list[str]:
-    """`#if` の外にある `#include "名前.h"` の名前（ファイル全体のインクルードガードは、数えない）。#if の中のもの（promote のときだけ読むものなど）は、含めない。"""
+    """Names of `#include "name.h"` lines outside `#if` (excluding whole-file include guards). Includes inside `#if` (used only with promote, etc.) are not included."""
     out: list[str] = []
     depth = 0
     for line in text.splitlines():
         s = line.strip()
         if re.match(r"#ifndef COMPETITIVE_TRANSPILER_RUNTIME_\w+_H_$", s) or re.match(r"#endif\s*//\s*COMPETITIVE_TRANSPILER_RUNTIME_\w+_H_$", s):
-            continue  # ファイル全体のインクルードガード
+            continue  # whole-file include guard
         if s.startswith(("#if", "#ifdef", "#ifndef")):
             depth += 1
         elif s.startswith("#endif"):
@@ -80,7 +83,7 @@ def unconditional_includes(text: str) -> list[str]:
 
 @functools.cache
 def modules() -> tuple[Module, ...]:
-    """連結する順序のモジュール。ORDER にないファイルや、ないファイルがあればエラー。"""
+    """Modules in concatenation order. Errors if a file is missing from ORDER or does not exist."""
     out: list[Module] = []
     for line in (RUNTIME_DIR / "ORDER").read_text(encoding="utf-8").splitlines():
         parts = line.split()
@@ -95,15 +98,15 @@ def modules() -> tuple[Module, ...]:
             elif p.startswith("triggers="):
                 m.extra_triggers = [t for t in p[len("triggers="):].split(",") if t]
             else:
-                raise RuntimeError(f"runtime/ORDER の指定が分かりません: {line}")
+                raise RuntimeError(f"unknown runtime/ORDER entry: {line}")
         out.append(m)
     names = [m.name for m in out]
     on_disk = {p.stem for p in RUNTIME_DIR.glob("*.h")}
     if set(names) != on_disk or len(names) != len(set(names)):
-        raise RuntimeError(f"runtime/ORDER とファイルが一致しません: {sorted(set(names) ^ on_disk)}")
+        raise RuntimeError(f"runtime/ORDER and files on disk differ: {sorted(set(names) ^ on_disk)}")
     by_name = {m.name: m for m in out}
     for m in out:
-        # 無条件の `#include "ファイル.h"`（#if の外）のうち、optional のファイルが、一緒に出力するファイル
+        # Optional files emitted together, from unconditional `#include "file.h"` lines (outside #if)
         m.requires = [r for r in unconditional_includes(m.text) if r in by_name and by_name[r].optional]
     return tuple(out)
 
@@ -117,19 +120,18 @@ def declared_names(text: str) -> set[str]:
 
 @functools.cache
 def triggers() -> dict[str, frozenset[str]]:
-    """optional のファイルごとの、「その機能を使っている」と判断する名前の集合。
+    """For each optional file, the set of names that indicate the feature is used.
 
-    複数のファイルが宣言する名前（`At`、`Len`、`ToInt` のような、型ごとのオーバーロードを
-    足しているだけの操作）は、名前だけでは持ち主を決められないので自動では使わない。
-    その操作の汎用の実装を持つファイルは、`triggers=` で明示する。型や専用の機能の名前は、
-    そのファイルだけが宣言するので、そのまま使う。
-    """
-    core: set[str] = set()  # core のファイルに（宣言か使用として）現れる単語
+    Names declared by several files (operations that only add per-type overloads, such as `At`, `Len`, and `ToInt`)
+    cannot be attributed by name alone, so they are not selected automatically.
+    The file with the generic implementation of such an operation is named with `triggers=`. Type and dedicated feature names
+    are declared only by that file, so they are used as-is."""
+    core: set[str] = set()  # words appearing in core files (as declarations or uses)
     for m in modules():
         if not m.optional:
-            core |= set(WORD_RE.findall(COMMENT_RE.sub("", m.text)))  # コメントの単語は、使用とみなさない
-    # 先頭が大文字の名前だけ（ランタイムの名前の付け方。小文字は、ローカル変数などの取りこぼし）
-    declared = LIBS.runtime_files()  # 宣言で選ぶファイルは、名前からは選ばない
+            core |= set(WORD_RE.findall(COMMENT_RE.sub("", m.text)))  # words in comments do not count as uses
+    # Only names starting with an uppercase letter (runtime naming convention; lowercase names are locals or noise).
+    declared = LIBS.runtime_files()  # files selected by declarations are not selected by name
     optional = [m for m in modules() if m.optional and m.name not in declared]
     owned = {m.name: {n for n in declared_names(m.text) - core if n[0].isupper()} for m in optional}
     owners: dict[str, int] = {}
@@ -158,12 +160,12 @@ def select(code: str, required: Iterable[str] = ()) -> list[str]:
                 todo.append(r)
     unknown = chosen - {m.name for m in modules()}
     if unknown:
-        raise RuntimeError(f"宣言されたランタイムのファイルがありません: {sorted(unknown)}")
+        raise RuntimeError(f"declared runtime file is missing: {sorted(unknown)}")
     return [m.name for m in modules() if not m.optional or m.name in chosen]
 
 
 def runtime_text(names: list[str] | None = None) -> str:
-    """names のファイルを連結したランタイム。None なら、すべて。"""
+    """The runtime concatenating files in names, or all files when None."""
     return joined(None if names is None else tuple(names))
 
 
@@ -171,8 +173,8 @@ LOCAL_INCLUDE_RE = re.compile(r'^#include "[^"]+\.h"[ \t]*\n', re.M)
 
 
 def bundled_text(m: Module) -> str:
-    """1 つのファイルの、単一ファイルにまとめるときの本文。ランタイムのファイルへの `#include "..."` を除く
-    （選んだファイルは、ORDER の順に並べるので、include は、すでに前にある）。"""
+    """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
+    (the selected files are ordered by ORDER, so the includes are already present earlier)."""
     return LOCAL_INCLUDE_RE.sub("", m.text)
 
 
@@ -183,6 +185,6 @@ def joined(names: tuple[str, ...] | None) -> str:
 
 
 def include_name(names: list[str]) -> str:
-    """PCH 版の C++ が #include するヘッダー名。選んだファイルの組ごとに別の名前にする。"""
+    """Header name included by the precompiled-header build; distinct for each set of selected files."""
     h = hashlib.sha1(" ".join(names).encode()).hexdigest()[:10]
     return f"runtime_{h}.h"

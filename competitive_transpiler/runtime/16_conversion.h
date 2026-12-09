@@ -177,7 +177,7 @@ inline Int ToIntBase(const Str& original, Idx base) {
   }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   {
-    Str ds;  // 桁（下線は、除く）
+    Str ds;  // digits (excluding underscores)
     for (size_t k = digit_start; k < s.size(); ++k) {
       if (s[k] != '_') ds += s[k];
     }
@@ -198,7 +198,7 @@ inline double ToFloat(Idx x) { return static_cast<double>(x); }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 inline double ToFloat(const Int& x) {
   return x.to_double();
-}  // 範囲を超える値は、OverflowError
+}  // out-of-range values raise OverflowError
 #endif
 inline double ToFloat(bool x) { return x ? 1.0 : 0.0; }
 inline double ToFloat(const Bool8& x) {

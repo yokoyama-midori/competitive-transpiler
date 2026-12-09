@@ -47,8 +47,8 @@ inline Int Trunc(double x) { return DoubleToInt(std::trunc(x)); }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 inline Int GcdOf(
     const Int& a,
-    const Int& b);  // 定義は、このファイルの末尾（テンプレートの Gcd と Lcm
-                    // が、Int の版を見つけられるように、先に宣言する）
+    const Int& b);  // Defined at the end of this file (before Gcd and Lcm
+                    // templates so they can find the Int overload).
 inline Int LcmOf(const Int& a, const Int& b);
 #endif
 inline int64_t GcdOf(int64_t a, int64_t b) {
@@ -208,7 +208,7 @@ inline bool MathIsClose(double a, double b, double rel_tol, double abs_tol) {
          std::max(rel_tol * std::max(std::fabs(a), std::fabs(b)), abs_tol);
 }
 
-// math.dist(p, q): 2 つの点（list か tuple）の距離
+// math.dist(p, q): distance between two points (list or tuple)
 template <typename P, typename Q>
 double MathDist(const P& p, const Q& q) {
   const auto& pv = p.vec();
@@ -229,8 +229,8 @@ double MathDist(const P& p, const Q& q) {
 }
 
 // math.prod(iterable, *, start=1): int
-// の積は、オーバーフローを検査する（IMul）。float
-// が混ざる積は、左から順に掛ける。
+// products check overflow (IMul). Products mixing float
+// are multiplied left to right.
 template <typename T, typename S>
 auto MathProd(const List<T>& items, S start) {
   if constexpr (std::is_floating_point_v<T> || std::is_floating_point_v<S>) {
@@ -249,7 +249,7 @@ auto MathProd(const List<T>& items, S start) {
   }
 }
 
-// math.modf(x): (小数部, 整数部)。どちらも float で、符号は x と同じ
+// math.modf(x): (fractional part, integer part), both float with the sign of x
 inline std::tuple<double, double> MathModf(double x) {
   double ipart;
   const double frac = std::modf(x, &ipart);
@@ -388,9 +388,10 @@ double MathFsum(const L& items) {
   return total.Rounded();
 }
 
-// math.erf、math.erfc: 引数が定数のとき、g++
-// が、コンパイル時に（正確に丸めた値で）計算しないように、volatile を経由する
-// （CPython は、実行時に libm で計算するので、最後の桁が違うことがある）。
+// math.erf, math.erfc: when the argument is constant, g++
+// must not compute at compile time (with correctly rounded values), so go
+// through volatile (CPython computes with libm at runtime, so the last digit
+// may differ).
 inline double MathErf(double x) {
   volatile double v = x;
   return std::erf(v);
@@ -401,7 +402,7 @@ inline double MathErfc(double x) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// --int-overflow=promote: 任意の大きさの整数
+// --int-overflow=promote: arbitrary-precision integers
 inline Int GcdOf(const Int& a, const Int& b) { return Int::gcd(a, b); }
 inline Int LcmOf(const Int& a, const Int& b) {
   if (a.is_zero() || b.is_zero()) return Int();

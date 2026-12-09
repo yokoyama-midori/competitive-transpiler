@@ -1,4 +1,4 @@
-// 数を表す型の判定（promote では、Int も、数）
+// Check for numeric types (Int counts as numeric with promote)
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_29_UNION_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_29_UNION_H_
 #include "00_prelude.h"
@@ -355,8 +355,8 @@ template <typename E, typename X>
 E ElemConvert(const X& x) {
   if constexpr (IsUnionValue<E>::value) {
     using Plain0 = std::conditional_t<std::is_same_v<X, Bool8>, bool, X>;
-    // bool 以外の整数の型（int64_t、int など）は、Python の int を表す Int
-    // のアームへ入れる（promote では、Int は、別の型）
+    // Integer types other than bool (int64_t, int, etc.) go into the Int arm
+    // representing Python int (with promote, Int is a distinct type).
     using Plain = std::conditional_t<std::is_integral_v<Plain0> &&
                                          !std::is_same_v<Plain0, bool>,
                                      Int, Plain0>;
@@ -490,8 +490,8 @@ struct Hasher<UnionValue<Ts...>> {
     return std::visit(
         [](const auto& x) -> size_t {
           using T = std::decay_t<decltype(x)>;
-          // 整数の値は、すべて Hasher<Int> で、ハッシュにする（True、1、1.0
-          // が、同じキーになるように、同じ関数を通す）
+          // All integer values hash through Hasher<Int> (so True, 1, and 1.0
+          // become the same key via the same function).
           if constexpr (std::is_same_v<T, bool>) {
             return Hasher<Int>()(Int(x ? 1 : 0));
           } else if constexpr (IsInt<T>) {

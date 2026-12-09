@@ -24,7 +24,7 @@ inline PolyValue ArgV(double x) { return x; }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 inline PolyValue ArgV(const Int& x) {
   return IdxOf(x);
-}  // 64 ビットを超える整数は、OverflowError
+}  // integers beyond 64 bits raise OverflowError
 #endif
 inline PolyValue ArgV(const Str& s) { return s; }
 inline PolyValue ArgV(const char* s) { return Str(s); }

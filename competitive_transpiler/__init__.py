@@ -1,4 +1,4 @@
-"""competitive_transpiler: 静的に型付けできる Python のサブセットを、単一ファイルの C++17 に変換する。"""
+"""competitive_transpiler: transpiles a statically typable subset of Python to a single C++17 file."""
 
 from .errors import CompileError
 from .compiler import compile_source, compile_file

@@ -1,12 +1,14 @@
-"""ユニオン型（型の違う値のどれかを取り得る値）の値を使う操作の、arm ごとの振り分け（型推論の側）。
+"""Per-arm dispatch for operations on union values (the type-inference side).
 
-操作（メソッド呼び出し、添字、`len`、演算など）の被演算子が、ユニオン型のとき、arm（取り得る型）ごとに、その arm の型の一時変数に
-置き換えた、操作の複製を作り、arm ごとに、通常の型推論を行う（`UnionDispatch`）。複製は、別のノードなので、型の記録は、arm ごとに別になる。
-コード生成は、実行時に、値のタグ（取り出した arm）を調べて、その arm の複製のコードへ振り分ける。
+When an operand of an operation (method call, indexing, `len`, arithmetic, ...) has a union type, the operation is
+cloned once per arm with the operand replaced by a temporary variable of that arm's type, and ordinary type inference
+runs on each clone (`UnionDispatch`). The clones are distinct nodes, so types are recorded per arm. Code generation
+checks the runtime tag (the extracted arm) and dispatches to the clone for that arm.
 
-arm の型で、Python が確実に TypeError、AttributeError にする操作（スカラーの `len`、添字、メソッド、シーケンスとの演算）は、
-その arm では、実行時にその例外を送出する。それ以外の理由で、arm の型推論が失敗したら、変換エラーにする（変換器が未対応の操作を、
-Python の例外として扱わないため）。
+Operations that Python definitely makes TypeError or AttributeError for an arm's type (len/indexing/methods on
+scalars, arithmetic with a sequence) raise that exception at runtime for that arm. If type inference fails for an arm
+for any other reason, it is a compile error, because the transpiler does not treat unsupported operations as Python
+exceptions.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from .types import (
 
 NUMBERS = (INT, FLOAT, BOOL)
 LEN_LIKE = {"len"}
-CONVERTERS = {"int", "float", "abs", "ord", "chr", "round"}  # 引数 1 個の、型で決まる組み込み関数
+CONVERTERS = {"int", "float", "abs", "ord", "chr", "round"}  # one-argument builtins whose result type depends on the argument
 OP_SYMBOLS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "** or pow()",
               ast.BitAnd: "&", ast.BitOr: "|", ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>", ast.MatMult: "@"}
 NUMERIC_PERCENT = re.compile(r"%(?!%)(?:[-+ #0]*)(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgG]")
@@ -59,7 +61,7 @@ def py_type_name(t: Type) -> str:
 
 
 def py_type(t: Type):
-    """型 t の値の、Python の実際の型（属性の有無を、Python 自身に尋ねるため）。対応しない型は None。"""
+    """The actual Python type of a value of type t (to ask Python itself about attributes); None if unsupported."""
     import collections
 
     t = unopt(t)
@@ -79,7 +81,7 @@ def py_type(t: Type):
 
 
 def lacks(t: Type, attr: str) -> bool:
-    """Python の型 t の値が、属性 attr を持たない（Python が、AttributeError、TypeError にする）ことが、確かか。"""
+    """Whether a value of Python type t definitely lacks attribute attr (Python would raise AttributeError or TypeError)."""
     pt = py_type(t)
     return pt is not None and not hasattr(pt, attr)
 
@@ -89,7 +91,7 @@ def is_sequence(t: Type) -> bool:
 
 
 class NestedAllError(Exception):
-    """内側の振り分けで、すべての arm が、実行時の例外になる（外側の arm の、実行時の例外にする）。"""
+    """Every arm of the inner dispatch raises at runtime (make it the runtime exception of the outer arm)."""
 
     def __init__(self, error: tuple[str, str]) -> None:
         super().__init__(error[1])
@@ -102,12 +104,12 @@ class Arm:
     name: str
     var: object  # Var
     expr: ast.expr | None = None
-    error: tuple[str, str] | None = None  # (例外の名前, メッセージ): この arm では、実行時に送出する
+    error: tuple[str, str] | None = None  # (exception name, message): raised at runtime for this arm
     rtype: Type = BOTTOM
 
 
 class UnionDispatch(ast.expr):
-    """ユニオン型の被演算子を持つ操作 orig の、arm ごとの振り分け（`orig` と、その被演算子 `child`）。"""
+    """Per-arm dispatch of operation orig, which has a union operand (`orig` and its operand `child`)."""
 
     _fields = ()
 
@@ -118,7 +120,7 @@ class UnionDispatch(ast.expr):
 
 
 class UnionDispatchStmt(ast.stmt):
-    """ユニオン型の値の添字への代入（`u[i] = v`、`u[i] += v`）の、arm ごとの振り分け。"""
+    """Per-arm dispatch of item assignment to a union value (`u[i] = v`, `u[i] += v`)."""
 
     _fields = ()
 
@@ -139,11 +141,11 @@ class Replace(ast.NodeTransformer):
 
 
 class UnionInfer:
-    """Infer に混ぜる、ユニオン型の振り分け（変数 union_seen、union_memo、union_keep、union_counter は、Infer.__init__ が作る）。"""
+    """Union dispatch mixed into Infer (the union_seen, union_memo, union_keep, and union_counter fields are created by Infer.__init__)."""
 
-    # ------------------------------------------------------------ 被演算子の選び方
+    # ------------------------------------------------------------ choosing the operand
     def union_child(self, e: ast.expr, scope) -> ast.expr | None:
-        """操作 e の被演算子のうち、ユニオン型のもの（最初の 1 つ）。なければ None。"""
+        """The first union operand of operation e, or None."""
         cands: list[ast.expr] = []
         if isinstance(e, ast.Call):
             f = e.func
@@ -174,13 +176,13 @@ class UnionInfer:
                 return c
         return None
 
-    # ------------------------------------------------------------ arm ごとの型推論
+    # ------------------------------------------------------------ type inference per arm
     def union_dispatch(self, e: ast.expr, scope, as_stmt: bool) -> UnionDispatch | None:
         child = self.union_child(e, scope)
         if child is None:
             return None
         if scope.kind not in ("module", "func", "comp"):
-            raise CompileError("ユニオン型の値の操作は、この範囲（lambda など）では未対応です", getattr(e, "lineno", None))
+            raise CompileError("operations on union values are not supported in this scope (e.g. lambda)", getattr(e, "lineno", None))
         ct = unopt(self.ty(child, scope))  # type: ignore[attr-defined]
         assert isinstance(ct, TUnion)
         old = self.union_memo.get(id(e))
@@ -203,7 +205,7 @@ class UnionInfer:
         rtype: Type = BOTTOM
         self.union_depth = getattr(self, "union_depth", 0)
         for arm in ud.arms:
-            arm.error = self.arm_error(e, child, arm.type, scope)  # Python が、確実に例外にする操作は、型推論の成否によらず、実行時の例外にする
+            arm.error = self.arm_error(e, child, arm.type, scope)  # operations that definitely raise in Python raise at runtime regardless of inference
             if arm.error is not None:
                 arm.rtype = BOTTOM
                 continue
@@ -216,22 +218,22 @@ class UnionInfer:
                     bt = unopt(self.tyv(arm.expr.value, scope))
                     if isinstance(bt, TList) and bt.elem == BOTTOM:
                         arm.rtype = INT
-            except NestedAllError as ex:  # 内側の振り分けの、すべての arm が、実行時の例外: この arm も、その例外
+            except NestedAllError as ex:  # every arm of the inner dispatch raises: this arm raises the same exception
                 arm.error, arm.rtype = ex.error, BOTTOM
                 continue
             finally:
                 self.union_depth -= 1
-            rtype = arm.rtype if rtype == BOTTOM else union_merge(rtype, arm.rtype)  # int と float は、float にそろえず、別の arm のまま
+            rtype = arm.rtype if rtype == BOTTOM else union_merge(rtype, arm.rtype)  # do not unify int and float; keep separate arms
         if all(a.error is not None for a in ud.arms):
             if getattr(self, "union_depth", 0) > 0:
-                raise NestedAllError(next(a.error for a in ud.arms if a.error))  # 外側の arm が、この例外になる
-            raise CompileError(f"ユニオン型 {ct} の、どの arm でも、この操作は成り立ちません", getattr(e, "lineno", None))
+                raise NestedAllError(next(a.error for a in ud.arms if a.error))  # the outer arm raises this exception
+            raise CompileError(f"none of the arms of union type {ct} supports this operation", getattr(e, "lineno", None))
         ud.rtype = rtype
         return ud
 
     def copy_webs(self, memo: dict, clone: ast.AST) -> None:
-        """複製した名前に、元の名前と同じ変数（webs.py の分割後）を割り当てる。"""
-        kept = {id(n) for n in ast.walk(clone)}  # 捨てた部分木の id は、あとで別の節に再利用されるので、残る節だけ
+        """Assign the same variable as the original name to the cloned name (after webs.py splitting)."""
+        kept = {id(n) for n in ast.walk(clone)}  # discarded subtree ids may be reused by other clauses later; keep only surviving clauses
         for oid, cl in list(memo.items()):
             if isinstance(cl, ast.Name) and isinstance(oid, int) and id(cl) in kept:
                 if oid in self.load_var:  # type: ignore[attr-defined]
@@ -245,7 +247,7 @@ class UnionInfer:
         scope.vars[name] = v
         return v
 
-    # ------------------------------------------------------------ Python が、確実にエラーにする操作
+    # ------------------------------------------------------------ operations that definitely raise in Python
     def arm_error(self, e: ast.expr, child: ast.expr, a: Type, scope) -> tuple[str, str] | None:
         name = py_type_name(a)
         if isinstance(e, ast.Call):
@@ -261,7 +263,7 @@ class UnionInfer:
                 ft, st_ = (a, ot) if first is child else (ot, a)
                 if (ft in NUMBERS and is_sequence(st_)) or (is_sequence(ft) and st_ in NUMBERS) or (
                         is_sequence(ft) and is_sequence(st_) and py_type_name(ft) != py_type_name(st_)):
-                    sym = ">" if f.id == "max" else "<"  # max(a, b) は b > a、min(a, b) は b < a を調べる
+                    sym = ">" if f.id == "max" else "<"  # max(a, b) checks b > a; min(a, b) checks b < a
                     return ("TypeError", f"'{sym}' not supported between instances of '{py_type_name(st_)}' and '{py_type_name(ft)}'")
             if isinstance(f, ast.Name) and f.id == "len" and lacks(a, "__len__"):
                 return ("TypeError", f"object of type '{name}' has no len()")
@@ -301,7 +303,7 @@ class UnionInfer:
         return None
 
     def lacks_attr(self, a: Type, attr: str) -> bool:
-        """arm の型 a の値が、属性 attr を持たないことが、確かか（基本の型は Python に尋ねる。クラスは、派生クラスを含めて調べる）。"""
+        """Whether a value of arm type a definitely lacks attribute attr (ask Python for primitives; check classes including derived classes)."""
         a = unopt(a)
         if isinstance(a, TClass):
             ci = self.classes[a.name]  # type: ignore[attr-defined]
@@ -311,7 +313,7 @@ class UnionInfer:
         return lacks(a, attr)
 
     def converter_error(self, fn: str, a: Type, name: str) -> tuple[str, str] | None:
-        """int、float、abs、ord、chr、round に、Python が確実に TypeError にする型の値を渡した場合。"""
+        """Passing a value whose type Python definitely rejects with TypeError to int, float, abs, ord, chr, or round."""
         number = a in NUMBERS
         if fn == "ord" and a != STR:
             return ("TypeError", f"ord() expected string of length 1, but {name} found")
@@ -328,7 +330,7 @@ class UnionInfer:
         return None
 
     def binop_error(self, op: ast.operator, lt: Type, rt: Type) -> tuple[str, str] | None:
-        """基本の型（数、str、bytes、list、tuple、dict、set）の組で、Python が TypeError にするもの。"""
+        """Pairs of primitive types (numbers, str, bytes, list, tuple, dict, set) that Python rejects with TypeError."""
         if (lt in NUMBERS and rt in NUMBERS) or not (is_sequence(lt) or is_sequence(rt)):
             return None
         sym = OP_SYMBOLS[type(op)]
@@ -339,39 +341,39 @@ class UnionInfer:
             return x in (STR, BYTES) or isinstance(x, (TList, TTuple, TVTuple))
 
         if isinstance(op, ast.Mult) and ((repeatable(lt) and rt in (INT, BOOL)) or (repeatable(rt) and lt in (INT, BOOL))):
-            return None  # 繰り返し
+            return None  # repetition
         if isinstance(op, ast.Mod) and lt == STR:
-            # % による書式: 書式が、実行時の値（リテラルでない）の str は、書式の指定を持たない場合の、TypeError として扱う
+            # % formatting: a non-literal str format is treated as the TypeError case when it has no format spec
             return ("TypeError", "not all arguments converted during string formatting")
         if seq_l and seq_r and ln == rn:
             valid = {"str": (ast.Add, ast.Mod), "bytes": (ast.Add, ast.Mod), "list": (ast.Add,), "tuple": (ast.Add,),
                      "set": (ast.BitAnd, ast.BitOr, ast.BitXor, ast.Sub), "dict": (ast.BitOr,)}.get(ln, ())
             if isinstance(op, valid):
-                return None  # 同じ種類の値の、Python が認める演算: 変換器が扱うか、未対応として、変換エラーにする
+                return None  # an operation Python allows for the same kind of value: the transpiler handles it or reports unsupported
         if isinstance(op, ast.Add) and seq_l and rt in NUMBERS and repeatable(lt):
             return ("TypeError", f'can only concatenate {ln} (not "{rn}") to {ln}')
         if isinstance(op, ast.Mult) and seq_l and seq_r:
             return ("TypeError", f"can't multiply sequence by non-int of type '{rn}'")
         return ("TypeError", f"unsupported operand type(s) for {sym}: '{ln}' and '{rn}'")
 
-    # ------------------------------------------------------------ 反復
+    # ------------------------------------------------------------ iteration
     def union_list_type(self, t: TUnion) -> TList | None:
-        """ユニオン型を反復したときの、要素の型（arm の要素の型の和）の list。反復できない arm は、数（実行時の TypeError）だけを許す。"""
+        """Element types from iterating a union (the union of the arms' element types). Non-iterable arms are allowed only as numbers (runtime TypeError)."""
         elem: Type = BOTTOM
         for a in t.arms:
             lv = self.as_list_type(a)  # type: ignore[attr-defined]
             if lv is None:
                 if lacks(a, "__iter__"):
-                    continue  # 反復できない型（数など）: 実行時の TypeError
+                    continue  # non-iterable type (e.g. a number): runtime TypeError
                 return None
             elem = lv.elem if elem == BOTTOM else union_merge(elem, lv.elem)
         return None if elem == BOTTOM and all(lacks(a, "__iter__") for a in t.arms) else TList(elem)
 
-    # ------------------------------------------------------------ 添字への代入
+    # ------------------------------------------------------------ item assignment
     def union_store_child(self, s: ast.stmt, scope) -> ast.expr | None:
         if isinstance(s, ast.Assign) and any(isinstance(t, (ast.Tuple, ast.List)) for t in s.targets) \
                 and isinstance(unopt(self.ty(s.value, scope)), TUnion):  # type: ignore[attr-defined]
-            return s.value  # `a, b = x`: 右辺が、ユニオン型の値
+            return s.value  # `a, b = x`: the right side is a union value
         stack = list(s.targets if isinstance(s, ast.Assign) else [s.target] if isinstance(s, ast.AugAssign) else [])
         while stack:
             tg = stack.pop(0)
@@ -387,7 +389,7 @@ class UnionInfer:
         return None
 
     def unpack_error(self, s: ast.stmt, child: ast.expr, a: Type) -> tuple[str, str] | None:
-        """`a, b = x` の x の arm が a のとき、Python が確実に例外にする場合。"""
+        """The case where Python definitely raises when the arm a of x in `a, b = x` is used."""
         if not (isinstance(s, ast.Assign) and s.value is child):
             return None
         tg = next(t for t in s.targets if isinstance(t, (ast.Tuple, ast.List)))
@@ -407,7 +409,7 @@ class UnionInfer:
         return None
 
     def store_attr(self, s: ast.stmt, child: ast.expr) -> str | None:
-        """文 s の代入先のうち、child への属性の代入なら、その属性名。"""
+        """For an assignment target in statement s that assigns an attribute of child, the attribute name."""
         stack = list(s.targets if isinstance(s, ast.Assign) else [s.target] if isinstance(s, ast.AugAssign) else [])
         while stack:
             tg = stack.pop(0)
@@ -424,7 +426,7 @@ class UnionInfer:
         if child is None:
             return None
         if scope.kind not in ("module", "func", "comp"):
-            raise CompileError("ユニオン型の値の操作は、この範囲（lambda など）では未対応です", getattr(s, "lineno", None))
+            raise CompileError("operations on union values are not supported in this scope (e.g. lambda)", getattr(s, "lineno", None))
         ct = unopt(self.ty(child, scope))  # type: ignore[attr-defined]
         assert isinstance(ct, TUnion)
         old = self.union_memo.get(id(s))
@@ -459,5 +461,5 @@ class UnionInfer:
                 else:
                     raise
         if all(a.error is not None for a in ud.arms):
-            raise CompileError(f"ユニオン型 {ct} の、どの arm でも、添字への代入は成り立ちません", getattr(s, "lineno", None))
+            raise CompileError(f"none of the arms of union type {ct} supports item assignment", getattr(s, "lineno", None))
         return ud

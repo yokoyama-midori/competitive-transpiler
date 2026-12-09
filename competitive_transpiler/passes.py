@@ -1,11 +1,12 @@
-"""構文木の書き換えのパスの一覧と、実行の順序（`compile_source` が、型推論の前に、この順に実行する）。
+"""The list of AST rewrite passes and their execution order (`compile_source` runs them before type inference).
 
-各パスは、AST を書き換えて返す。パスの前提（そのパスの前に成り立っていること）と、結果（そのパスのあとに成り立つこと）を、下の表に書く。
-順序の根拠は、`after`（このパスの前に実行されている必要があるパス）に書き、`check_order` が、表の順序と食い違わないことを、
-読み込み時に確かめる。パスのあいだで、構文木の外へ渡す情報は、`PassFacts` に入れる（ノードに、Python の属性を付けない）。
-構文木の中で、あとの型推論に、名前で伝える目印は、`names.MARKERS` に、作るパスと読む場所と一緒に書く。
+Each pass rewrites and returns the AST. The table below records each pass's preconditions (what holds before it)
+and result (what holds after it). Ordering constraints are listed in `after` (passes that must run earlier), and
+`check_order` verifies at import time that the table order is consistent. Information passed outside the AST
+between passes goes in `PassFacts` (it is not attached to AST nodes as Python attributes). Markers passed by name
+to later type inference are listed in `names.MARKERS` together with the creating pass and readers.
 
-新しい名前は、`NameGen.fresh` で作る（`names.py`）。名前の定義と参照の判定は、`scopes.py` の関数を使う。
+New names are created with `NameGen.fresh` (`names.py`). Name definition and reference checks use `scopes.py`.
 """
 
 from __future__ import annotations
@@ -52,8 +53,8 @@ from .tryimport import rename_handler_vars, resolve_try_imports
 class Pass:
     name: str
     run: Callable[[ast.Module, NameGen, PassFacts], ast.Module]
-    requires: str  # 前提
-    ensures: str  # 結果
+    requires: str  # precondition
+    ensures: str  # result
     after: tuple[str, ...] = ()
 
 
@@ -65,116 +66,116 @@ PASSES: list[Pass] = [
          "Only module-level conditions with statically known boolean values are resolved.",
          "Class definitions in resolved branches remain at their execution position."),
     Pass("lower_generic_container_calls", lambda t, g, f: lower_generic_container_calls(t, f),
-         "なし", "組み込みコンテナの型引数付き呼び出しを通常の呼び出しにする"),
+         "none", "Calls to built-in containers with type arguments become ordinary calls"),
     Pass("sugar", lambda t, g, f: sugar(t),
-         "なし",
-         "文の条件式は if 文に、`list()` と `dict()` は `[]` と `{}` に、`set([])` は `set()` に、`zip(*x)` は `__zip_star(x)` に、`enumerate(x, start=k)` は `enumerate(x, k)` に、`__debug__` は True になっている"),
+         "none",
+         "Statement-level conditional expressions become if statements; `list()` and `dict()` become `[]` and `{}`; `set([])` becomes `set()`; `zip(*x)` becomes `__zip_star(x)`; `enumerate(x, start=k)` becomes `enumerate(x, k)`; and `__debug__` is True"),
     Pass("rewrite_typing_cast", lambda t, g, f: rewrite_typing_cast(t),
-         "なし",
-         "`cast(型, 値)`（`from typing import cast`、`typing.cast`）は、値になり、使われなくなった `cast` の import は、取り除かれている"),
+         "none",
+         "`cast(type, value)` (`from typing import cast`, `typing.cast`) becomes the value, and an unused `cast` import is removed"),
     Pass("rewrite_typing_isinstance", lambda t, g, f: rewrite_typing_isinstance(t),
-         "なし",
-         "`isinstance` の第 2 引数の `List`、`Tuple`、`Dict`、`Set`（typing の別名）は、`list`、`tuple`、`dict`、`set` になっている"),
+         "none",
+         "`List`, `Tuple`, `Dict`, and `Set` (typing aliases) in the second argument of `isinstance` become `list`, `tuple`, `dict`, and `set`"),
     Pass("lower_itemgetter", lambda t, g, f: lower_itemgetter(t, g),
-         "なし",
-         "`operator.itemgetter(...)` は、添字を返す lambda になっている"),
+         "none",
+         "`operator.itemgetter(...)` becomes a lambda that returns the indexed item"),
     Pass("lower_star_minmax", lambda t, g, f: lower_star_minmax(t),
-         "なし",
-         "`max` / `min` の星付き引数は、値を並べた list 1 個の形になっている"),
+         "none",
+         "Starred arguments to `max`/`min` become a single list of values"),
     Pass("alias_class_methods", lambda t, g, f: alias_class_methods(t),
-         "なし",
-         "class 本体の `別名 = メソッド名`（前に定義されたメソッド）は、そのメソッドの複製（別名の def）になっている"),
+         "none",
+         "`alias = method_name` in a class body (a previously defined method) becomes a copy of that method (a def under the alias)"),
     Pass("drop_unused_lambdas", lambda t, g, f: drop_unused_lambdas(t),
-         "なし",
-         "どこからも読まれない `名前 = lambda ...`（既定値なし。クラス本体は除く）の代入は、取り除かれている"),
+         "none",
+         "Assignments `name = lambda ...` (without defaults, outside class bodies) that are never read are removed"),
     Pass("rewrite_lambda_assignments", lambda t, g, f: rewrite_lambda_assignments(t),
-         "なし。クラス本体の中の代入は対象にしない",
-         "可変長引数、既定値、キーワード専用引数を持つ lambda の代入（`名前 = lambda ...`）は、def になっている",
+         "none. Assignments in class bodies are not targeted",
+         "Lambda assignments (`name = lambda ...`) with varargs, defaults, or keyword-only parameters become defs",
          after=("drop_unused_lambdas",)),
     Pass("rewrite_redefined_functions", lambda t, g, f: rewrite_redefined_functions(t, g),
-         "なし。モジュール直下の、デコレータのない def と、名前 = lambda だけを扱う",
-         "同じ名前の関数の、一度も読まれずに上書きされる定義は取り除かれ、残った定義が 2 つ以上なら、`f_v1`、`f_v2` の関数と、`f = f_v1` の代入になっている"),
+         "none. Only undecorated defs at module level and name = lambda assignments are handled",
+         "Definitions of a same-named function that are overwritten before being read are removed; if two or more remain, they become `f_v1`, `f_v2`, ... and an assignment `f = f_v1`"),
     Pass("desugar_match", lambda t, g, f: desugar_match(t, g),
-         "なし",
-         "`match` 文は、`if`、`elif` の連なりになっている（式は 1 回だけ評価する。対応しないパターンは変換エラー）"),
+         "none",
+         "`match` statements become a chain of `if`/`elif` (the subject is evaluated once; unsupported patterns are a compile error)"),
     Pass("rewrite_type_checks", lambda t, g, f: rewrite_type_checks(t),
-         "なし",
-         "`type(x) is T`、`type(x) == T` などの比較は、`__type_is(x, T)`（と、その `not`）になっている"),
+         "none",
+         "Comparisons such as `type(x) is T` and `type(x) == T` become `__type_is(x, T)` (and its `not`)"),
     Pass("lower_static_import_calls", lambda t, g, f: lower_static_import_calls(t, g),
          "The built-in __import__ name is not rebound.",
          "Literal calls importing supported modules use ordinary module aliases."),
     Pass("rewrite_io", lambda t, g, f: rewrite_io(t),
-         "なし",
+         "none",
          "Conditional self-assignments to sys.stdin are simplified, and unused io imports are removed."),
     Pass("rewrite_with_open", lambda t, g, f: rewrite_with_open(t, g),
-         "なし",
-         "すべての項目が `open(...)` の `with` 文は、`f = open(...)` と、`try`/`finally`（`f.close()`）になっている"),
+         "none",
+         "`with` statements whose items are all `open(...)` become `f = open(...)` plus `try`/`finally` (`f.close()`)"),
     Pass("rewrite_decimal_context", lambda t, g, f: rewrite_decimal_context(t),
-         "なし",
-         "`getcontext().prec = n` は `__dec_set_prec(n)` に、`getcontext().rounding = r` は `__dec_set_rounding(r)` に、使われなくなった getcontext の import は、取り除かれている"),
+         "none",
+         "`getcontext().prec = n` becomes `__dec_set_prec(n)`, `getcontext().rounding = r` becomes `__dec_set_rounding(r)`, and an unused getcontext import is removed"),
     Pass("rewrite_bound_methods", lambda t, g, f: rewrite_bound_methods(t, g),
-         "なし。変数が 1 回だけ代入され、呼び出しにだけ使われる形だけを扱う",
-         "`f = 式.メソッド` の `f(...)` は、メソッドの呼び出しになっている"),
+         "none. Only a variable assigned once and used solely for calls",
+         "`f(...)` for `f = expr.method` becomes a method call"),
     Pass("rewrite_partials", lambda t, g, f: rewrite_partials(t, g),
-         "なし。変数が 1 回だけ代入され、呼び出しにだけ使われる形だけを扱う",
-         "`p = partial(f, ...)` の `p(...)` は、`f(固定した引数..., ...)` になり、使われない partial の import は、取り除かれている"),
+         "none. Only a variable assigned once and used solely for calls",
+         "`p(...)` for `p = partial(f, ...)` becomes `f(fixed arguments..., ...)`, and an unused partial import is removed"),
     Pass("resolve_try_imports", lambda t, g, f: resolve_try_imports(t),
-         "なし",
-         "`try: import X ... except ImportError` は、CPython で、インポートできる側だけが残っている"),
+         "none",
+         "`try: import X ... except ImportError` keeps only the branch that CPython can import"),
     Pass("rename_handler_vars", lambda t, g, f: rename_handler_vars(t, g),
-         "なし",
-         "`except ... as e` の変数は、except ごとに、別の名前になっている"),
+         "none",
+         "The variable in `except ... as e` has a distinct name for each except clause"),
     Pass("hoist_imports", lambda t, g, f: hoist_imports(t),
-         "なし。関数の中、if の中の import は、同じ名前を、ほかの場所で束縛していないものだけを移す",
-         "移せる import は、モジュールの先頭にある",
+         "none. Imports inside functions or if statements are hoisted only when the same name is not bound elsewhere",
+         "Imports that can be hoisted are at the top of the module",
          after=("resolve_try_imports",)),
     Pass("hoist_aliases", lambda t, g, f: hoist_aliases(t),
-         "import は、モジュールの先頭にある（hoist_imports のあと）",
-         "関数の中の `input = sys.stdin.readline` のような、標準ライブラリの別名は、モジュールの先頭へ移っている",
+         "Imports are at the top of the module (after hoist_imports)",
+         "Aliases of standard-library functions such as `input = sys.stdin.readline` inside functions are hoisted to the top of the module",
          after=("hoist_imports",)),
     Pass("eliminate_builtin_aliases", lambda t, g, f: eliminate_builtin_aliases(t, BUILTINS),
-         "なし",
-         "モジュール直下の `trange = range` のような、組み込み関数の別名は、組み込み関数の名前に置き換わっている"),
+         "none",
+         "Aliases of built-in functions such as `trange = range` at module level are replaced with the built-in name"),
     Pass("drop_unused_imports", lambda t, g, f: drop_unused_imports(t),
-         "hoist_imports のあと（移せない import だけが、関数や if の中に残る）",
-         "対応していない標準ライブラリの import のうち、束縛される名前が使われないものは、取り除かれている",
+         "after hoist_imports (only imports that cannot be hoisted remain inside functions or if statements)",
+         "Unsupported standard-library imports whose bound names are unused have been removed",
          after=("hoist_imports",)),
     Pass("hoist_nested_classes", lambda t, g, f: hoist_nested_classes(t),
-         "なし。デコレータのあるクラスは移さない（desugar_dataclasses の前に、デコレータが見える）",
-         "条件を満たす、クラスの中のクラスは、モジュール直下（外側のクラスの直前）へ移り、`Outer.Inner` の参照は `Inner` になっている",
+         "none. Decorated classes are not moved (decorators are still visible before desugar_dataclasses)",
+         "Nested classes that meet the conditions move to module level (just before the outer class), and references to `Outer.Inner` become `Inner`",
          ),
     Pass("desugar_dataclasses", lambda t, g, f: desugar_dataclasses(t),
-         "import は、モジュールの先頭にある（`dataclasses` の import を、モジュール直下だけで探す）",
-         "`@dataclass` のクラスは、生成したメソッドを持つ、普通のクラスになっている",
+         "Imports are at the top of the module (`dataclasses` imports are looked up only at module level)",
+         "Classes decorated with `@dataclass` become ordinary classes with generated methods",
          after=("hoist_imports",)),
     Pass("hoist_module_defs", lambda t, g, f: hoist_module_defs(t),
-         "なし",
-         "モジュール直下の if、for、while の中の def（デコレータ、既定値なし、名前が 1 つだけ）は、その文の直前へ移っている"),
+         "none",
+         "Defs inside module-level if/for/while statements (undecorated, without defaults, with one name) move just before that statement"),
     Pass("hoist_local_classes", lambda t, g, f: hoist_local_classes(t, g),
-         "なし",
-         "条件を満たす関数の中の class は、モジュール直下へ移り、参照される変数は、global の変数になっている"),
+         "none",
+         "Classes inside functions that meet the conditions move to module level, and captured variables become globals"),
     Pass("lift_local_class_closures", lambda t, g, f: lift_local_class_closures(t, g),
-         "hoist_local_classes のあと",
-         "条件を満たす関数内クラスの参照する変数はインスタンスに保持される",
+         "after hoist_local_classes",
+         "Variables referenced by a qualifying local class are stored on the instance",
          after=("hoist_local_classes",)),
     Pass("desugar_namedtuples", lambda t, g, f: desugar_namedtuples(t, f),
-         "import は、モジュールの先頭にある（`typing` と `collections` の import を、モジュール直下だけで探す）。関数の中の NamedTuple のクラスは、hoist_local_classes が、モジュール直下へ移したあと",
-         "`NamedTuple`、`namedtuple` は、生成したメソッドを持つ、普通のクラスになっている（フィールドの並びは `facts.nt_fields`）",
+         "Imports are at the top of the module (`typing` and `collections` imports are looked up only at module level). NamedTuple classes inside functions have already been moved to module level by hoist_local_classes",
+         "`NamedTuple` and `namedtuple` become ordinary classes with generated methods (the field order is in `facts.nt_fields`)",
          after=("hoist_imports", "hoist_local_classes")),
     Pass("memoize_decorators", lambda t, g, f: memoize_decorators(t, g),
-         "モジュール直下の def だけを対象にするので、if の中の def が、直下へ移っている（hoist_module_defs のあと）",
-         "`@lru_cache`、`@cache` の関数は、辞書で記憶するラッパーと、元の関数（raw）の 2 つになっている",
+         "Only module-level defs are targeted, so defs inside if statements have already been hoisted (after hoist_module_defs)",
+         "Functions decorated with `@lru_cache` or `@cache` become a memoizing wrapper and the original function (raw)",
          after=("hoist_module_defs",)),
     Pass("hoist_defaults", lambda t, g, f: hoist_defaults(t, g),
-         "memoize_decorators が、既定値を持つ関数を、raw とラッパーに分けたあと（それぞれの既定値を、別々に出す）",
-         "定数でない既定値は、def の直前の `__default_...` の代入になり、既定値は、その変数の参照になっている",
+         "after memoize_decorators has split functions with defaults into raw and wrapper (each with its own defaults)",
+         "Non-constant defaults become `__default_...` assignments just before the def, and the defaults refer to those variables",
          after=("memoize_decorators",)),
     Pass("lower_generator_expressions", lambda t, g, f: lower_generator_expressions(t, g),
-         "なし。内包表記、lambda、クラス本体の中のジェネレータ式は扱わない",
-         "名前への代入、return、for の反復対象、zip、map、filter、enumerate、iter、ユーザー定義の関数の引数にあるジェネレータ式は、ジェネレータ関数（`__genexpr`）の呼び出しになっている"),
+         "none. Generator expressions in comprehensions, lambdas, and class bodies are not handled",
+         "Generator expressions in assignments to names, return values, for iterables, zip/map/filter/enumerate/iter arguments, and user-defined function arguments become calls to generator functions (`__genexpr`)"),
     Pass("narrow_none_checks", lambda t, g, f: narrow_none_checks(t),
-         "関数の本体が、最終の形になっている（ほかのパスが、本体を書き換えたあと）",
-         "`if x is None: return` のあとの `x` の使い方は、None でない値として、型推論に伝わる形になっている",
+         "Function bodies are in their final form (after other passes have rewritten them)",
+         "Uses of `x` after `if x is None: return` are expressed to type inference as a non-None value",
          after=("memoize_decorators", "hoist_defaults")),
 ]
 
@@ -182,18 +183,18 @@ PASSES: list[Pass] = [
 def check_order() -> None:
     names = [p.name for p in PASSES]
     if len(set(names)) != len(names):
-        raise RuntimeError("パスの名前が重複しています")
+        raise RuntimeError("duplicate pass name")
     for i, p in enumerate(PASSES):
         for a in p.after:
             if a not in names[:i]:
-                raise RuntimeError(f"パス {p.name} は、{a} のあとでなければいけません")
+                raise RuntimeError(f"pass {p.name} must come after {a}")
 
 
 check_order()
 
 
 def run_passes(tree: ast.Module) -> tuple[ast.Module, PassFacts]:
-    gen = NameGen(tree)  # パスが作る名前は、すべてここから（衝突しない）
+    gen = NameGen(tree)  # all names created by passes come from here (no collisions)
     facts = PassFacts()
     for p in PASSES:
         tree = p.run(tree, gen, facts)

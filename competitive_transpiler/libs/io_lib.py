@@ -1,4 +1,4 @@
-"""io: BytesIO、StringIO。C++ の実装は runtime/39_io.h。"""
+"""io: BytesIO, StringIO. C++ implementation: runtime/39_io.h."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ NO_INT = "std::optional<int64_t>()"
 
 
 def list_kind(elem: Type) -> Kind:
-    """要素の型が elem の list（要素の型が決まっていない空の list も含む）。"""
+    """A list with element type elem (including an empty list with an undecided element type)."""
     from ..types import BOTTOM
-    return Kind(f"{elem} の list", lambda t: isinstance(t, TList) and t.elem in (elem, BOTTOM), _plain)
+    return Kind(f"list of {elem}", lambda t: isinstance(t, TList) and t.elem in (elem, BOTTOM), _plain)
 
 
 for typ, elem, name, init in ((BYTESIO, BYTES, "BytesIO", "initial_bytes"), (STRINGIO, STR, "StringIO", "initial_value")):
     elem_kind = Kind(str(elem), lambda t, elem=elem: t == elem, _plain)
-    # 初期値を省略すると、空（rt::BytesIO()）。newline= などは未対応（引数にないので、変換エラー）
+    # Omitting the initial value gives an empty object (rt::BytesIO()). newline= etc. are unsupported (not arguments, so a compile error)
     LIBS.func(f"io.{name}", [P(init, elem_kind, "")], typ, f"rt::{name}({{{init}}})")
     LIBS.method(typ, "read", [P("size", OPT_INT_KIND, NO_INT)], elem, "{self}.Read({size})")
     LIBS.method(typ, "readline", [P("size", OPT_INT_KIND, NO_INT)], elem, "{self}.ReadLine({size})")

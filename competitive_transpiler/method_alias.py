@@ -1,8 +1,8 @@
-"""class 本体の `別名 = メソッド名` を、そのメソッドの複製（別名の `def`）に書き換える（AST）。
+"""Rewrite `alias = method_name` in a class body to a copy of the method (a `def` named alias) (AST).
 
-Python では、`__repr__ = __str__` は、`__str__` の関数オブジェクトを、名前 `__repr__` にも束縛する。変換器は、class 本体の代入として、
-メソッドの別名を扱えないので、前に定義された同じ名前のメソッドを複製し、別名で定義し直す（本体は同じなので、動作は同じ）。
-別名と同じ名前のメソッドが、すでに class 本体にあるとき、別名の右辺が、前に定義されたメソッドでないときは、書き換えない。
+In Python, `__repr__ = __str__` binds the function object of `__str__` to the name `__repr__` as well. The transpiler cannot
+handle method aliases as class-body assignments, so it copies the previously defined method under the alias (same body, same behavior).
+It does not rewrite when the alias name already has a method in the class body, or when the right side is not a previously defined method.
 """
 
 from __future__ import annotations

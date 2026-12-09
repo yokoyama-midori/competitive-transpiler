@@ -1,9 +1,10 @@
-"""Optional（None も取り得る値）の扱い。
+"""Handling of Optional (values that may be None).
 
-- 型推論は、None と値の型の合成を Optional にする（types.py の join）。Optional の値は、計算、比較、添字、
-  メソッドの呼び出しなどで使うとき、その場で値を取り出し、None なら CPython と同じ TypeError / AttributeError で終了する。
-- `x is not None` のあとで x を使う書き方は、構文木を書き換えて `__nn(x)`（None でないことが分かっている取り出し）に
-  する。これで、`[v for v in xs if v is not None]` の要素の型が、Optional でなく中身の型になる。
+- Type inference makes the join of None and a value type Optional (join in types.py). When an Optional value is used
+  in arithmetic, comparison, indexing, a method call, etc., it is unwrapped on the spot; None terminates with the same
+  TypeError / AttributeError as CPython.
+- Using x after `x is not None` rewrites the AST to `__nn(x)` (an unwrap known not to be None). This makes the element
+  type of `[v for v in xs if v is not None]` the inner type rather than Optional.
 """
 
 from __future__ import annotations
@@ -14,18 +15,18 @@ from .types import (
     BOOL, FLOAT, INT, NONE, STR, TClass, TDeque, TDict, TList, TOpt, TQueue, TSet, TTuple, TVTuple, Type, unopt,
 )
 
-NN = "__nn"  # None でないことが分かっている値を取り出す、内部用の関数
+NN = "__nn"  # internal function that unwraps a value known not to be None
 
 
 # ---------------------------------------------------------------------------
-# 構文木の書き換え
+# AST rewrites
 
 def _is_none(e: ast.expr) -> bool:
     return isinstance(e, ast.Constant) and e.value is None
 
 
 def _compare_names(test: ast.expr, want_none: bool) -> set[str]:
-    """test が真のとき、None でない（want_none=False）/ None である（want_none=True）ことが分かる名前。"""
+    """Names known to be non-None (want_none=False) or None (want_none=True) when test is true."""
     names: set[str] = set()
     if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.left, ast.Name) \
             and _is_none(test.comparators[0]):
@@ -46,12 +47,12 @@ def _compare_names(test: ast.expr, want_none: bool) -> set[str]:
 
 
 def non_none_names(test: ast.expr) -> set[str]:
-    """test が真のとき、None でないと分かる名前。"""
+    """Names known to be non-None when test is true."""
     return _compare_names(test, False)
 
 
 def non_none_names_if_false(test: ast.expr) -> set[str]:
-    """test が偽のとき、None でないと分かる名前（`x is None` が偽、など）。"""
+    """Names known to be non-None when test is false (e.g. `x is None` is false)."""
     return _compare_names(test, True)
 
 
@@ -67,7 +68,7 @@ def _stored_names(nodes: list[ast.AST]) -> set[str]:
 
 
 class _Wrap(ast.NodeTransformer):
-    """names の読み出しを __nn(名前) に包む（関数や lambda の中は、あとで実行されるので包まない）。"""
+    """Wrap reads of names in __nn(name) (not inside functions or lambdas, which run later)."""
 
     def __init__(self, names: set[str]) -> None:
         self.names = names
@@ -86,7 +87,7 @@ class _Wrap(ast.NodeTransformer):
 
 
 def _wrap_list(stmts: list, names: set[str]) -> list:
-    names = names - _stored_names(stmts)  # 途中で代入し直す名前は、絞り込まない
+    names = names - _stored_names(stmts)  # do not narrow names reassigned in the middle
     if not names:
         return stmts
     w = _Wrap(names)
@@ -94,7 +95,7 @@ def _wrap_list(stmts: list, names: set[str]) -> list:
 
 
 class Narrow(ast.NodeTransformer):
-    """`x is not None` と分かっている範囲の x を __nn(x) にする。"""
+    """Rewrite x as __nn(x) in the range where `x is not None` is known."""
 
     def visit_If(self, node: ast.If) -> ast.AST:
         self.generic_visit(node)
@@ -160,10 +161,10 @@ def narrow_none_checks(tree: ast.Module) -> ast.Module:
 
 
 # ---------------------------------------------------------------------------
-# コード生成の補助
+# code generation helpers
 
 def pyname(t: Type) -> str:
-    """型の Python での名前（TypeError のメッセージに使う）。"""
+    """The Python name of a type (used in TypeError messages)."""
     t = unopt(t)
     if t == INT:
         return "int"
@@ -192,7 +193,7 @@ def pyname(t: Type) -> str:
     return "object"
 
 
-# 組み込み関数に None を渡したときの TypeError のメッセージ
+# TypeError messages for passing None to builtins
 BUILTIN_NONE_MESSAGES = {
     "len": "object of type 'NoneType' has no len()",
     "int": "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
@@ -208,18 +209,18 @@ ITERABLE_BUILTINS = {"sum", "min", "max", "sorted", "list", "set", "tuple", "any
 
 
 class OptGen:
-    """CodeGen に混ぜる、Optional のコード生成。"""
+    """Optional code generation mixed into CodeGen."""
 
     def unwrap(self, code: str, exc: str, msg: str) -> str:
         from .codegen import cpp_str
         return f"rt::Unwrap({code}, {cpp_str(exc)}, {cpp_str(msg)})"
 
     def type_v(self, e: ast.expr) -> Type:
-        """式の型。Optional は、None でない値として使うので、中身の型にする。"""
+        """The expression type. Optional is used as a non-None value, so use the inner type."""
         return unopt(self.type_of(e))
 
     def cgv(self, e: ast.expr, expected=None, name: str | None = None) -> str:
-        """式のコード。Optional なら、値を取り出す（None なら実行時エラー）。name は、組み込み関数の名前。"""
+        """Expression code. If Optional, unwrap the value (runtime error on None). name is the builtin name."""
         code = self.cg(e, expected)
         if isinstance(self.type_of(e), TOpt):
             if name in BUILTIN_NONE_MESSAGES:
@@ -230,14 +231,14 @@ class OptGen:
         return code
 
     def sub_base(self, e: ast.expr) -> str:
-        """添字の対象のコード。None なら、TypeError にする。"""
+        """Code for the subscript target; None raises TypeError."""
         code = self.cg(e)
         if isinstance(self.type_of(e), TOpt):
             return self.unwrap(code, "TypeError", "'NoneType' object is not subscriptable")
         return code
 
     def recv_code(self, f: ast.Attribute, mutable: bool = False) -> str:
-        """メソッドの呼び出しの受け手のコード。None なら、AttributeError にする。"""
+        """Code for a method-call receiver; None raises AttributeError."""
         code = self.cg(f.value)
         if isinstance(self.type_of(f.value), TOpt):
             if mutable:
@@ -248,7 +249,7 @@ class OptGen:
         return code
 
     def opt_binop(self, sym: str, lc: str, lt0: Type, rc: str, rt0: Type, build) -> str:
-        """二項演算。どちらかが Optional なら、None でないことを検査してから、build(左のコード, 右のコード) を作る。"""
+        """Binary operation. If either side is Optional, check it is non-None, then build(left code, right code)."""
         if not (isinstance(lt0, TOpt) or isinstance(rt0, TOpt)):
             return build(lc, rc)
         from .codegen import cpp_str
@@ -259,7 +260,7 @@ class OptGen:
                 f"return {inner}; }})()")
 
     def opt_compare_code(self, op, a: str, at: Type, b: str, bt: Type) -> str | None:
-        """Optional を含む比較。通常の経路（C++ の演算子）でよいときは None。"""
+        """Comparison involving Optional; None when the ordinary path (C++ operators) is fine."""
         from .codegen import cpp_str
         from .classes import SYMBOLS
         a_opt, b_opt = isinstance(at, TOpt), isinstance(bt, TOpt)

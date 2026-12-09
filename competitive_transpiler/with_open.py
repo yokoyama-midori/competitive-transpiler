@@ -1,20 +1,21 @@
-"""`with open(...) as f:` を、`f = open(...)` と `try`/`finally`（`f.close()`）に書き換える（AST の書き換え）。
+"""Rewrite `with open(...) as f:` to `f = open(...)` and `try`/`finally` (`f.close()`) (an AST rewrite).
 
-`with` は、本体の前に `__enter__`、あとに（例外が起きても）`__exit__` を呼ぶ。ファイルオブジェクトの `__enter__` は自分自身を返し、`__exit__` は
-`close` なので、次の形と同じ意味になる。
+`with` calls `__enter__` before the body and `__exit__` after it (even on exceptions). A file object's `__enter__`
+returns itself and `__exit__` closes it, so the meaning is the same as the following form.
 
     with open(a) as f, open(b) as g:        f = open(a)
-        本体                          →     try:
+        body                          →     try:
                                                 g = open(b)
                                                 try:
-                                                    本体
+                                                    body
                                                 finally:
                                                     g.close()
                                             finally:
                                                 f.close()
 
-対象は、すべての項目が `open(...)` の呼び出しで、`as` の対象が名前（または省略）の `with` 文。`open` を、プログラムの中で定義し直している場合は、何もしない。
-それ以外の `with`（`open` 以外の文脈管理）は、そのまま残し、従来どおり変換エラーにする。
+Targets are `with` statements whose items are all `open(...)` calls with a name (or no `as` target). Do nothing if
+`open` is redefined in the program. Other `with` statements (context managers other than open) are left as-is and
+still produce a compile error.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ def rewrite_with_open(tree: ast.Module, names: NameGen) -> ast.Module:
            or isinstance(n, ast.arg) and n.arg == "open" for n in ast.walk(tree)):
         return tree
     changed = True
-    while changed:  # 入れ子の with は、外側から順に書き換える（書き換えた本体の中にも with が残る）
+    while changed:  # rewrite nested with statements outside-in (the rewritten body may still contain with)
         changed = False
         for _, _, sub in walk_stmt_lists(tree):
             for i, s in enumerate(sub):
@@ -52,7 +53,7 @@ def rewrite_with_open(tree: ast.Module, names: NameGen) -> ast.Module:
 
 
 def lower(s: ast.With, names: NameGen) -> list[ast.stmt]:
-    """最初の項目を `名前 = open(...)` にして、残りの項目と本体を、try/finally の中に入れる。"""
+    """Rewrite the first item as `name = open(...)` and put the remaining items and body inside try/finally."""
     item, rest = s.items[0], s.items[1:]
     name = item.optional_vars.id if item.optional_vars is not None else names.fresh("__with_file")  # type: ignore[union-attr]
     body: list[ast.stmt] = [ast.copy_location(ast.With(items=rest, body=s.body), s)] if rest else s.body

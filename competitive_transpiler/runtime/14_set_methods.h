@@ -90,7 +90,7 @@ Set<T> SymmetricDifference(const Set<T>& a, const Set<T>& b) {
   return result;
 }
 
-// `a &= b` などの演算結果を、a のオブジェクト自体に書き戻す。
+// Write the result of `a &= b` etc. back into a's object.
 template <typename T>
 void AssignFrom(const Set<T>& set, const Set<T>& result) {
   set.Clear();

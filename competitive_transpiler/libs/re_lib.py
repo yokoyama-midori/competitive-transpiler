@@ -1,8 +1,7 @@
-"""re: 正規表現（Python の re と同じ構文と動作。文字列は ASCII を前提）。C++ の実装は runtime/43_re.h（バックトラック方式）。
+"""re: regular expressions (same syntax and behavior as Python re; strings are assumed ASCII). C++ implementation: runtime/43_re.h (backtracking).
 
-戻り値の型が、パターンのグループの数で決まるもの（findall、split）は、パターンが文字列リテラル（または、1 回だけ代入された
-文字列リテラルの変数）か、`re.compile(リテラル)` の結果でなければならない。コンパイル済みのパターンの型は、グループの数ごとに別の型にする。
-"""
+For functions whose result type depends on the pattern group count (findall, split), the pattern must be a string literal (or a variable assigned once
+from a string literal) or the result of `re.compile(literal)`. Compiled pattern types differ by group count."""
 
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ MATCH = LIBS.opaque_type("re.Match", "rt::ReMatch")
 PATTERN_0 = LIBS.opaque_type("re.Pattern (groups=0)", "rt::RePattern")
 PATTERN_1 = LIBS.opaque_type("re.Pattern (groups=1)", "rt::RePattern")
 PATTERN_N = LIBS.opaque_type("re.Pattern (groups>=2)", "rt::RePattern")
-PATTERN_ANY = LIBS.opaque_type("re.Pattern", "rt::RePattern")  # グループの数が分からない（パターンが文字列リテラルでない）
+PATTERN_ANY = LIBS.opaque_type("re.Pattern", "rt::RePattern")  # group count unknown (pattern is not a string literal)
 PATTERNS = (PATTERN_0, PATTERN_1, PATTERN_N, PATTERN_ANY)
 OPT_STR = opt_of(STR)
 
@@ -27,16 +26,16 @@ FLAGS = {"re.I": 2, "re.IGNORECASE": 2, "re.L": 4, "re.LOCALE": 4, "re.M": 8, "r
 for _name, _value in FLAGS.items():
     LIBS.const(_name, INT, f"INT64_C({_value})")
 
-# ---- 引数の種類
-PATTERN_KIND = Kind("str か、コンパイル済みのパターン", lambda t: t == STR or t in PATTERNS, _plain)
-GROUP_KIND = Kind("int か str（グループの番号か名前）", lambda t: t == STR or t == INT or t == BOOL,
+# ---- argument kinds
+PATTERN_KIND = Kind("str or a compiled pattern", lambda t: t == STR or t in PATTERNS, _plain)
+GROUP_KIND = Kind("int or str (group number or name)", lambda t: t == STR or t == INT or t == BOOL,
                   lambda gen, e, code, t: code if t == STR else gen.as_int(code, t))
-OPT_STR_KIND = Kind("str か None", lambda t: t == STR or t == OPT_STR or str(t) == "None", lambda gen, e, code, t: code)
+OPT_STR_KIND = Kind("str or None", lambda t: t == STR or t == OPT_STR or str(t) == "None", lambda gen, e, code, t: code)
 
 
-# ---- パターンの文字列から、グループの数を調べる（変換時）
+# ---- determine the group count from the pattern string (at transpile time)
 def single_literal(infer, expr: ast.expr) -> str | None:
-    """文字列リテラル、または、モジュール直下で 1 回だけ文字列リテラルを代入された変数の値。"""
+    """The value of a string literal, or of a variable assigned a string literal once at module level."""
     if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
         return expr.value
     if not isinstance(expr, ast.Name):
@@ -61,7 +60,7 @@ def single_literal(infer, expr: ast.expr) -> str | None:
 
 
 def const_flags(expr: ast.expr | None) -> int | None:
-    """flags の式（re.I | re.M など）の値。決まらなければ None。"""
+    """The value of a flags expression (e.g. re.I | re.M), or None if undecidable."""
     if expr is None:
         return 0
     if isinstance(expr, ast.Constant) and isinstance(expr.value, int):
@@ -75,9 +74,9 @@ def const_flags(expr: ast.expr | None) -> int | None:
 
 
 def count_groups(pattern: str, verbose: bool, line: int | None) -> int:
-    """パターンの捕捉グループ（`(...)` と `(?P<name>...)`）の数。"""
+    """The number of capturing groups in the pattern (`(...)` and `(?P<name>...)`)."""
     if verbose and "#" in pattern:
-        raise CompileError("re.X（verbose）のパターンに # があると、グループの数を数えられません", line)
+        raise CompileError("cannot count groups when a re.X (verbose) pattern contains #", line)
     n, i = 0, 0
     while i < len(pattern):
         c = pattern[i]
@@ -109,7 +108,7 @@ def count_groups(pattern: str, verbose: bool, line: int | None) -> int:
 
 
 def groups_of(infer, args: dict[str, ast.expr], types: dict[str, Type], e: ast.Call, name: str) -> int:
-    """pattern 引数のグループの数。分からなければ、変換エラー。"""
+    """The group count of the pattern argument; a compile error if unknown."""
     t = types.get(name, BOTTOM)
     if t == PATTERN_0:
         return 0
@@ -119,8 +118,8 @@ def groups_of(infer, args: dict[str, ast.expr], types: dict[str, Type], e: ast.C
         return 2
     lit = single_literal(infer, args[name]) if name in args else None
     if lit is None:
-        raise CompileError("この関数の戻り値の型は、パターンのグループの数で決まるので、パターンは、文字列リテラルか、"
-                           "その変数（1 回だけ代入）か、re.compile(リテラル) の結果にしてください", e.lineno)
+        raise CompileError("the result type depends on the pattern group count, so the pattern must be a string literal, "
+                           "a variable assigned once, or the result of re.compile(literal)", e.lineno)
     flags = const_flags(args.get("flags"))
     verbose = flags is None or bool(flags & 64) or lit.startswith("(?") and "x" in lit.split(")")[0]
     return count_groups(lit, verbose, e.lineno)
@@ -153,7 +152,7 @@ def compile_check(infer, args, types, e, scope):
     return pattern_type(count_groups(lit, verbose, e.lineno))
 
 
-# ---- モジュールの関数
+# ---- module functions
 STRING = P("string", STR_KIND)
 FLAGS_P = P("flags", INT_KIND, "INT64_C(0)")
 for fname, fn in (("match", "ReMatchFn"), ("search", "ReSearchFn"), ("fullmatch", "ReFullMatchFn")):
@@ -171,7 +170,7 @@ LIBS.func("re.split", [P("pattern", PATTERN_KIND), STRING, P("maxsplit", INT_KIN
           "rt::ReSplit<{result_ctype}>(rt::ReGet({pattern}, {flags}), {string}, {maxsplit})", split_check("pattern"))
 LIBS.func("re.escape", [P("pattern", STR_KIND)], STR, "rt::ReEscape({pattern})")
 
-# ---- コンパイル済みのパターンのメソッド
+# ---- compiled pattern methods
 POS = P("pos", INT_KIND, "INT64_C(0)")
 ENDPOS = P("endpos", INT_KIND, "INT64_MAX")
 for typ in PATTERNS:
@@ -194,11 +193,11 @@ for typ, n in ((PATTERN_0, 0), (PATTERN_1, 1), (PATTERN_N, 2)):
                 "rt::ReSplit<{result_ctype}>({self}, {string}, {maxsplit})")
 
 
-# ---- Match のメソッドと属性
+# ---- Match methods and attributes
 def group_check(infer, args, types, e, scope):
     n = len(e.args)
     if e.keywords:
-        raise CompileError("Match.group のキーワード引数は未対応です", e.lineno)
+        raise CompileError("Match.group does not support keyword arguments", e.lineno)
     if n == 0 or (n == 1 and isinstance(e.args[0], ast.Constant) and e.args[0].value == 0):
         return STR
     return OPT_STR if n == 1 else TVTuple(OPT_STR)

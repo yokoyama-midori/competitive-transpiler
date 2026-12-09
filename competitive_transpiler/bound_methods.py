@@ -1,18 +1,19 @@
-"""束縛されたメソッドを変数に入れて、呼ぶだけの形を、メソッドの呼び出しに書き換える（AST の書き換え）。
+"""Rewrite the pattern of storing a bound method in a variable and only calling it into a method call (an AST rewrite).
 
     input = io.BytesIO(os.read(0, 1 << 16)).readline        __bm_input = io.BytesIO(os.read(0, 1 << 16))
     x = input()                                      →       x = __bm_input.readline()
     push = stack.append
     push(1)                                          →       stack.append(1)
 
-対象は、スコープ（モジュール、関数）内の文 `f = 式.メソッド` で、次のすべてを満たすもの。
-  - f は、そのスコープのどこでも、ほかに代入されず、引数や global、nonlocal の名前でもない
-  - f を読む場所は、すべて呼び出しの関数の位置（`f(...)`）である
-  - 式は、呼び出し（1 回だけ評価して、一時変数に入れる）か、そのスコープで 1 回だけ代入される名前である
-    （名前なら、そのまま `名前.メソッド(...)` にする。あとで名前が別の値になると、意味が変わるため）
+Targets are statements `f = expr.method` in a scope (module or function) that satisfy all of the following:
+  - f is not assigned elsewhere in the scope and is not a parameter or a global/nonlocal name.
+  - Every read of f is in function-call position (`f(...)`).
+  - expr is a call (evaluated once into a temporary) or a name assigned exactly once in that scope
+    (for a name, rewrite to `name.method(...)`; otherwise a later different value would change the meaning).
 Tuple assignments capture each receiver at assignment time.
-標準ライブラリのモジュールの属性（`x = math.sqrt` など）は、別の仕組みで扱うので、ここでは扱わない。
-条件を満たさないものは、そのまま残す（`map(f, ...)` のように、値として渡す形は、未対応のまま）。
+Attributes of standard-library modules (`x = math.sqrt`, etc.) are handled elsewhere and are not handled here.
+Statements that do not satisfy the conditions are left as-is (passing the function as a value, e.g. `map(f, ...)`,
+remains unsupported).
 """
 
 from __future__ import annotations
@@ -193,7 +194,7 @@ import copy  # noqa: E402
 
 
 def is_stable(e: ast.expr, imported: set[str]) -> bool:
-    """評価のたびに、同じ値になる式（定数と、sys.stderr、sys.stdout）。呼び出しの場所へ、そのまま書き写せる。"""
+    """Expressions that evaluate to the same value every time (constants, sys.stderr, sys.stdout); they can be copied to the call site."""
     if isinstance(e, ast.Constant):
         return True
     if isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.USub, ast.UAdd)) and isinstance(e.operand, ast.Constant):
@@ -203,7 +204,7 @@ def is_stable(e: ast.expr, imported: set[str]) -> bool:
 
 
 def partial_names(tree: ast.Module) -> tuple[set[str], set[str]]:
-    """functools.partial を指す名前（from functools import partial）と、functools を指す名前（import functools）。"""
+    """The name referring to functools.partial (from functools import partial) and the name referring to functools (import functools)."""
     direct: set[str] = set()
     modules: set[str] = set()
     for n in ast.walk(tree):
@@ -239,7 +240,7 @@ def rewrite_partial_scope(scope: ast.Module | ast.FunctionDef, direct: set[str],
         if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
             continue
         fn, fixed = call.args[0], call.args[1:]
-        # 呼ぶ関数は、名前が 1 通りに決まるもの（組み込み関数、モジュール直下の関数、標準ライブラリの名前）
+        # The called function must be uniquely determined (builtin, module-level function, standard-library name)
         if isinstance(fn, ast.Name):
             if count_binds(list(ast.walk(whole)), fn.id) > 0 and fn.id not in module_funcs and fn.id not in imported:
                 continue
@@ -249,8 +250,8 @@ def rewrite_partial_scope(scope: ast.Module | ast.FunctionDef, direct: set[str],
                       and c.func.id == p}
         loads = [x for x in nodes if isinstance(x, ast.Name) and x.id == p and isinstance(x.ctx, ast.Load)]
         if any(id(x) not in callee_ids for x in loads):
-            continue  # 値として使われている
-        # 固定する引数: 安定した式は、そのまま。それ以外は、ここで 1 回だけ評価して、一時変数に入れる
+            continue  # used as a value
+        # Fixed arguments: stable expressions are copied as-is; others are evaluated once here into a temporary
         temps: list[ast.stmt] = []
         pos: list[ast.expr] = []
         kws: list[ast.keyword] = []
@@ -294,7 +295,7 @@ def rewrite_partials(tree: ast.Module, gen: NameGen | None = None) -> ast.Module
     scopes += [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
     for sc in scopes:
         rewrite_partial_scope(sc, direct, modules, imported, module_funcs, tree, gen)
-    # partial が、もう使われないなら、import から外す（未対応のモジュールの名前として、エラーにしないため）
+    # Remove partial from imports if it is no longer used (so it is not treated as an unsupported module name)
     used = {x.id for x in ast.walk(tree) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load)}
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.module == "functools" and not n.level:

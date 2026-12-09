@@ -1,4 +1,4 @@
-"""sys: 標準入出力、再帰の上限など。sys.exit は、引数の型で分かれるので、infer.py と codegen.py に個別に書いてある。"""
+"""sys: standard streams, recursion limit, etc. sys.exit depends on the argument type and is handled separately in infer.py and codegen.py."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def _lines_code(gen, e, code, t):
 
 
 STREAM_LINES_KIND = Kind(
-    "str の反復できる値",
+    "an iterable of str",
     lambda t: t == BOTTOM or (isinstance(t, (TList, TSet, TDeque, TVTuple, TIter)) and t.elem in (STR, BOTTOM)),
     _lines_code)
 LIBS.iterable(TEXT_STREAM, STR)
@@ -94,5 +94,5 @@ LIBS.func("sys.stderr.flush", [], NONE, "rt::FlushErr()", callable_params=())
 LIBS.func("sys.setrecursionlimit", [P("limit", INT_KIND)], NONE, "rt::SetRecursionLimit({limit})")
 LIBS.func("sys.set_int_max_str_digits", [P("maxdigits", INT_KIND)], NONE, "rt::Nop({maxdigits})")
 LIBS.const("sys.maxsize", INT, "INT64_C(9223372036854775807)")
-LIBS.const("sys.argv", TList(STR), "rt::Argv()")  # argv[0] は、スクリプトではなく、実行ファイルの名前
+LIBS.const("sys.argv", TList(STR), "rt::Argv()")  # argv[0] is the executable name, not the script
 LIBS.func("sys.gettrace", [], NONE, "rt::NoneType{{}}", callable_params=())

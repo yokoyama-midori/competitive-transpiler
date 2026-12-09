@@ -1,15 +1,18 @@
-"""同じ名前の関数が、モジュール直下で、2 回以上定義されているときの、書き換え（AST）。
+"""Rewrite functions defined more than once at module level (AST).
 
-Python の `def f(...)` と `f = lambda ...` は、実行されたときに、名前 f へ関数を代入する文である。2 回書くと、2 回目の実行で、f が別の関数に
-差し替わる。f を呼ぶ位置が、どちらの定義のあとかで、呼ばれる関数が変わる（関数の中から f を呼ぶときは、呼んだ時点の f になる）。
+In Python, `def f(...)` and `f = lambda ...` assign a function to the name f when executed. Written twice, the
+second execution replaces f with a different function. Which function is called depends on whether the call site
+is after which definition (a call inside a function uses the f current at call time).
 
-書き換えは、2 段階で行う（対象は、モジュール直下の、デコレータのない `def` と、`名前 = lambda ...` の、同じ名前の定義）。
-  1. 次の定義までの間に、関数を呼べる文（`Call`）も、その名前の読み取りもなければ、前の定義は、一度も読まれずに上書きされる。
-     その定義を取り除く（デッドコードの除去。内容が同じ重複も、ここで 1 つになる）。
-  2. 残った定義が 2 つ以上なら、定義ごとに別の名前の関数（`f_v1`、`f_v2`）にし、直後に `f = f_v1` の代入を置く。
-     f は、関数を値に持つ変数になり、呼び出しは、その時点の値を使う（Python と同じ遅い束縛）。引数と戻り値の型が合わない定義は、変換エラーになる。
-名前が、プログラム全体で、一度も読まれない（`Name` の読み取りがどこにもない）ときは、どの定義も呼ばれないので、すべて取り除く。
-名前が、ほかの文でも束縛されているとき（代入、import、class など）は、書き換えない。
+The rewrite has two stages (targets are undecorated module-level `def` and `name = lambda ...` definitions of the
+same name):
+  1. If there is no statement that can call the function (`Call`) and no read of the name before the next definition,
+     the earlier definition is overwritten unread; remove it (dead-code elimination, which also collapses identical duplicates).
+  2. If two or more definitions remain, give each a distinct function name (`f_v1`, `f_v2`, ...) and place
+     `f = f_v1` immediately after. f becomes a variable holding a function, and calls use its current value
+     (late binding, as in Python). Definitions with incompatible parameter or return types are a compile error.
+If the name is never read anywhere in the program (no `Name` load), no definition is called, so all are removed.
+If the name is bound by other statements too (assignment, import, class, etc.), do not rewrite.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ def definition_name(s: ast.stmt) -> str | None:
 
 
 def may_read(stmts: list[ast.AST], name: str) -> bool:
-    """stmts の実行中に、name の関数が読まれ得るか（関数を呼べる `Call` か、name の読み取りが、あるか）。"""
+    """Whether the function named name may be read while stmts execute (a `Call` that can call a function or a read of name)."""
     for st in stmts:
         for n in ast.walk(st):
             if isinstance(n, ast.Call) or (isinstance(n, ast.Name) and n.id == name):
@@ -39,7 +42,7 @@ def may_read(stmts: list[ast.AST], name: str) -> bool:
 
 
 def evaluated_at_definition(s: ast.stmt) -> list[ast.AST]:
-    """定義を実行するときに評価される式（既定値）。"""
+    """Expressions evaluated when the definition executes (defaults)."""
     if isinstance(s, ast.FunctionDef):
         return [s.args]
     if isinstance(s, ast.Assign) and isinstance(s.value, ast.Lambda):
@@ -59,9 +62,9 @@ def rewrite_redefined_functions(tree: ast.Module, gen: NameGen) -> ast.Module:
         return tree
     loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Store)}
     remove: set[int] = set()
-    rename: dict[int, tuple[str, int]] = {}  # 文の位置 -> (名前, 何番目の定義か)
+    rename: dict[int, tuple[str, int]] = {}  # statement position -> (name, definition index)
     for name, pos in targets.items():
-        if name not in loaded:  # プログラム全体で、一度も読まれない名前: どの定義も、呼ばれない
+        if name not in loaded:  # never read anywhere: no definition is called
             remove.update(pos)
             continue
         kept: list[int] = []
@@ -70,7 +73,7 @@ def rewrite_redefined_functions(tree: ast.Module, gen: NameGen) -> ast.Module:
                 nxt = pos[k + 1]
                 between = list(tree.body[i + 1:nxt]) + evaluated_at_definition(tree.body[nxt])
                 if not may_read(between, name):
-                    remove.add(i)  # 一度も読まれずに、上書きされる
+                    remove.add(i)  # overwritten without ever being read
                     continue
             kept.append(i)
         if len(kept) >= 2:

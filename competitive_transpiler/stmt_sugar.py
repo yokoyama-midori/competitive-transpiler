@@ -1,9 +1,9 @@
-"""小さな構文の書き換え（AST）。
+"""Small syntax rewrites (AST).
 
-  - 文として書かれた条件式 `print(a) if c else print(b)` を、`if` 文にする。
-  - 引数のない `list()`、`dict()` を、`[]`、`{}` にする（同じ名前を、ユーザーのコードが定義していないとき）。
-  - `__debug__` を、`True`（-O なしの CPython と同じ）にする。
-  - `zip(*x)` を、`__zip_star(x)`（行列の転置。結果は、要素の個数が実行時に決まるタプルの list）にする。
+  - Turn a statement-level conditional expression `print(a) if c else print(b)` into an if statement.
+  - Turn argument-less `list()` and `dict()` into `[]` and `{}` (when the user has not defined those names).
+  - Turn `__debug__` into `True` (matching CPython without -O).
+  - Turn `zip(*x)` into `__zip_star(x)` (a transpose; the result is a list of tuples whose length is decided at runtime).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def sugar(tree: ast.Module) -> ast.Module:
             return super().generic_visit(node)
 
         def visit_Name(self, node: ast.Name) -> ast.AST:
-            # __debug__ は、python を -O なしで起動すると True（変換器は、-O なしの CPython と同じ動作にする）
+            # __debug__ is True when python runs without -O (the transpiler matches CPython without -O)
             if node.id == "__debug__" and isinstance(node.ctx, ast.Load) and "__debug__" not in bound:
                 return ast.copy_location(ast.Constant(value=True), node)
             return node
@@ -58,13 +58,13 @@ def sugar(tree: ast.Module) -> ast.Module:
                 if (f.id in ("set", "list", "dict") and len(node.args) == 1 and not node.keywords
                         and isinstance(node.args[0], (ast.List, ast.Tuple, ast.Set, ast.Dict))
                         and not (getattr(node.args[0], "elts", None) or getattr(node.args[0], "keys", None))):
-                    node = ast.copy_location(ast.Call(func=f, args=[], keywords=[]), node)  # `set([])` は `set()` と同じ（空の入れ物から作る）
+                    node = ast.copy_location(ast.Call(func=f, args=[], keywords=[]), node)  # `set([])` is the same as `set()` (built from an empty container)
                 if f.id in ("list", "dict") and not node.args and not node.keywords:
                     return ast.copy_location(ast.List(elts=[], ctx=ast.Load()) if f.id == "list"
                                              else ast.Dict(keys=[], values=[]), node)
                 if (f.id == "enumerate" and len(node.args) == 1 and not isinstance(node.args[0], ast.Starred)
                         and len(node.keywords) == 1 and node.keywords[0].arg == "start"):
-                    # enumerate(x, start=k) は、enumerate(x, k) と同じ
+                    # enumerate(x, start=k) is the same as enumerate(x, k)
                     return ast.copy_location(ast.Call(func=f, args=[node.args[0], node.keywords[0].value], keywords=[]), node)
                 if (f.id == "zip" and len(node.args) == 1 and isinstance(node.args[0], ast.Starred)
                         and not node.keywords):

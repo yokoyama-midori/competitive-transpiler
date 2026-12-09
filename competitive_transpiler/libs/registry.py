@@ -1,16 +1,17 @@
-"""標準ライブラリの機能モジュール: 登録表と、共通の部品（型付けと C++ の生成）。
+"""Standard-library functionality modules: registry and shared machinery (typing and C++ generation).
 
-ライブラリ 1 つの機能は、`competitive_transpiler/libs/<名前>.py` の 1 つのファイルで、次のものを宣言する。
-  - 型（`opaque_type`）: 名前と、C++ の型名を持つ型
-  - 関数とコンストラクタ（`func`）: パス、引数（名前、種類、既定値）、戻り値の型、C++ の式の書式
-  - メソッド（`method`）と属性（`attr`）: 型ごと
-  - 演算子（`binop`、`unary`）: (左の型、演算、右の型) から、結果の型と C++ の式の書式
-  - 書式指定を使える型（`formattable`）と、モジュールの名前
-`Infer` と `CodeGen` は、この表を引くだけで、ライブラリごとの分岐を持たない。引数の束縛（位置、キーワード、既定値）、型の検査、
-評価順を保った C++ の式の組み立ては、ここで 1 か所に行う。
+Each library's functionality lives in one file `competitive_transpiler/libs/<name>.py` and declares:
+  - types (`opaque_type`): a type with a name and a C++ type name
+  - functions and constructors (`func`): path, arguments (name, kind, default), return type, C++ expression format
+  - methods (`method`) and attributes (`attr`): per type
+  - operators (`binop`, `unary`): from (left type, operation, right type) to the result type and C++ expression format
+  - types usable with format specs (`formattable`) and module names
+`Infer` and `CodeGen` only consult this table and have no per-library branches. Argument binding (positional, keyword,
+defaults), type checking, and evaluation-order-preserving C++ expression construction happen here in one place.
 
-C++ の式の書式は、`str.format` の形で、引数の名前（`{year}`）と、メソッドの受け手（`{self}`）、演算子の左右（`{l}`、`{r}`）、
-単項演算の対象（`{x}`）を入れる。表で書けない検査は、`check` に関数を渡す。
+C++ expression formats are `str.format` strings containing argument names (`{year}`), the method receiver (`{self}`),
+operator operands (`{l}`, `{r}`), and the unary operand (`{x}`). Checks not expressible in the table are passed as a
+`check` function.
 """
 
 from __future__ import annotations
@@ -28,17 +29,17 @@ if TYPE_CHECKING:
     from ..infer import Infer
     from ..inference_model import Scope
 
-REQUIRED = None  # 省略できない引数の、既定値
+REQUIRED = None  # default value for arguments that cannot be omitted
 
 
 @dataclass(frozen=True)
 class Kind:
-    """引数の種類: 受け入れる型の判定と、C++ の式への変換。"""
+    """Argument kind: accepted-type check and conversion to a C++ expression."""
 
     name: str
     accepts: Callable[[Type], bool]
-    emit: Callable[[Any, ast.expr, str, Type], str]  # (CodeGen, 式, C++ の式, 式の型) -> C++ の式
-    # 型を持たない標準ライブラリの名前（sys.stdout など）を、そのまま渡せる引数。型付けも出力もせず、名前の文字列を C++ の式の代わりにする
+    emit: Callable[[Any, ast.expr, str, Type], str]  # (CodeGen, expression, C++ code, expression type) -> C++ code
+    # Argument that accepts a typeless standard-library name (sys.stdout, etc.) as-is; neither typed nor emitted; the name itself is the C++ expression
     natives: tuple[str, ...] = ()
 
 
@@ -47,14 +48,14 @@ def _plain(gen: Any, e: ast.expr, code: str, t: Type) -> str:
 
 
 def _int_emit(gen: Any, e: ast.expr, code: str, t: Type) -> str:
-    """ライブラリの関数は、64 ビットの整数で動く。promote のとき、Int は、int64_t に変換する（範囲を超える値は、OverflowError）"""
+    """Library functions operate on 64-bit integers. With promote, Int converts to int64_t (out-of-range values raise OverflowError)."""
     if gen.int_overflow == "promote" and t != BOOL:
         return f"rt::IdxOf({code})"
     return gen.as_int(code, t)
 
 
 INT_KIND = Kind("int", lambda t: is_intlike(t), _int_emit)
-# 任意の大きさの整数を、そのまま受ける関数の引数（ランタイムが、Int の版を持つ）
+# Argument of functions accepting arbitrary-precision integers (the runtime has an Int overload)
 INT_FULL_KIND = Kind("int", lambda t: is_intlike(t), lambda gen, e, code, t: gen.as_int(code, t))
 STR_KIND = Kind("str", lambda t: t == STR, _plain)
 BYTES_KIND = Kind("bytes", lambda t: t == BYTES, _plain)
@@ -68,31 +69,31 @@ def _opt_int_emit(gen: Any, e: ast.expr, code: str, t: Type) -> str:
     return gen.opt_bound(f"std::optional<rt::Int>({gen.as_int(code, t)})")
 
 
-OPT_INT_KIND = Kind("int か None", lambda t: t == NONE or is_intlike(unopt(t)), _opt_int_emit)
+OPT_INT_KIND = Kind("int or None", lambda t: t == NONE or is_intlike(unopt(t)), _opt_int_emit)
 
 
 @dataclass(frozen=True)
 class P:
-    """関数やメソッドの引数。default は C++ の式（省略できないなら REQUIRED）。"""
+    """A function or method parameter. default is a C++ expression (REQUIRED if it cannot be omitted)."""
 
     name: str
     kind: Kind
     default: str | None = REQUIRED
-    kwonly: bool = False  # キーワードでだけ渡せる（`*` の後ろの）引数
+    kwonly: bool = False  # keyword-only parameter (after `*`)
     none_error: str | None = None
 
 
 @dataclass(frozen=True)
 class FuncSpec:
-    path: str  # 関数とコンストラクタは、標準ライブラリのパス。メソッドは、メソッド名
+    path: str  # standard-library path for functions/constructors; method name for methods
     params: tuple[P, ...]
     returns: Type | Callable[[dict[str, Type]], Type]
     cpp: str
-    check: Callable[[Any, dict[str, ast.expr], dict[str, Type], ast.Call, Any], Type | None] | None = None  # Type を返すと、それが戻り値の型
-    receiver: Type | None = None  # メソッドの、受け手の型
-    lib: str = ""  # 宣言したライブラリの名前（使ったライブラリの記録に使う）
-    rest: "P | None" = None  # 可変長の位置引数（`*args`）。cpp では、すべてをコンマで連結した {*} で使う
-    build: Callable[[dict[str, str]], str] | None = None  # cpp の書式で書けないとき、引数の C++ の式（名前ごと）から式を組み立てる関数
+    check: Callable[[Any, dict[str, ast.expr], dict[str, Type], ast.Call, Any], Type | None] | None = None  # returning a Type sets the result type
+    receiver: Type | None = None  # receiver type of a method
+    lib: str = ""  # declaring library name (records used libraries)
+    rest: "P | None" = None  # variadic positional argument (`*args`); in cpp use {*}, all joined by commas
+    build: Callable[[dict[str, str]], str] | None = None  # builds the expression from argument C++ code (by name) when the cpp format is insufficient
 
     callable_type: TFunc | None = None
 
@@ -105,14 +106,14 @@ class AttrSpec:
 
 @dataclass(frozen=True)
 class OpSpec:
-    left: Any  # 型、または "int"（int と bool）
+    left: Any  # a type, or "int" (int and bool)
     right: Any
     returns: Type
     cpp: str
 
 
 def _kinds(spec: FuncSpec, args: dict[str, Any]) -> dict[str, Kind]:
-    """引数の名前 -> 種類（可変長の位置引数は、`*0`、`*1`、…）。"""
+    """Argument name -> kind (variadic positional arguments are `*0`, `*1`, ...)."""
     kinds = {p.name: p.kind for p in spec.params}
     if spec.rest is not None:
         for name in args:
@@ -124,28 +125,28 @@ def _kinds(spec: FuncSpec, args: dict[str, Any]) -> dict[str, Kind]:
 class Registry:
     def __init__(self) -> None:
         self.types: set[Type] = set()
-        self.modules: list[str] = []  # SUPPORTED_MODULES に足す、モジュールの名前
-        self.module_paths: set[str] = set()  # 属性の連なりを、パスとして解決できる名前（"datetime.date" など）
+        self.modules: list[str] = []  # module names added to SUPPORTED_MODULES
+        self.module_paths: set[str] = set()  # names whose attribute chains resolve as paths (e.g. "datetime.date")
         self.funcs: dict[str, FuncSpec] = {}
         self.methods: dict[tuple[Type, str], FuncSpec] = {}
         self.attrs: dict[tuple[Type, str], AttrSpec] = {}
         self.binops: list[tuple[str, OpSpec]] = []
         self.unaries: dict[tuple[str, Type], OpSpec] = {}
         self.formattable_types: set[Type] = set()
-        self.iterables: dict[Type, Type] = {}  # 反復できる、ライブラリの型 -> 反復したときの要素の型（C++ では rt::AsList が list にする）
-        self.runtime: dict[str, tuple[str, ...]] = {}  # ライブラリ -> そのライブラリを使うとき出力するランタイムのファイル
-        self.current = ""  # 登録中のライブラリ
-        self.consts: dict[str, tuple[Type, str]] = {}  # 定数: パス -> (型, C++ の式)
-        self.unary_names: set[str] = set()  # unary に登録された演算と関数の名前
+        self.iterables: dict[Type, Type] = {}  # iterable library type -> element type when iterated (rt::AsList makes a list in C++)
+        self.runtime: dict[str, tuple[str, ...]] = {}  # library -> runtime files emitted when that library is used
+        self.current = ""  # library currently being registered
+        self.consts: dict[str, tuple[Type, str]] = {}  # constants: path -> (type, C++ expression)
+        self.unary_names: set[str] = set()  # operation/function names registered as unary
         self.union_types: set[Type] = set()
-        self.numeric_types: set[Type] = set()  # sum や join で、数として扱う型（int、float と同じ並びに入る）
-        self.value_func_lib: dict[str, str] = {}  # 関数として渡せる関数 -> 宣言したライブラリ
-        self.value_funcs: dict[str, tuple[Type, str]] = {}  # 引数 1 個の関数として渡せる関数（map(Fraction, xs) など）: パス -> (戻り値の型, C++ の式)
+        self.numeric_types: set[Type] = set()  # types treated as numbers in sum/join (alongside int and float)
+        self.value_func_lib: dict[str, str] = {}  # functions usable as values -> declaring library
+        self.value_funcs: dict[str, tuple[Type, str]] = {}  # one-argument functions usable as values (e.g. map(Fraction, xs)): path -> (return type, C++ expression)
 
-    # ------------------------------------------------------------ 登録
+    # ------------------------------------------------------------ registration
     def module(self, name: str, *paths: str, runtime: tuple[str, ...] = ()) -> None:
-        """ライブラリの宣言を始める。runtime は、使うとき出力するランタイムのファイル（runtime/ORDER の名前）。
-        ここに書いたファイルは、生成した C++ の名前からは選ばれず、このライブラリの関数、メソッドを使ったときだけ選ばれる。"""
+        """Begin a library declaration. runtime lists runtime files emitted when used (names from runtime/ORDER).
+        Files listed here are not selected by generated C++ names; they are selected only when this library's functions/methods are used."""
         self.current = name
         self.runtime[name] = tuple(runtime)
         if name not in self.modules:
@@ -159,7 +160,7 @@ class Registry:
         return t
 
     def slice_type(self) -> TOpaque | None:
-        """組み込みの slice オブジェクトの型（libs/slice_lib.py）。"""
+        """The built-in slice object type (libs/slice_lib.py)."""
         return next((t for t in self.types if t.name == "slice"), None)
 
     def func(self, path: str, params: list[P], returns: Type | Callable[[dict[str, Type]], Type], cpp: str,
@@ -187,7 +188,7 @@ class Registry:
         self.unary_names.add(op)
 
     def register_type(self, t: Type, numeric: bool = False, *, unionable: bool = False) -> None:
-        """types.py に定数がある型（join の規則などで使う）を、ライブラリの型として登録する。"""
+        """Register a type that has a constant in types.py (used by join rules, etc.) as a library type."""
         self.types.add(t)
         if unionable:
             self.union_types.add(t)
@@ -207,17 +208,17 @@ class Registry:
     def formattable(self, *types: Type) -> None:
         self.formattable_types.update(types)
 
-    # ------------------------------------------------------------ 問い合わせ
+    # ------------------------------------------------------------ queries
     def runtime_files(self) -> frozenset[str]:
-        """宣言で選ぶランタイムのファイル（名前からは選ばない）。"""
+        """Runtime files selected by declarations (not selected by name)."""
         return frozenset(f for files in self.runtime.values() for f in files)
 
     def runtime_for(self, libs: set[str]) -> list[str]:
-        """使ったライブラリが出力させるランタイムのファイル。"""
+        """Runtime files emitted by the used libraries."""
         return sorted({f for lib in libs for f in self.runtime.get(lib, ())})
 
     def getitem_call(self, e: ast.Subscript) -> ast.Call:
-        """`obj[key]` を、`obj.__getitem__(key)` の呼び出しとして扱うための構文木（型付けと出力が、メソッドと同じ経路を通る）。"""
+        """An AST treating `obj[key]` as `obj.__getitem__(key)` so typing and emission share the method path."""
         cached = getattr(e, "_getitem_call", None)
         if cached is None:
             attr = ast.Attribute(value=e.value, attr="__getitem__", ctx=ast.Load())
@@ -246,26 +247,26 @@ class Registry:
                 return spec
         return None
 
-    # ------------------------------------------------------------ 型付け（Infer から）
+    # ------------------------------------------------------------ typing (from Infer)
     def bind(self, spec: FuncSpec, e: ast.Call) -> dict[str, ast.expr]:
-        """位置引数とキーワード引数を、名前ごとにまとめる（個数、重複、必須を検査する）。"""
+        """Group positional and keyword arguments by name (checking counts, duplicates, and required arguments)."""
         what = spec.path if spec.receiver is None else f"{spec.receiver}.{spec.path}"
         if any(isinstance(a, ast.Starred) for a in e.args) or any(k.arg is None for k in e.keywords):
-            raise CompileError(f"{what} の星付きの引数は未対応です", e.lineno)
+            raise CompileError(f"{what} does not support starred arguments", e.lineno)
         names = [p.name for p in spec.params]
         positional = [p.name for p in spec.params if not p.kwonly]
         if len(e.args) > len(positional) and spec.rest is None:
-            raise CompileError(f"{what} の位置引数は、{len(positional)} 個までです", e.lineno)
+            raise CompileError(f"{what} takes at most {len(positional)} positional arguments", e.lineno)
         args: dict[str, ast.expr] = dict(zip(positional, e.args))
         for i, a in enumerate(e.args[len(positional):]):
-            args[f"*{i}"] = a  # 可変長の位置引数
+            args[f"*{i}"] = a  # variadic positional argument
         for k in e.keywords:
             if k.arg not in names or k.arg in args:
-                raise CompileError(f"{what} のキーワード {k.arg} は、未対応か、重複しています", e.lineno)
+                raise CompileError(f"keyword {k.arg} for {what} is unsupported or duplicated", e.lineno)
             args[k.arg] = k.value  # type: ignore[index]
         for p in spec.params:
             if p.default is REQUIRED and p.name not in args:
-                raise CompileError(f"{what} に、引数 {p.name} が必要です", e.lineno)
+                raise CompileError(f"{what} requires argument {p.name}", e.lineno)
         return args
 
     def type_call(self, infer: "Infer", spec: FuncSpec, e: ast.Call, scope: "Scope") -> Type:
@@ -276,14 +277,14 @@ class Registry:
         kinds = _kinds(spec, args)
         for name, a in args.items():
             if kinds[name].natives and infer.native_path(a, scope) in kinds[name].natives:
-                continue  # sys.stdout など（型を持たない）
+                continue  # e.g. sys.stdout (no type)
             t = infer.tyv(a, scope)
             types[name] = t
             if t != BOTTOM and not kinds[name].accepts(t):
-                raise CompileError(f"{what} の引数 {name} は {kinds[name].name} です（{t} が渡されています）", e.lineno)
+                raise CompileError(f"argument {name} of {what} must be {kinds[name].name} ({t} was passed)", e.lineno)
         if spec.check is not None:
             override = spec.check(infer, args, types, e, scope)
-            if override is not None:  # check が戻り値の型を決める（パターンの文字列から決まる型など）
+            if override is not None:  # check decides the result type (e.g. from a pattern string)
                 return override
         return spec.returns(types) if callable(spec.returns) else spec.returns
 
@@ -291,10 +292,10 @@ class Registry:
         spec = self.find_binop(op, lt, rt)
         return spec.returns if spec is not None else None
 
-    # ------------------------------------------------------------ C++ の生成（CodeGen から）
+    # ------------------------------------------------------------ C++ generation (from CodeGen)
     def emit_call(self, gen: "CodeGen", spec: FuncSpec, e: ast.Call, receiver: ast.expr | None = None,
                   expected: Type | None = None) -> str:
-        args = self.bind(spec, e)  # 型推論と同じ束縛（書いた順: 位置引数、可変長の位置引数 `*0`…、キーワード引数）
+        args = self.bind(spec, e)  # same binding as typing (source order: positional, variadic `*0`..., keywords)
         given = list(args)
         exprs = list(args.values())
         kinds = _kinds(spec, args)
@@ -337,23 +338,23 @@ class Registry:
             values["*"] = ", ".join(v for n, v in zip(given, cs) if n.startswith("*"))
             if receiver is not None:
                 values["self"] = c[0]
-            if "{result_ctype}" in spec.cpp:  # 戻り値の C++ の型（findall の list[str] と list[tuple] の違いなど）
-                # 要素の型が未決定の空のコンテナ（Queue() など）は、代入先の型（expected）で補う
-                values["result_ctype"] = gen.ct(gen.resolve_type(gen.type_of(e), expected, e), e, ": 戻り値")
+            if "{result_ctype}" in spec.cpp:  # C++ result type (e.g. findall's list[str] vs list[tuple])
+                # An empty container with undecided element types (e.g. Queue()) is filled from the destination type (expected)
+                values["result_ctype"] = gen.ct(gen.resolve_type(gen.type_of(e), expected, e), e, ": return value")
             result = spec.build(values) if spec.build is not None else spec.cpp.format(**values)
             if prechecks:
                 return "([&]() { " + " ".join(prechecks) + f" return {result}; }})()"
             return result
 
         if receiver is not None:
-            # Optional の受け手は、None でないことを検査して取り出す（None なら AttributeError）
+            # An Optional receiver is checked non-None and unwrapped (AttributeError on None)
             recv = gen.recv_code(e.func) if isinstance(e.func, ast.Attribute) else gen.cg(receiver)
             return gen.ordered([receiver] + exprs, [recv] + codes, build)
         return gen.ordered(exprs, codes, build)
 
     def emit_attr(self, gen: "CodeGen", spec: AttrSpec, obj: ast.expr, attr: str = "") -> str:
         code = gen.cg(obj)
-        if isinstance(gen.type_of(obj), TOpt):  # Optional の受け手は、None なら AttributeError
+        if isinstance(gen.type_of(obj), TOpt):  # Optional receiver raises AttributeError on None
             code = gen.unwrap(code, "AttributeError", f"'NoneType' object has no attribute '{attr}'")
         return spec.cpp.format(self=code)
 
@@ -370,6 +371,6 @@ class Registry:
 
 LIBS = Registry()
 
-# 数値（int、float、bool と、float に直せるライブラリの型）。double に直す
-NUM_KIND = Kind("数値", lambda t: is_numeric(t) or ("float", t) in LIBS.unaries, lambda gen, e, code, t: gen.as_double(code))
+# Numbers (int, float, bool, and library types convertible to float); convert to double
+NUM_KIND = Kind("number", lambda t: is_numeric(t) or ("float", t) in LIBS.unaries, lambda gen, e, code, t: gen.as_double(code))
 

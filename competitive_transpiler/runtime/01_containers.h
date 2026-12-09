@@ -27,8 +27,8 @@ class Bool8 {
 };
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// True == 1 など。Bool8 と Int の比較（bool を Int にして比べる）
-// （テンプレートにして、bool からの変換で、候補にならないようにする）
+// True == 1, etc. Compare Bool8 and Int (convert bool to Int)
+// (A template avoids being a candidate through conversion from bool.)
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
 bool operator==(const B& a, const Int& b) {
   return Int(static_cast<bool>(a) ? 1 : 0) == b;
@@ -45,7 +45,7 @@ template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
 bool operator!=(const Int& a, const B& b) {
   return !(b == a);
 }
-// True + 1 など（bool を Int にして計算する）
+// True + 1, etc. (compute with bool as Int)
 template <typename B, typename = std::enable_if_t<std::is_same_v<B, Bool8>>>
 Int operator+(const Int& a, const B& b) {
   return a + Int(static_cast<bool>(b) ? 1 : 0);
@@ -96,7 +96,7 @@ List<T> ConvertList(const List<U>& list) {
   result.vec().reserve(list.vec().size());
   for (const auto& x : list.vec())
     result.vec().push_back(static_cast<T>(
-        x));  // Int から double など、暗黙には変換できない型もある
+        x));  // Some types, such as Int to double, do not convert implicitly
   return result;
 }
 

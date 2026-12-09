@@ -6,8 +6,8 @@
 // selects the unchecked behavior instead: the result wraps around in two's
 // complement.
 
-// Python の int を表す型。--int-overflow=promote のときは、00b_bigint
-// が、多倍長整数のクラスにする。
+// The type representing Python int. With --int-overflow=promote, 00b_bigint
+// makes it an arbitrary-precision class.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_03_INT_ARITH_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_03_INT_ARITH_H_
 #include "00_prelude.h"
@@ -28,9 +28,9 @@ inline int64_t IdxOf(int64_t x) { return x; }
 using Idx = int64_t;
 #endif
 
-// 型の族の判定。promote
-// では、Int（クラス）も、整数と数として扱う（std::is_integral_v
-// は、クラスを整数と見ない）
+// Type-family checks. With promote,
+// Int (a class) is treated as an integer and number (std::is_integral_v
+// does not consider classes integral).
 template <typename T>
 inline constexpr bool IsNum = std::is_arithmetic_v<T> || std::is_same_v<T, Int>;
 template <typename T>

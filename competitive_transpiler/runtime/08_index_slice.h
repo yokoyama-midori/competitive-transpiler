@@ -47,7 +47,7 @@ typename List<T>::Slot& At(const List<T>& list, Idx i) {
                                               "list index out of range"))];
 }
 
-// list[i] = value（代入のときだけエラーメッセージが異なる）
+// list[i] = value (only the error message differs for assignment)
 template <typename T>
 typename List<T>::Slot& AtStore(const List<T>& list, Idx i) {
   auto& v = list.vec();
@@ -162,7 +162,7 @@ inline Str Slice(const Str& s, std::optional<int64_t> lo,
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// --int-overflow=promote: 添字とスライスの端が Int のとき
+// --int-overflow=promote: when indices and slice ends are Int
 template <typename T>
 List<T> Slice(const List<T>& list, const std::optional<Int>& lo,
               const std::optional<Int>& hi, const std::optional<Int>& step) {
@@ -175,7 +175,7 @@ inline Str Slice(const Str& s, const std::optional<Int>& lo,
 #endif
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// キーが整数（多倍長）の dict を、float で引く
+// Look up a dict with integer (big) keys using a float
 template <typename K, typename V,
           typename = std::enable_if_t<std::is_same_v<K, Int>>>
 V& At(const Dict<K, V>& dict, double key) {
@@ -195,7 +195,8 @@ V& At(const Dict<K, V>& dict, double key) {
   RaiseKeyError(key);
 }
 
-// キーが float の dict を、整数で引く（Python では、1 と 1.0 は同じキー）
+// Look up a float-keyed dict with an integer (1 and 1.0 are the same key in
+// Python)
 template <typename K, typename V,
           typename = std::enable_if_t<std::is_floating_point_v<K>>>
 V& At(const Dict<K, V>& dict, const Int& key) {

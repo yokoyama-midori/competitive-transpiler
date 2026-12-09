@@ -1,4 +1,4 @@
-"""datetime: date、datetime、timedelta（タイムゾーンなし）。C++ の実装は runtime/41_datetime.h。"""
+"""datetime: date, datetime, timedelta (without time zones). C++ implementation: runtime/41_datetime.h."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ DATE = LIBS.opaque_type("datetime.date", "rt::Date", unionable=True)
 DATETIME = LIBS.opaque_type("datetime.datetime", "rt::DateTime", unionable=True)
 TIMEDELTA = LIBS.opaque_type("datetime.timedelta", "rt::TimeDelta", unionable=True)
 
-# timedelta の引数: int と float（float は、CPython と同じ規則で、整数部と小数部に分ける）
-INT_OR_FLOAT_KIND = Kind("int か float", lambda t: is_intlike(t) or t == FLOAT,
+# timedelta arguments: int and float (float is split into integer and fractional parts as in CPython)
+INT_OR_FLOAT_KIND = Kind("int or float", lambda t: is_intlike(t) or t == FLOAT,
                 lambda gen, e, code, t: f"rt::DtNum(double({code}))" if t == FLOAT else gen.as_int(code, t))
 
 ZERO = "INT64_C(0)"
 NO_INT = "std::optional<int64_t>()"
 
-# ---- コンストラクタと関数
+# ---- constructors and functions
 LIBS.func("datetime.date", [P("year", INT_KIND), P("month", INT_KIND), P("day", INT_KIND)], DATE,
           "rt::MakeDate({year}, {month}, {day})")
 LIBS.func("datetime.datetime",
@@ -38,7 +38,7 @@ LIBS.func("datetime.date.fromordinal", [P("n", INT_KIND)], DATE, "rt::DateFromOr
 LIBS.func("datetime.datetime.strptime", [P("data", STR_KIND), P("format", STR_KIND)], DATETIME,
           "rt::DateTimeStrptime({data}, {format})")
 
-# ---- メソッド
+# ---- methods
 STRFTIME_DIRECTIVES = "aAwdbBmyYHIpMSfjUW%"
 
 
@@ -47,7 +47,7 @@ def check_strftime(infer, args: dict[str, ast.expr], types: dict[str, Type], e: 
     if isinstance(f, ast.Constant) and isinstance(f.value, str):
         bad = [c for c in re.findall(r"%(.)", f.value, re.S) if c not in STRFTIME_DIRECTIVES]
         if bad:
-            raise CompileError(f"strftime の書式指定子 %{bad[0]} は未対応です", e.lineno)
+            raise CompileError(f"strftime directive %{bad[0]} is not supported", e.lineno)
 
 
 def replace_params(*names: str) -> list[P]:
@@ -67,7 +67,7 @@ LIBS.method(DATETIME, "replace", replace_params("year", "month", "day", "hour", 
             "rt::DateTimeReplace({self}, {year}, {month}, {day}, {hour}, {minute}, {second}, {microsecond})")
 LIBS.method(TIMEDELTA, "total_seconds", [], FLOAT, "rt::TdTotalSeconds({self})")
 
-# ---- 属性
+# ---- attributes
 for name in ("year", "month", "day"):
     LIBS.attr(DATE, name, INT, f"({{self}}).{name}")
 for name in ("year", "month", "day", "hour", "minute", "second", "microsecond"):
@@ -75,7 +75,7 @@ for name in ("year", "month", "day", "hour", "minute", "second", "microsecond"):
 for name in ("days", "seconds", "microseconds"):
     LIBS.attr(TIMEDELTA, name, INT, f"({{self}}).{name}")
 
-# ---- 演算
+# ---- arithmetic
 for a, b, r in ((TIMEDELTA, TIMEDELTA, TIMEDELTA), (DATE, TIMEDELTA, DATE), (TIMEDELTA, DATE, DATE),
                 (DATETIME, TIMEDELTA, DATETIME), (TIMEDELTA, DATETIME, DATETIME)):
     LIBS.binop(a, "+", b, r, "({l} + {r})")

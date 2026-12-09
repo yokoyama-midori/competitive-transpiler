@@ -12,14 +12,14 @@ class Var:
 
     def __init__(self, name: str, kind: str):
         self.name = name
-        self.raw: Type = BOTTOM  # 代入と呼び出しから推論した型（型の合成は、これに対して行う）
-        self.ann: Type | None = None  # 型注釈（推論が決められなかった位置を補うだけ）
+        self.raw: Type = BOTTOM  # type inferred from assignments and calls (joins are performed on this)
+        self.ann: Type | None = None  # type annotation (only fills positions inference could not decide)
         self.kind = kind  # 'global' | 'local' | 'param' | 'comp'
         self.cname = name
 
     @property
     def ty(self) -> Type:
-        """使う側から見た型。推論した型の、未決定の位置を、型注釈で補ったもの。"""
+        """The type as seen by users: the inferred type with undecided positions filled by the annotation."""
         return self.raw if self.ann is None else fill_holes(self.raw, self.ann)
 
     @ty.setter
@@ -32,11 +32,11 @@ class Scope:
         self.kind = kind  # 'module' | 'func' | 'comp'
         self.parent = parent
         self.vars: dict[str, Var] = {}
-        # 変数の分割（webs.py）で増えた変数。同じ名前の 2 つ目以降の web。宣言を出力するために持つ。
+        # Variables added by variable splitting (webs.py): the second and later webs for the same name, kept to emit declarations.
         self.web_vars: list[Var] = []
         self.global_names: set[str] = set()
-        self.nonlocal_names: set[str] = set()  # nonlocal 宣言された名前（外側の関数の変数を指す）
-        self.local_funcs: dict[str, "FuncInfo"] = {}  # この関数の中で定義された関数
+        self.nonlocal_names: set[str] = set()  # names declared nonlocal (refer to enclosing-function variables)
+        self.local_funcs: dict[str, "FuncInfo"] = {}  # functions defined inside this function
 
     def all_vars(self) -> list[Var]:
         return list(self.vars.values()) + self.web_vars
@@ -57,24 +57,24 @@ class FuncInfo:
         self.name = node.name
         self.scope: Scope | None = None
         self.params: list[Var] = []
-        self.defaults: list[ast.expr | None] = []  # params と同じ並び。既定値がなければ None
-        self.ret_raw: Type = BOTTOM  # return から推論した型
-        self.ret_ann: Type | None = None  # 戻り値の型注釈（推論が決められなかった位置を補うだけ）
-        self.n_pos = 0  # 位置引数（キーワードでも渡せる引数）の個数。params の先頭から数える
-        self.kwonly_names: list[str] = []  # キーワード専用引数（params で、位置引数の次に並ぶ）
-        self.vararg: Var | None = None  # *args（params の、キーワード専用引数の次）
-        self.kwarg: Var | None = None  # **kwargs（params の最後）
+        self.defaults: list[ast.expr | None] = []  # same order as params; None when there is no default
+        self.ret_raw: Type = BOTTOM  # type inferred from return statements
+        self.ret_ann: Type | None = None  # return type annotation (only fills positions inference could not decide)
+        self.n_pos = 0  # number of positional parameters (also passable by keyword), counted from the start of params
+        self.kwonly_names: list[str] = []  # keyword-only parameters (after positional ones in params)
+        self.vararg: Var | None = None  # *args (after keyword-only parameters in params)
+        self.kwarg: Var | None = None  # **kwargs (last in params)
         self.has_value_return = False
-        self.is_gen = False  # yield を含む（ジェネレータ関数）
+        self.is_gen = False  # contains yield (a generator function)
         self.called = False
-        self.cls = None  # メソッドのとき、そのクラス（ClassInfo）
-        self.kind = "func"  # メソッドの種類: method / static / classmethod / getter / setter
-        self.virtual_root: FuncInfo | None = None  # 基底クラスのメソッドを上書きするとき、上書きの系列の根
-        self.overrides: list[FuncInfo] = []  # 根のとき、この系列の上書き（派生クラスの定義）
-        self.stub = False  # 本体が pass、docstring、raise だけ（抽象メソッドなど。戻り値の型を、系列の型に含めない）
-        self.cname: str | None = None  # メソッドの C++ での名前
-        self.parent: FuncInfo | None = None  # 入れ子の関数のとき、外側の関数
-        self.children: list[FuncInfo] = []  # この関数の中で定義された関数
+        self.cls = None  # for a method, its class (ClassInfo)
+        self.kind = "func"  # method kind: method / static / classmethod / getter / setter
+        self.virtual_root: FuncInfo | None = None  # when overriding a base method, the root of the override family
+        self.overrides: list[FuncInfo] = []  # at the root, the overrides in this family (derived-class definitions)
+        self.stub = False  # body is only pass, a docstring, or raise (e.g. abstract; its return type is excluded from the family type)
+        self.cname: str | None = None  # C++ name of the method
+        self.parent: FuncInfo | None = None  # for a nested function, the enclosing function
+        self.children: list[FuncInfo] = []  # functions defined inside this function
 
     @property
     def ret(self) -> Type:

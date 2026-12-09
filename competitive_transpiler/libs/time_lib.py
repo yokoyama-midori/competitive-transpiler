@@ -1,4 +1,4 @@
-"""time: 経過時間の取得と sleep。"""
+"""time: elapsed time and sleep."""
 
 from __future__ import annotations
 

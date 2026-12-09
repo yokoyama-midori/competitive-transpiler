@@ -1,9 +1,9 @@
-"""operator.itemgetter(...) を lambda に書き換える（AST の書き換え）。
+"""Rewrite operator.itemgetter(...) to a lambda (an AST rewrite).
 
     itemgetter(0)        -> lambda x: x[0]
     itemgetter(0, 1)     -> lambda x: (x[0], x[1])
 
-添字は定数（int か str）だけに対応する。itemgetter が未使用の代入なら、あとの drop_unused_lambdas が取り除く。
+Only constant indices (int or str) are supported. If the itemgetter assignment is unused, a later drop_unused_lambdas removes it.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from .names import NameGen
 
 def lower_itemgetter(tree: ast.Module, gen: NameGen | None = None) -> ast.Module:
     gen = gen or NameGen(tree)
-    names: set[str] = set()  # `from operator import itemgetter as get` で、この名前になったもの
-    modules: set[str] = set()  # `import operator` の名前
+    names: set[str] = set()  # names introduced by `from operator import itemgetter as get`
+    modules: set[str] = set()  # name introduced by `import operator`
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "operator":
             names |= {a.asname or a.name for a in node.names if a.name == "itemgetter"}
@@ -41,10 +41,10 @@ def lower_itemgetter(tree: ast.Module, gen: NameGen | None = None) -> ast.Module
             if not is_itemgetter(node.func):
                 return node
             if node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
-                raise CompileError("operator.itemgetter のキーワード引数と星付きの引数は未対応です", node.lineno)
+                raise CompileError("operator.itemgetter does not support keyword or starred arguments", node.lineno)
             for a in node.args:
                 if not (isinstance(a, ast.Constant) and isinstance(a.value, (int, str))):
-                    raise CompileError("operator.itemgetter の添字は、int か str の定数のみ対応しています", node.lineno)
+                    raise CompileError("operator.itemgetter indices must be int or str constants", node.lineno)
             param = gen.fresh("x")
             items = [index(param, a) for a in node.args]
             body: ast.expr = items[0] if len(items) == 1 else ast.Tuple(elts=items, ctx=ast.Load())

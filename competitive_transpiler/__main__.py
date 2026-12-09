@@ -1,4 +1,4 @@
-"""コマンドライン: python -m competitive_transpiler 入力.py [-o 出力.cpp]"""
+"""Command line: python -m competitive_transpiler input.py [-o output.cpp]"""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from .errors import CompileError, Diagnostics
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="competitive-transpiler", description="Python から C++ へ変換する")
-    ap.add_argument("input", help="入力の Python ファイル")
-    ap.add_argument("-o", "--output", help="出力の C++ ファイル（省略すると標準出力）")
+    ap = argparse.ArgumentParser(prog="competitive-transpiler", description="Transpile Python to C++")
+    ap.add_argument("input", help="Input Python file")
+    ap.add_argument("-o", "--output", help="Output C++ file (stdout by default)")
     ap.add_argument("--int-overflow", choices=INT_OVERFLOW_MODES, default=DEFAULT_INT_OVERFLOW,
                     help="Integer overflow: wrap around signed 64-bit (default), "
                          "raise OverflowError (check), or use arbitrary precision (promote).")

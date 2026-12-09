@@ -1,9 +1,8 @@
-"""array: array.array（C++ では list と同じ rt::List。型コードは、変換時に調べる）。C++ の実装は runtime/44_array.h。
+"""array: array.array (in C++ the same rt::List as list; the typecode is checked at transpile time). C++ implementation: runtime/44_array.h.
 
-型は、`TArray`（list を継承した型）。list のメソッドのうち、array にあるもの（append、extend、insert、pop、remove、reverse、count、index、
-tolist、fromlist）だけを使える。表示（print、str、repr、format）は、list と形が違う（`array('i', [1, 2])`）ので、未対応（変換エラー）。
-型コード 'f'（float32 の丸め）、'u'（Unicode）、bytes による初期化は、未対応。要素の範囲は、作るときだけ検査する。
-"""
+The type is `TArray` (inherits from list). Only list methods available on array can be used (append, extend, insert, pop, remove, reverse, count, index,
+tolist, fromlist). Display (print, str, repr, format) differs from list (`array('i', [1, 2])`) and is not supported (compile error).
+Typecode 'f' (float32 rounding), 'u' (Unicode), and bytes initialization are not supported. Element ranges are checked only on construction."""
 
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ ITEMSIZE = {"b": 1, "B": 1, "h": 2, "H": 2, "i": 4, "I": 4, "l": 8, "L": 8, "q":
 
 
 def seq_elem(t: Type) -> Type | None:
-    """反復できる値（list、tuple、range、set、deque、array）の要素の型。str と bytes は、None（array の初期値にできない）。"""
+    """The element type of an iterable (list, tuple, range, set, deque, array); None for str and bytes (cannot initialize an array)."""
     t = unopt(t)
     if isinstance(t, (TList, TDeque, TVTuple, TIter)):
         return t.elem
@@ -28,25 +27,25 @@ def seq_elem(t: Type) -> Type | None:
     return None
 
 
-INIT_KIND = Kind("list、tuple、range などの反復できる値（str と bytes は未対応）", lambda t: seq_elem(t) is not None,
+INIT_KIND = Kind("an iterable such as list, tuple, or range (str and bytes are not supported)", lambda t: seq_elem(t) is not None,
                  lambda gen, e, code, t: gen.as_list_code(code, unopt(t)))
 
 
 def check(infer, args: dict[str, ast.expr], types: dict[str, Type], e: ast.Call, scope) -> Type:
     tc = args["typecode"]
     if not (isinstance(tc, ast.Constant) and isinstance(tc.value, str)):
-        raise CompileError("array の型コードは、文字列リテラルです", e.lineno)
+        raise CompileError("array typecode must be a string literal", e.lineno)
     code = tc.value
     if code in ("f", "u"):
-        raise CompileError(f"array の型コード '{code}' は未対応です（float32 の丸めと Unicode は、再現できません）", e.lineno)
+        raise CompileError(f"array typecode '{code}' is not supported (float32 rounding and Unicode cannot be reproduced)", e.lineno)
     if code not in ITEMSIZE:
-        raise CompileError(f"array の型コード '{code}' が分かりません（b、B、h、H、i、I、l、L、q、Q、d）", e.lineno)
+        raise CompileError(f"unknown array typecode '{code}' (b, B, h, H, i, I, l, L, q, Q, d)", e.lineno)
     elem = FLOAT if code == "d" else INT
     init = types.get("initializer")
     if init is not None and init != BOTTOM:
         it = seq_elem(init)
         if it is not None and it != BOTTOM and not (is_intlike(it) or (code == "d" and it == FLOAT)):
-            raise CompileError(f"array('{code}') の初期値の要素は {'int か float' if code == 'd' else 'int'} です（{it}）", e.lineno)
+            raise CompileError(f"array('{code}') initial elements must be {'int or float' if code == 'd' else 'int'} ({it})", e.lineno)
     return TArray(elem, code)
 
 

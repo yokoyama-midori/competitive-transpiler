@@ -88,7 +88,7 @@ struct DtNum {
   DtNum(bool v) : i(v ? 1 : 0) {}  // NOLINT
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   DtNum(const Int& v)
-      : i(IdxOf(v)) {}  // NOLINT: 64 ビットを超える値は、OverflowError
+      : i(IdxOf(v)) {}  // NOLINT: values beyond 64 bits raise OverflowError
 #endif
   DtNum(double v) : is_float(true), f(v) {}  // NOLINT
 };
@@ -997,7 +997,7 @@ inline DateTime DateTimeStrptime(const Str& data, const Str& format) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// timedelta と Int の演算（64 ビットを超える値は、OverflowError）
+// timedelta and Int arithmetic (values beyond 64 bits raise OverflowError)
 inline TimeDelta operator*(const TimeDelta& a, const Int& n) {
   return a * IdxOf(n);
 }

@@ -1,10 +1,10 @@
-"""可変長引数、既定値、キーワード専用引数を持つ lambda の代入を、def に書き換える（AST の書き換え）。
+"""Rewrite lambda assignments with varargs, defaults, or keyword-only parameters to def (an AST rewrite).
 
-`名前 = lambda 引数: 式` は、`def 名前(引数): return 式` と同じ意味である（名前に束縛される関数が、同じ引数と本体を持つ）。変換器は、lambda の
-引数を、位置引数のみ扱うが、def の引数は、可変長引数、既定値、キーワード専用引数、`**kwargs` を扱える。そのため、lambda の引数に、これらがあるものだけを、
-def にする（位置引数だけの lambda は、そのまま）。
+`name = lambda params: expr` means the same as `def name(params): return expr`. The transpiler supports only positional
+lambda parameters, while def parameters may include varargs, defaults, keyword-only parameters, and `**kwargs`. Therefore only
+lambdas with such parameters are rewritten to def (lambdas with positional parameters stay as they are).
 
-対象は、モジュール直下、関数の中（if や for の中を含む）の、名前 1 つへの代入。クラス本体の中は、対象にしない（メソッドになるため）。
+Targets are assignments to a single name at module level or inside a function (including if/for bodies). Class bodies are excluded (they become methods).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def rewrite_lambda_assignments(tree: ast.Module) -> ast.Module:
                                      decorator_list=[], returns=None, type_params=[])
                 body[i] = ast.copy_location(fn, s)
                 continue
-            if isinstance(s, ast.ClassDef):  # クラス本体の文は、そのまま。メソッドの本体だけ処理する
+            if isinstance(s, ast.ClassDef):  # class body statements are kept; only method bodies are processed
                 for m in s.body:
                     if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         block(m.body)

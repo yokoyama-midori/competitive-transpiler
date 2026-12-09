@@ -1,8 +1,8 @@
-"""`@lru_cache` / `@cache` を、結果を dict に記憶する関数に書き換える（AST の書き換え）。
+"""Rewrite `@lru_cache` / `@cache` to a function that memoizes results in a dict (an AST rewrite).
 
     @lru_cache(maxsize=None)
     def f(a, b): ...            ->     __memo_f = {}
-                                       def __raw_f(a, b): ...          # 元の本体（再帰は、f を呼ぶ）
+                                       def __raw_f(a, b): ...          # the original body (recursive calls go through f)
                                        def f(a, b):
                                            __k = (a, b)
                                            if __k in __memo_f: return __memo_f[__k]
@@ -10,8 +10,8 @@
                                            __memo_f[__k] = __r
                                            return __r
 
-記憶の大きさの上限（maxsize）は無視する（純粋な関数なら、出力は変わらない）。対象は、モジュール直下と、
-関数の中の入れ子の関数で、引数が位置引数と既定値だけのもの。cache_clear などのメソッドは、未対応。
+The cache size limit (maxsize) is ignored (for a pure function the output is unchanged). Supported targets are functions at
+module level and nested functions whose parameters are positional with defaults only. Methods such as cache_clear are not supported.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ def is_cache_decorator(d: ast.expr, names: set[str], modules: set[str]) -> bool:
 
 def memoize_decorators(tree: ast.Module, gen: NameGen | None = None) -> ast.Module:
     gen = gen or NameGen(tree)
-    names: set[str] = set()  # `from functools import lru_cache as c` で、この名前になったもの
-    modules: set[str] = set()  # `import functools` の名前
+    names: set[str] = set()  # names introduced by `from functools import lru_cache as c`
+    modules: set[str] = set()  # name introduced by `import functools`
     for s in tree.body:
         if isinstance(s, ast.ImportFrom) and s.module == "functools":
             names |= {a.asname or a.name for a in s.names if a.name in DECORATORS}
@@ -94,7 +94,7 @@ def memoize(fn: ast.FunctionDef, gen: NameGen) -> list[ast.stmt]:
     name = fn.name
     memo, raw = gen.fresh(f"__memo_{name}"), gen.fresh(f"__raw_{name}")
     params = [x.arg for x in fn.args.posonlyargs + fn.args.args]
-    key_name, result_name = gen.fresh("__k"), gen.fresh("__r")  # ラッパーの中の変数（引数の名前と衝突しない）
+    key_name, result_name = gen.fresh("__k"), gen.fresh("__r")  # variables inside the wrapper (do not collide with parameter names)
 
     def load(n: str) -> ast.Name:
         return ast.Name(id=n, ctx=ast.Load())

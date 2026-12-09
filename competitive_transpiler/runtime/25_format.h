@@ -14,9 +14,9 @@ struct FormatSpec {
   char fill = ' ';
   char align = 0;  // '<' '>' '^' '=' or 0 (default)
   char sign = '-';
-  bool fill_given = false;  // fill 文字が、指定されているか
+  bool fill_given = false;  // whether a fill character was specified
   bool alt = false;
-  bool neg_zero = true;  // false: 丸めたあとの -0 の符号を取る（z 指定）
+  bool neg_zero = true;  // false: drop the sign of a rounded -0 (z flag)
   bool zero = false;
   char grouping = 0;  // ',' or '_' or 0
   int64_t width = 0;
@@ -100,7 +100,7 @@ inline Str PadFormatted(const FormatSpec& f, const Str& sign_prefix, Str body,
     align = '=';
     fill = '0';
   } else if (f.zero && !f.fill_given) {
-    fill = '0';  // '<08' のように、位置が指定されていても、0 は、埋め文字になる
+    fill = '0';  // 0 is a fill character even with a position such as '<08'
   }
   if (align == 0) align = default_align;
   const int64_t length = static_cast<int64_t>(sign_prefix.size() + body.size());
@@ -129,9 +129,10 @@ inline Str SignString(const FormatSpec& f, bool negative) {
                           "' for object of type '" + object + "'");
 }
 
-// 型を省いた書式で、精度を指定した float（format(x, '.4')）。'g'
-// に似ているが、小数点以下が 1 桁もない固定小数点表記には
-// ".0" を足し、指数表記にする境界が 1 つ小さい（decpt > precision - 1）。
+// Float with precision in a type-less format (format(x, '.4')). Similar to 'g'
+// but for fixed-point notation with no fractional digits
+// appends ".0", and the exponent threshold is one smaller (decpt > precision -
+// 1).
 inline Str FormatShortest(double a, int64_t precision, bool alt) {
   if (precision == 0) precision = 1;
   char buffer[512];
@@ -145,7 +146,7 @@ inline Str FormatShortest(double a, int64_t precision, bool alt) {
     std::snprintf(out, sizeof out, alt ? "%#.*e" : "%.*e",
                   static_cast<int>(precision - 1), a);
     Str s = out;
-    if (!alt) {  // 仮数部の末尾の 0 を取る
+    if (!alt) {  // drop trailing zeros in the mantissa
       const size_t pos = s.find('e');
       Str mant = s.substr(0, pos);
       if (mant.find('.') != Str::npos) {
@@ -201,7 +202,8 @@ inline Str FormatDouble(double x, const FormatSpec& f) {
     if (type == '%') body += '%';
   }
   bool negative_out = negative;
-  if (!f.neg_zero && negative) {  // z: 丸めた結果が 0 なら、符号を取る
+  if (!f.neg_zero &&
+      negative) {  // z: drop the sign when the rounded result is 0
     bool zero = true;
     for (char c : body) {
       if (c == 'e' || c == 'E' || c == '%') break;
@@ -216,7 +218,7 @@ inline Str FormatDouble(double x, const FormatSpec& f) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// 任意の大きさの整数の書式（桁は、Int の to_string が作る）
+// Formatting arbitrary-precision integers (digits come from Int::to_string)
 inline Str FormatInt(const Int& x, const FormatSpec& f) {
   switch (f.type) {
     case 0:
@@ -358,8 +360,9 @@ Str Format(const T& value, const Str& spec) {
   }
 }
 
-// % 書式の、幅や精度が * のときの、書式指定（"%-*d"
-// など）を、実行時に組み立てる。幅が負なら、左寄せで、絶対値の幅。精度が負なら、0。
+// Build a % format spec at runtime when width or precision is * (e.g. "%-*d"),
+// A negative width means left alignment with the absolute width; a negative
+// precision means 0.
 inline Str PercentSpec(const Str& flags, char type, bool width_given,
                        int64_t width, bool prec_given, int64_t prec) {
   const auto has = [&](char c) { return flags.find(c) != Str::npos; };
@@ -391,8 +394,8 @@ inline Str PercentSpec(const Str& flags, char type, bool width_given,
   return spec;
 }
 
-// ascii(x): repr(x) の、ASCII でない文字を、\xNN、\uNNNN、\UNNNNNNNN
-// に置き換えたもの（引数は、UTF-8 の repr）
+// ascii(x): replace non-ASCII characters in repr(x) with \xNN, \uNNNN, or
+// \UNNNNNNNN (the argument is a UTF-8 repr).
 inline Str Ascii(const Str& repr) {
   static const char kHex[] = "0123456789abcdef";
   Str out;

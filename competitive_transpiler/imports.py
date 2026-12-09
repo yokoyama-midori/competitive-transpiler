@@ -1,8 +1,8 @@
-"""関数の中や、if などの中にある import を、モジュールの先頭に移す（AST の書き換え）。
+"""Move imports inside functions or if statements to the top of the module (an AST rewrite).
 
-対応している標準ライブラリのモジュールは、import に副作用がないので、どこで import しても同じ動作になる。
-ただし、移すと名前がモジュール全体に見えるようになるので、その名前を、ほかの場所で変数、関数、引数などとして
-使っているときは、移さない（変換エラーのまま）。
+Supported standard-library modules have no import side effects, so they behave the same wherever they are imported.
+However, moving them makes the name visible module-wide, so do not move a name that is used elsewhere as a
+variable, function, parameter, etc. (it remains a compile error).
 """
 
 from __future__ import annotations
@@ -79,18 +79,17 @@ def imported_names(s: ast.stmt) -> set[str]:
 
 
 def is_module_attr(e: ast.expr, modules: set[str]) -> bool:
-    """`sys.stdin.readline` のような、インポートしたモジュールから始まる、名前の連なり。"""
+    """A chain of names starting with an imported module, such as `sys.stdin.readline`."""
     while isinstance(e, ast.Attribute):
         e = e.value
     return isinstance(e, ast.Name) and e.id in modules
 
 
 def split_alias_tuple_assignments(tree: ast.Module, modules: set[str]) -> None:
-    """`INF, ipt = 10, sys.stdin.readline` のような、別名を含む、タプルどうしの代入を、1 つずつの代入に分ける。
+    """Split tuple assignments containing aliases, such as `INF, ipt = 10, sys.stdin.readline`, into individual assignments.
 
-    分けても結果が変わらないとき（左辺が名前だけで、右辺のどの要素にも現れない）だけ、分ける。
-    分けると、`ipt = sys.stdin.readline` の形になり、標準ライブラリの別名として扱える。
-    """
+    Split only when the result is unchanged (the left side is names only and none appears in the right side).
+    After splitting, it has the form `ipt = sys.stdin.readline` and can be treated as a standard-library alias."""
     for _, _, sub in walk_stmt_lists(tree):
         out: list[ast.stmt] = []
         for s in sub:
@@ -110,16 +109,15 @@ def split_alias_tuple_assignments(tree: ast.Module, modules: set[str]) -> None:
 
 
 def hoist_aliases(tree: ast.Module) -> ast.Module:
-    """関数の中の `input = sys.stdin.readline` のような、標準ライブラリの関数の別名を、モジュールの先頭へ移す。
+    """Move aliases of standard-library functions such as `input = sys.stdin.readline` inside functions to module level.
 
-    その名前への代入が、すべて同じ式の別名（`x = モジュール.名前`）のときだけ、移す。
-    別名を含むタプルどうしの代入（`a, ipt = 1, sys.stdin.readline`）は、先に、1 つずつの代入に分ける。
-    """
+    Move only when every assignment to the name is an alias of the same expression (`x = module.name`).
+    Tuple assignments containing aliases (`a, ipt = 1, sys.stdin.readline`) are split into individual assignments first."""
     modules: set[str] = set()
     for s in tree.body:
         if isinstance(s, ast.Import):
             modules |= {a.asname or a.name.split(".")[0] for a in s.names}
-        elif isinstance(s, ast.ImportFrom) and not s.level:  # `from sys import stdin` の stdin のような、持ち込んだ名前
+        elif isinstance(s, ast.ImportFrom) and not s.level:  # an imported name such as stdin in `from sys import stdin`
             modules |= {a.asname or a.name for a in s.names if a.name != "*"}
     split_alias_tuple_assignments(tree, modules)
     dynamic_streams = rebinds_standard_stream(tree)
@@ -145,7 +143,7 @@ def hoist_aliases(tree: ast.Module) -> ast.Module:
     for name, items in groups.items():
         skip = {id(s) for _, s in items}
         if name in bound_names(tree, skip | {id(s.targets[0]) for _, s in items}):
-            continue  # 別の使い方がある
+            continue  # used in another way
         if len({ast.dump(s.value, include_attributes=False) for _, s in items}) != 1:
             continue
         movable.append(items[0][1])
@@ -163,10 +161,9 @@ def hoist_aliases(tree: ast.Module) -> ast.Module:
 
 
 def eliminate_builtin_aliases(tree: ast.Module, builtins: set[str]) -> ast.Module:
-    """モジュール直下の `trange = range` のような、組み込み関数の別名を取り除き、別名の参照を、組み込み関数の名前にする。
+    """Remove aliases of built-ins such as `trange = range` at module level and rewrite references to the built-in name.
 
-    その名前への代入が、この 1 つだけのときに限る（組み込み関数を、別の値で上書きしていない）。
-    """
+    Only when this is the sole assignment to the name (the builtin is not overwritten with another value)."""
     aliases: dict[str, str] = {}
     stmts: dict[str, ast.stmt] = {}
     for s in tree.body:

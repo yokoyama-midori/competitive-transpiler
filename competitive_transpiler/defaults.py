@@ -1,10 +1,10 @@
-"""引数の既定値を、定義時に 1 回だけ評価する形に直す（AST の書き換え）。
+"""Rewrite parameter defaults so they are evaluated once at definition time (an AST rewrite).
 
-Python は、`def f(a, b=[])` の既定値 `[]` を、def を実行するときに 1 回だけ評価し、その同じオブジェクトを、
-既定値を使うすべての呼び出しで共有する（`b.append(...)` は、次の呼び出しから見える）。
-定数でない既定値の式を、def の直前に置く代入 `__default_f_b = []` に出し、既定値は、その変数の参照にする。
-変数は、モジュール直下の変数なので、値は 1 つだけで、すべての呼び出しで共有される。
-対象は、モジュール直下の関数と、クラスのメソッドです。
+Python evaluates the default `[]` in `def f(a, b=[])` once when the def executes, and every call that uses the default
+shares that same object (`b.append(...)` is visible to the next call).
+A non-constant default expression is moved to an assignment `__default_f_b = []` before the def, and the default refers to that variable.
+The variable is at module level, so there is one value shared by all calls.
+Supported targets are functions at module level and class methods.
 """
 
 from __future__ import annotations

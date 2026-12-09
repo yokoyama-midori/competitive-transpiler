@@ -55,7 +55,7 @@ struct Fraction {
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   Fraction(const Int& n)
       : num(IdxOf(n)),
-        den(1) {}  // NOLINT: 64 ビットを超える整数は、OverflowError
+        den(1) {}  // NOLINT: integers beyond 64 bits raise OverflowError
 #endif
   Fraction(Idx n, Idx d, int) : num(n), den(d) {}  // already in lowest terms
   explicit operator double() const;
@@ -489,8 +489,8 @@ inline std::tuple<int64_t, int64_t> AsIntegerRatio(const Fraction& f) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// Fraction は、64 ビットの範囲の分子と分母だけを扱う（範囲を超える Int
-// は、OverflowError）
+// Fraction handles only 64-bit numerators and denominators (an out-of-range Int
+// raises OverflowError).
 inline Fraction FracNew(const Int& n) { return Fraction(IdxOf(n)); }
 #endif
 

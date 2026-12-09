@@ -1,10 +1,10 @@
-"""構文木の書き換えのパスが、新しい名前を作るときの、名前の生成（衝突を避ける）。
+"""Name generation for AST rewrite passes that create new names (avoiding collisions).
 
-書き換えのパスは、一時変数（`__bm_f`、`__default_f_x` など）を作る。固定の書式で作ると、ユーザーの名前や、ほかのパスが作る名前と
-衝突して、エラーなしで、CPython と異なる動作になる。そのため、最初に、構文木のすべての名前を集め、新しい名前は、必ず
-`NameGen.fresh` で作る（使われていない名前を返し、その名前を使用済みにする）。
+Rewrite passes create temporary variables (such as `__bm_f` and `__default_f_x`). With fixed names, they could collide with
+user names or names created by other passes, silently changing behavior from CPython. Therefore all names in the AST are
+collected first, and every new name is created with `NameGen.fresh` (which returns an unused name and marks it used).
 
-内部の目印として使う名前（`__nn`、`__zip_star`）は、ユーザーのコードで使われていると、変換エラーにする。
+Names reserved as internal markers (`__nn`, `__zip_star`) cause a compile error if user code uses them.
 """
 
 from __future__ import annotations
@@ -14,16 +14,16 @@ import ast
 from .errors import CompileError
 from .scopes import all_names
 
-# 構文木の中で、あとの処理（型推論とコード生成）に、名前で伝える内部の目印（生成する関数の名前）: 名前 -> (意味、作るパス、読む場所)。
-# ユーザーのコードが、同じ名前を使うと、取り違えるので、使えない（NameGen が、変換エラーにする）。
+# Internal markers passed by name to later stages (type inference and code generation): name -> (meaning, creating pass, readers).
+# User code cannot use these names because they would be confused (NameGen raises a compile error).
 MARKERS: dict[str, tuple[str, str, str]] = {
-    "__nn": ("None でないと分かっている値を取り出す", "optional.narrow_none_checks", "infer の bi___nn と、codegen の cg_builtin"),
-    "__zip_star": ("zip(*x)（列ごとのタプルの list）", "stmt_sugar.sugar", "infer.native の builtins.zip_star（stdlib.GENERIC）"),
-    "__dec_set_prec": ("getcontext().prec = n（Decimal の精度）", "decctx.rewrite_decimal_context", "infer.native の decimal.set_prec（libs/decimal_lib.py）"),
+    "__nn": ("extract a value known not to be None", "optional.narrow_none_checks", "infer.bi___nn and codegen.cg_builtin"),
+    "__zip_star": ("zip(*x) (a list of column tuples)", "stmt_sugar.sugar", "infer.native builtins.zip_star (stdlib.GENERIC)"),
+    "__dec_set_prec": ("getcontext().prec = n (Decimal precision)", "decctx.rewrite_decimal_context", "infer.native decimal.set_prec (libs/decimal_lib.py)"),
     "__dec_set_emax": ("getcontext().Emax", "decctx.rewrite_decimal_context", "infer.native decimal.set_emax"),
     "__dec_set_emin": ("getcontext().Emin", "decctx.rewrite_decimal_context", "infer.native decimal.set_emin"),
-    "__dec_set_rounding": ("getcontext().rounding = r（Decimal の丸め）", "decctx.rewrite_decimal_context", "infer.native の decimal.set_rounding（libs/decimal_lib.py）"),
-    "__type_is": ("type(x) is T の比較（型が完全に一致するか）", "typechecks.rewrite_type_checks", "infer の bi___type_is と、codegen の type_is_code"),
+    "__dec_set_rounding": ("getcontext().rounding = r (Decimal rounding)", "decctx.rewrite_decimal_context", "infer.native decimal.set_rounding (libs/decimal_lib.py)"),
+    "__type_is": ("type(x) is T comparison (exact type match)", "typechecks.rewrite_type_checks", "infer.bi___type_is and codegen.type_is_code"),
 }
 RESERVED = set(MARKERS)
 
@@ -33,10 +33,10 @@ class NameGen:
         self.used = all_names(tree)
         clash = sorted(self.used & RESERVED)
         if clash:
-            raise CompileError(f"名前 {clash[0]} は、変換器が内部で使うので、使えません")
+            raise CompileError(f"the name {clash[0]} is reserved for the transpiler")
 
     def fresh(self, base: str) -> str:
-        """base を、そのまま（使われていなければ）か、`_2`、`_3` を付けて、使われていない名前にして返す。"""
+        """Return base unchanged if unused, otherwise with `_2`, `_3`, ... appended to make it unused."""
         name, i = base, 1
         while name in self.used:
             i += 1

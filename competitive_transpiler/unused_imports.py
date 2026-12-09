@@ -1,13 +1,13 @@
-"""使われない標準ライブラリの import を取り除く（AST の書き換え）。
+"""Remove unused standard-library imports (an AST rewrite).
 
-変換器が対応していない標準ライブラリ（`gc`、`threading`、`inspect` など）を、インポートだけして、一度も使わないプログラムがある。
-標準ライブラリのインポートは、画面への出力などの副作用を持たないので（下の NO_DROP を除く）、使われない import を取り除いても、
-動作は変わらない。取り除けば、そのプログラムは、変換できる。
+Some programs import a standard-library module that the transpiler does not support (gc, threading, inspect, etc.) but never use it.
+Standard-library imports have no side effects such as printing (except those in NO_DROP below), so removing an unused import
+does not change behavior, and the program can then be transpiled.
 
-「使われない」は、インポートで束縛される名前が、プログラムのどこにも、名前として現れない（読み出し、削除、global と nonlocal の宣言）ことをいう。
-対応しているモジュール（SUPPORTED_MODULES、IGNORED_MODULES）の import は、そのまま残す。ただし、`from M import 名前` の、
-対応していない名前（`from collections import OrderedDict` など）は、使われなければ取り除く（CPython に、その名前があるときだけ）。
-`from M import *` も残す。
+"Unused" means the bound name never appears anywhere in the program (reads, deletes, global/nonlocal declarations).
+Imports of supported modules (SUPPORTED_MODULES, IGNORED_MODULES) are kept, except that `from M import name` for an
+unsupported name (e.g. `from collections import OrderedDict`) is removed if unused (only when CPython has that name).
+`from M import *` is also kept.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .scopes import walk_stmt_lists
 from .stdlib import IGNORED_MODULES, SUPPORTED_MODULES, is_known
 from .tryimport import stdlib_has
 
-# インポートだけで、出力や、環境への働きかけがある（または、この環境で、インポートが失敗し得る）モジュール
+# modules that produce output or affect the environment merely by being imported (or whose import may fail here)
 NO_DROP = {"this", "antigravity", "__hello__", "__phello__", "tkinter", "turtle", "turtledemo", "idlelib", "webbrowser",
            "readline", "site", "sitecustomize", "usercustomize"}
 

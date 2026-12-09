@@ -1,13 +1,13 @@
-"""class（ユーザー定義のクラス）の型推論とコード生成。
+"""Type inference and code generation for classes (user-defined classes).
 
-方式:
-- インスタンスは std::shared_ptr<構造体> で持つ（Python と同じ参照の共有）。型は TClass。
-- 属性（フィールド）の型は、メソッドの中の `self.x = ...` の代入すべての型の合成で決める（変数と同じ）。
-- None と クラスの型を合成すると、クラスの型（null 可能）になる。`x is None` は、ポインタが空かどうかの検査になる。
-- メソッドは、先頭の引数が self の自由関数として出力する（`Node_m_push(self, x)`）。引数と戻り値の型は、
-  通常の関数と同じく、呼び出しごとの型の合成で決める。
-- 特殊メソッド（__str__、__len__、__getitem__、__add__、__lt__ など）は、演算子や組み込み関数の
-  使われた場所で、同じ仕組みで解析する。
+Design:
+- Instances are held as std::shared_ptr<struct> (reference sharing like Python). The type is TClass.
+- Attribute types are the join of all `self.x = ...` assignments in methods (like variables).
+- Combining None with a class type yields a nullable class type; `x is None` tests whether the pointer is empty.
+- Methods are emitted as free functions whose first parameter is self (`Node_m_push(self, x)`). Parameter and
+  return types are decided by joining types across calls, as for ordinary functions.
+- Special methods (__str__, __len__, __getitem__, __add__, __lt__, ...) are analyzed at operator and builtin
+  use sites by the same mechanism.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ UNARY_DUNDERS = {ast.USub: "__neg__", ast.UAdd: "__pos__", ast.Invert: "__invert
 COMPARE_DUNDERS = {
     ast.Eq: "__eq__", ast.NotEq: "__ne__", ast.Lt: "__lt__", ast.LtE: "__le__", ast.Gt: "__gt__", ast.GtE: "__ge__",
 }
-# 引数を持たないので、クラスのインスタンスを作った時点で解析しておく特殊メソッド
+# Special methods with no arguments, analyzed when a class instance is created
 ZERO_ARG_DUNDERS = ("__str__", "__repr__", "__len__", "__bool__", "__hash__", "__iter__", "__neg__", "__pos__",
                     "__invert__")
 SYMBOLS = {
@@ -56,31 +56,31 @@ class ClassInfo:
     def __init__(self, name: str, node: ast.ClassDef) -> None:
         self.name = name
         self.node = node
-        self.methods: dict[str, object] = {}  # インスタンスメソッド（特殊メソッドを含む）
+        self.methods: dict[str, object] = {}  # instance methods (including special methods)
         self.statics: dict[str, object] = {}
         self.classmethods: dict[str, object] = {}
-        self.props: dict[str, list] = {}  # プロパティ名 -> [getter, setter]
-        self.fields: dict[str, object] = {}  # インスタンスの属性 -> Var
-        self.class_vars: dict[str, object] = {}  # クラス変数 -> Var
-        self.field_defaults: dict[str, object] = {}  # クラス変数の値を、初期値にするインスタンスの属性
+        self.props: dict[str, list] = {}  # property name -> [getter, setter]
+        self.fields: dict[str, object] = {}  # instance attribute -> Var
+        self.class_vars: dict[str, object] = {}  # class variable -> Var
+        self.field_defaults: dict[str, object] = {}  # instance attributes initialized from class variable values
         self.body_scope = None
-        self.body_stmts: list[ast.stmt] = []  # クラス本体の代入（実行順）
-        self.base: "ClassInfo | None" = None  # 基底クラス（ユーザー定義のもの。単一継承のみ）
-        self.children: list["ClassInfo"] = []  # 派生クラス
-        self.own_fields: set[str] = set()  # この（基底ではなく）クラスが、新しく定義した属性
-        self.own_methods: set[str] = set()  # この（基底ではなく）クラスが、定義したインスタンスメソッド
-        self.own_class_vars: set[str] = set()  # この（基底ではなく）クラスが、定義したクラス変数
-        self.live = False  # 生成されるか、生成されるクラスの基底クラスになっている（__init__ が解析されている）
-        self.nt_fields: list[str] | None = None  # NamedTuple / namedtuple から作ったクラスの、フィールド名の並び
-        self.exc_base: str | None = None  # 基底クラスが、組み込みの例外の型（Exception、ValueError など）のとき、その型名
+        self.body_stmts: list[ast.stmt] = []  # class-body assignments (execution order)
+        self.base: "ClassInfo | None" = None  # base class (user-defined; single inheritance only)
+        self.children: list["ClassInfo"] = []  # derived classes
+        self.own_fields: set[str] = set()  # attributes newly defined by this class (not inherited)
+        self.own_methods: set[str] = set()  # instance methods defined by this class (not inherited)
+        self.own_class_vars: set[str] = set()  # class variables defined by this class (not inherited)
+        self.live = False  # instantiated, or a base of an instantiated class (__init__ has been analyzed)
+        self.nt_fields: list[str] | None = None  # field names of a class generated from NamedTuple / namedtuple
+        self.exc_base: str | None = None  # when a base class is a built-in exception (Exception, ValueError, ...), its type name
 
     @property
     def is_exc(self) -> bool:
-        """例外のクラスか（組み込みの例外を、直接または間接の基底クラスに持つ）。"""
+        """Whether this is an exception class (has a built-in exception as a direct or indirect base)."""
         return self.exc_base is not None or (self.base is not None and self.base.is_exc)
 
 
-# 組み込みの例外の型（rt::ExcParents の表と同じ）。別名は、本来の型にする
+# Built-in exception types (same as the rt::ExcParents table). Aliases map to the canonical type.
 EXC_NAMES = {
     "BaseException", "Exception", "SystemExit", "KeyboardInterrupt", "GeneratorExit", "ArithmeticError",
     "ZeroDivisionError", "OverflowError", "FloatingPointError", "AssertionError", "AttributeError", "BufferError",
@@ -93,12 +93,12 @@ EXC_NAMES = {
 }
 EXC_ALIASES = {"IOError": "OSError", "EnvironmentError": "OSError"}
 
-# 基底クラスとして書いても、無視するもの（型の注釈や、抽象クラスの目印にすぎない）
+# Bases that are ignored when written as base classes (only type annotations or abstract-class markers)
 IGNORED_BASES = {"object", "ABC", "Generic", "Protocol"}
 
 
 def base_class_name(b: ast.expr) -> str | None:
-    """基底クラスの式が指す名前（Base[int] の Base、abc.ABC の ABC）。"""
+    """The name a base-class expression refers to (Base in Base[int], ABC in abc.ABC)."""
     if isinstance(b, ast.Subscript):
         b = b.value
     if isinstance(b, ast.Name):
@@ -109,7 +109,7 @@ def base_class_name(b: ast.expr) -> str | None:
 
 
 def is_stub(node: ast.FunctionDef) -> bool:
-    """本体が、pass、docstring、`...`、raise だけの関数（抽象メソッドなど）。"""
+    """A function whose body is only pass, a docstring, `...`, or raise (e.g. an abstract method)."""
     return all(isinstance(s, (ast.Pass, ast.Raise)) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))
                for s in node.body)
 
@@ -121,16 +121,16 @@ def method_cname(cls: str, kind: str, name: str) -> str:
 
 
 class ClassInfer:
-    """Infer に混ぜる、クラスの型推論。"""
+    """Class type inference mixed into Infer."""
 
-    # ------------------------------------------------------------ 収集
+    # ------------------------------------------------------------ collection
     def collect_class(self, s: ast.ClassDef) -> None:
         if s.name in self.classes or s.name in self.funcs:
-            raise CompileError(f"クラス {s.name} が二重に定義されています", s.lineno)
+            raise CompileError(f"class {s.name} is defined more than once", s.lineno)
         if s.keywords:
-            raise CompileError("クラスのキーワード引数（metaclass など）は未対応です", s.lineno)
+            raise CompileError("class keyword arguments (e.g. metaclass) are not supported", s.lineno)
         if s.decorator_list:
-            raise CompileError("クラスのデコレータは未対応です", s.lineno)
+            raise CompileError("class decorators are not supported", s.lineno)
         user_bases = []
         exc_bases: list[str] = []
         for b in s.bases:
@@ -142,9 +142,9 @@ class ClassInfer:
             elif name in EXC_NAMES:
                 exc_bases.append(EXC_ALIASES.get(name, name))
             else:
-                raise CompileError(f"基底クラス {ast.unparse(b)} は未対応です（ユーザー定義のクラスと、組み込みの例外のみ）", s.lineno)
+                raise CompileError(f"base class {ast.unparse(b)} is not supported (only user-defined classes and built-in exceptions)", s.lineno)
         if len(user_bases) + len(exc_bases) > 1:
-            raise CompileError("多重継承は未対応です", s.lineno)
+            raise CompileError("multiple inheritance is not supported", s.lineno)
         ci = ClassInfo(s.name, s)
         ci.nt_fields = self.facts.nt_fields.get(s.name)  # type: ignore[attr-defined]
         ci.body_scope = Scope("func", self.module_scope)
@@ -152,7 +152,7 @@ class ClassInfer:
         CLASS_BASE[s.name] = user_bases[0].name if user_bases else None
         if user_bases:
             self.inherit(ci, user_bases[0])
-        if exc_bases:  # 例外の根のクラス: args（コンストラクタの引数の tuple）の属性を持つ
+        if exc_bases:  # root exception class: has the args attribute (a tuple of constructor arguments)
             ci.exc_base = exc_bases[0]
             args_var = Var("args", "field")
             args_var.raw = TVTuple(EXC_ARG)
@@ -160,17 +160,17 @@ class ClassInfer:
             ci.own_fields.add("args")
         for item in s.body:
             if isinstance(item, ast.FunctionDef) and item.name == "__del__":
-                raise CompileError("__del__ は未対応です（CPython が呼ぶ時点（値への参照がなくなったとき）を再現できません）", item.lineno)
+                raise CompileError("__del__ is not supported (the point when CPython calls it, after the last reference is dropped, cannot be reproduced)", item.lineno)
             if isinstance(item, ast.FunctionDef):
                 self.collect_method(ci, item, FuncInfo)
             elif isinstance(item, (ast.Assign, ast.AnnAssign)):
                 targets = item.targets if isinstance(item, ast.Assign) else [item.target]
                 if isinstance(item, ast.AnnAssign) and item.value is None:
-                    continue  # `x: int`: 実行時には何もしない（属性は、メソッドの中の代入で作られる）
+                    continue  # `x: int`: does nothing at runtime (attributes are created by assignments in methods)
                 for t in targets:
                     if not isinstance(t, ast.Name):
-                        raise CompileError("クラス変数への代入は、名前への代入のみ対応しています", item.lineno)
-                    if t.id not in ci.own_class_vars:  # 基底クラスのクラス変数と同じ名前なら、派生クラスの新しい変数（上書き）
+                        raise CompileError("class variable assignment only supports assigning to a name", item.lineno)
+                    if t.id not in ci.own_class_vars:  # same name as a base-class variable: a new derived-class variable (override)
                         ci.own_class_vars.add(t.id)
                         v = Var(t.id, "global")
                         v.cname = f"{ci.name}::cv_{t.id}"
@@ -178,12 +178,12 @@ class ClassInfer:
                         ci.body_scope.vars[t.id] = v
                 ci.body_stmts.append(item)
             elif isinstance(item, ast.Pass) or (isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant)):
-                continue  # pass と docstring
+                continue  # pass and docstrings
             else:
                 raise CompileError(
-                    "class の本体は、メソッド、クラス変数の代入、docstring のみ対応しています", item.lineno)
+                    "a class body may contain only methods, class variable assignments, and a docstring", item.lineno)
         self.collect_fields(ci, Var)
-        for name in ci.own_methods:  # 基底クラスのメソッドを上書きするものは、上書きの系列にまとめる（__init__ は、系列にしない）
+        for name in ci.own_methods:  # overrides of base methods form a family (__init__ is not a family)
             if name == "__init__":
                 continue
             parent = ci.base.methods.get(name) if ci.base is not None else None
@@ -194,7 +194,7 @@ class ClassInfer:
                 parent_root.overrides.append(fi)
 
     def inherit(self, ci: ClassInfo, base: ClassInfo) -> None:
-        """基底クラスのメンバーを、派生クラスの表に取り込む（同じ FuncInfo / Var を共有する）。"""
+        """Copy base-class members into the derived-class tables (sharing the same FuncInfo / Var)."""
         ci.base = base
         base.children.append(ci)
         ci.methods.update(base.methods)
@@ -221,8 +221,8 @@ class ClassInfer:
             elif len(names) == 1 and names[0] == f"{node.name}.setter":
                 kind = "setter"
             else:
-                raise CompileError(f"メソッドのデコレータ @{names[0]} は未対応です", node.lineno)
-            node.decorator_list = []  # 種類は kind に記録した（setup_func はデコレータを受け付けない）
+                raise CompileError(f"method decorator @{names[0]} is not supported", node.lineno)
+            node.decorator_list = []  # the kind is recorded in kind (setup_func does not accept decorators)
         fi = FuncInfo(node)
         fi.cls = ci
         fi.kind = kind
@@ -232,7 +232,7 @@ class ClassInfer:
         if kind in table:
             own = ci.own_methods if kind == "method" else {k for k, v in table[kind].items() if v.cls is ci}
             if node.name in own:
-                raise CompileError(f"メソッド {node.name} が二重に定義されています", node.lineno)
+                raise CompileError(f"method {node.name} is defined more than once", node.lineno)
             table[kind][node.name] = fi
             if kind == "method":
                 ci.own_methods.add(node.name)
@@ -243,11 +243,11 @@ class ClassInfer:
         self.func_by_node[id(node)] = fi
 
     def collect_fields(self, ci: ClassInfo, Var) -> None:
-        """メソッドの中の `self.x = ...` から、インスタンスの属性の一覧を作る。"""
+        """Build the list of instance attributes from `self.x = ...` assignments in methods."""
         for fi in list(ci.methods.values()) + [x for pair in ci.props.values() for x in pair if x is not None]:
             args = fi.node.args.args
             if not args:
-                raise CompileError(f"メソッド {fi.node.name} に self（第 1 引数）がありません", fi.node.lineno)
+                raise CompileError(f"method {fi.node.name} has no self (the first argument)", fi.node.lineno)
             me = args[0].arg
             for n in ast.walk(fi.node):
                 targets: list[ast.expr] = []
@@ -267,12 +267,12 @@ class ClassInfer:
                         ci.fields[t.attr] = Var(t.attr, "field")
                         ci.own_fields.add(t.attr)
         for name in ci.fields:
-            if name in ci.class_vars:  # クラス変数の値が、インスタンスの属性の初期値になる
+            if name in ci.class_vars:  # the class variable value becomes the initial value of an instance attribute
                 ci.field_defaults[name] = ci.class_vars[name]
 
-    # ------------------------------------------------------------ 参照
+    # ------------------------------------------------------------ references
     def class_ref(self, e: ast.expr, scope) -> ClassInfo | None:
-        """式が、クラスそのもの（クラス名、または classmethod の cls）を指すなら、そのクラス。"""
+        """If the expression refers to the class itself (class name or classmethod cls), that class."""
         if isinstance(e, ast.Name):
             v = self.var_of(e, scope)
             if v is None:
@@ -287,7 +287,7 @@ class ClassInfer:
         return None
 
     def field_var(self, target: ast.Attribute, scope):
-        """`obj.attr` が指す、インスタンスの属性の変数（なければ None）。"""
+        """The instance attribute variable that `obj.attr` refers to, or None."""
         if self.class_ref(target.value, scope) is not None:
             return None
         bt = self.ty(target.value, scope)
@@ -296,18 +296,18 @@ class ClassInfer:
         return None
 
     def use_method(self, fi, arg_types: list[Type], node, skip: int = 1) -> Type:
-        """メソッド fi を、arg_types の引数（self を除く）で呼ぶ。引数の型を合成し、解析の対象にして、戻り値の型を返す。"""
+        """Call method fi with the argument types arg_types (excluding self); join argument types, analyze, and return the result type."""
         family = self.family_of(fi)
-        if len(family) > 1:  # 上書きされるメソッドは、どの定義が呼ばれるか決まらないので、すべてをこの引数で呼ぶものとして扱う
+        if len(family) > 1:  # an overridden method may resolve to any definition, so treat all as called with these arguments
             ret: Type = BOTTOM
             for member in family:
                 r = self.use_method_one(member, arg_types, node, skip)
                 if member.stub and any(not m.stub for m in family):
-                    continue  # 抽象メソッドの戻り値の型は、系列の型に含めない
+                    continue  # abstract method return types are not included in the family type
                 try:
                     ret = join(ret, r)
                 except JoinError:
-                    raise CompileError(f"メソッド {fi.node.name} の、上書きされた定義の戻り値の型が合いません: {ret} と {r}",
+                    raise CompileError(f"overridden definitions of method {fi.node.name} have incompatible return types: {ret} and {r}",
                                        getattr(node, "lineno", None))
             return ret
         return self.use_method_one(fi, arg_types, node, skip)
@@ -320,11 +320,11 @@ class ClassInfer:
         return out
 
     def cv_overriders(self, ci: ClassInfo, attr: str) -> list[ClassInfo]:
-        """クラス ci の派生クラスのうち、クラス変数 attr を、新しく定義し直しているもの。"""
+        """Derived classes of ci that newly redefine class variable attr."""
         return [d for d in self.descendants(ci) if attr in d.own_class_vars]
 
     def family_of(self, fi) -> list:
-        """メソッドが上書きされる系列（根と、すべての上書き）。上書きがなければ、そのメソッドだけ。"""
+        """The override family of a method (the root and all overrides), or just the method if it is not overridden."""
         root = fi.virtual_root or fi
         return [root] + list(root.overrides)
 
@@ -333,12 +333,12 @@ class ClassInfer:
         defaults = fi.defaults[skip:]
         if len(arg_types) > len(params) or any(d is None for d in defaults[len(arg_types):]):
             raise CompileError(
-                f"メソッド {fi.node.name} の引数は {len(params)} 個ですが、{len(arg_types)} 個の値が渡されます",
+                f"method {fi.node.name} takes {len(params)} arguments but {len(arg_types)} values were passed",
                 getattr(node, "lineno", None))
         if not self.final:
             for p, at in zip(params, arg_types):
-                new = self.widen(p.raw, at, node, f"メソッド {fi.node.name} の引数 {p.name}",
-                                 f"メソッド {fi.node.name} の引数 {p.name} の型が呼び出しごとに異なります")
+                new = self.widen(p.raw, at, node, f"argument {p.name} of method {fi.node.name}",
+                                 f"the type of argument {p.name} of method {fi.node.name} differs between calls")
                 if new != p.raw:
                     p.raw = new
                     self.mark_changed()
@@ -356,98 +356,98 @@ class ClassInfer:
                     self.mark_changed()
 
     def touch_cmp(self, t: Type, name: str, node, required: bool = False) -> None:
-        """要素の型 t の値を比べる（並べ替え、集合のキーなど）ために使う特殊メソッドを、解析の対象にする。"""
+        """Analyze the special method used to compare values of element type t (sorting, set keys, etc.)."""
         if not isinstance(t, TClass):
             return
         fi = self.classes[t.name].methods.get(name)
         if fi is not None:
             self.use_method(fi, [t], node)
         elif required:
-            raise CompileError(f"{t} を比べる（並べ替える）には、{name} が必要です", getattr(node, "lineno", None))
+            raise CompileError(f"comparing (sorting) {t} requires {name}", getattr(node, "lineno", None))
 
-    # ------------------------------------------------------------ 属性
+    # ------------------------------------------------------------ attributes
     def attr_type(self, ci: ClassInfo, attr: str, node, via_class: bool = False) -> Type:
         if not via_class and attr in ci.fields:
             return ci.fields[attr].ty
         if attr in ci.props:
             getter = ci.props[attr][0]
             if getter is None:
-                raise CompileError(f"プロパティ {attr} に getter がありません", getattr(node, "lineno", None))
+                raise CompileError(f"property {attr} has no getter", getattr(node, "lineno", None))
             return self.use_method(getter, [], node)
         if attr in ci.class_vars:
             if via_class:
                 return ci.class_vars[attr].ty
-            t: Type = ci.class_vars[attr].ty  # インスタンスから読むとき、派生クラスが上書きしたクラス変数の型も含める
+            t: Type = ci.class_vars[attr].ty  # when read from an instance, include types from derived-class overrides
             for d in self.cv_overriders(ci, attr):
                 try:
                     t = join(t, d.class_vars[attr].ty)
                 except JoinError:
-                    raise CompileError(f"クラス変数 {attr} の型が、派生クラスの上書きで合いません", getattr(node, "lineno", None))
+                    raise CompileError(f"the type of class variable {attr} is incompatible with an override in a derived class", getattr(node, "lineno", None))
             return t
         if attr in ci.methods or attr in ci.statics or attr in ci.classmethods:
-            raise CompileError(f"メソッド {attr} を値として使うことは未対応です（呼び出す形のみ対応）",
+            raise CompileError(f"using method {attr} as a value is not supported (only calls are supported)",
                                getattr(node, "lineno", None))
         raise CompileError(
-            f"クラス {ci.name} に属性 {attr} がありません（メソッドの中で self への代入として定義してください）",
+            f"class {ci.name} has no attribute {attr} (define it by assigning to self in a method)",
             getattr(node, "lineno", None))
 
     def assign_attr(self, target: ast.Attribute, t: Type, scope, node) -> None:
         ci = self.class_ref(target.value, scope)
-        if ci is not None:  # クラス.変数 = 値
+        if ci is not None:  # Class.variable = value
             v = ci.class_vars.get(target.attr)
             if v is None:
-                raise CompileError(f"クラス変数 {target.attr} は、クラス本体で定義してください", target.lineno)
+                raise CompileError(f"class variable {target.attr} must be defined in the class body", target.lineno)
             self.join_var(v, t, node)
             return
         bt = self.ty(target.value, scope)
         if bt == BOTTOM or bt == NONE:
             return
         if not isinstance(bt, TClass):
-            raise CompileError(f"{bt} の属性への代入は未対応です", target.lineno)
+            raise CompileError(f"attribute assignment on {bt} is not supported", target.lineno)
         ci = self.classes[bt.name]
         if target.attr in ci.props:
             setter = ci.props[target.attr][1]
             if setter is None:
-                raise CompileError(f"プロパティ {target.attr} に setter がありません（Python では AttributeError）",
+                raise CompileError(f"property {target.attr} has no setter (AttributeError in Python)",
                                    target.lineno)
             self.use_method(setter, [t], node)
             return
         f = ci.fields.get(target.attr)
         if f is None:
             raise CompileError(
-                f"クラス {ci.name} の属性 {target.attr} は、メソッドの中で self への代入として定義してください",
+                f"attribute {target.attr} of class {ci.name} is not defined; define it by assigning to self in a method",
                 target.lineno)
         self.join_var(f, t, node)
 
-    # ------------------------------------------------------------ 呼び出し
+    # ------------------------------------------------------------ calls
     def construct(self, ci: ClassInfo, e: ast.Call, scope) -> Type:
         c: ClassInfo | None = ci
-        while c is not None:  # このクラスと、基底クラスは、使われる
+        while c is not None:  # this class and its bases are used
             c.live = True
             c = c.base
         init = ci.methods.get("__init__")
-        if init is None and ci.is_exc:  # 例外のクラスは、__init__ がなくても、引数を受け取る（args になる）
+        if init is None and ci.is_exc:  # exception classes accept arguments even without __init__ (they become args)
             if e.keywords or any(isinstance(a, ast.Starred) for a in e.args):
-                raise CompileError("例外の引数は、位置引数のみ対応しています", e.lineno)
+                raise CompileError("exception arguments only support positional arguments", e.lineno)
             for a in e.args:
                 t = self.tyv(a, scope)
                 if t not in (BOTTOM, INT, BOOL, FLOAT, STR, NONE) and scalar_arms(t) is None:
-                    raise CompileError(f"例外の引数は、数値、文字列、None のみ対応しています（{t}）", e.lineno)
+                    raise CompileError(f"exception arguments only support numbers, strings, and None ({t})", e.lineno)
             self.bound[id(e)] = list(e.args)
         elif init is None:
             if e.args or e.keywords:
-                raise CompileError(f"クラス {ci.name} の引数は 0 個です（__init__ がありません）", e.lineno)
+                raise CompileError(f"class {ci.name} takes no arguments (it has no __init__)", e.lineno)
             self.bound[id(e)] = []
         else:
             self.call_user(init, e, scope, skip=1)
         for name in ZERO_ARG_DUNDERS:
             if name == "__iter__" and ci.nt_fields is not None:
-                continue  # 名前つきタプルの __iter__ は、フィールドの型がそろわないと解析できないので、使われたときだけ解析する
+                continue  # namedtuple __iter__ cannot be analyzed until field types are uniform, so analyze only when used
             self.touch(ci, name)
         return TClass(ci.name)
 
     def class_call(self, e: ast.Call, scope) -> Type | None:
-        """`obj.method(...)` と `クラス.static(...)`。クラスに関係する呼び出しでなければ None。"""
+        """`obj.method(...)` and `Class.static(...)`; None if this is not a class-related call."""
         f = e.func
         assert isinstance(f, ast.Attribute)
         self.recv_ty = None
@@ -455,12 +455,12 @@ class ClassInfer:
         via_class = ci is not None
         if ci is None:
             bt = self.ty(f.value, scope)
-            if bt == NONE:  # 型の合成の途中では、あとでクラスの型に広がり得る。最後まで None なら、実行時の AttributeError
+            if bt == NONE:  # may widen to a class type during composition; if it stays None, AttributeError at runtime
                 for a in e.args:
                     self.ty(a, scope)
                 return BOTTOM
             if not isinstance(bt, TClass):
-                self.recv_ty = (f.value, bt)  # 求めた受け手の型を、呼び出し元（call_method）が、もう一度求めずに使う（メソッドが連なる式で、指数的に遅くなるため）
+                self.recv_ty = (f.value, bt)  # cache the receiver type for call_method (avoids exponential work in chained methods)
                 return None
             ci = self.classes[bt.name]
         name = f.attr
@@ -468,50 +468,49 @@ class ClassInfer:
             ci.methods.get(name) or ci.statics.get(name) or ci.classmethods.get(name))
         if fi is None:
             if name in ci.methods and via_class:
-                raise CompileError(f"インスタンスメソッド {name} を、クラスから呼ぶ形は未対応です", e.lineno)
+                raise CompileError(f"calling instance method {name} through the class is not supported", e.lineno)
             if name in ci.fields or name in ci.class_vars:  # Callable attributes.
                 return self.call_value(e, scope)
-            raise CompileError(f"クラス {ci.name} にメソッド {name} がありません", e.lineno)
+            raise CompileError(f"class {ci.name} has no method {name}", e.lineno)
         if fi.kind == "method" and not via_class and len(self.family_of(fi)) > 1:
-            # 上書きされるメソッド: 系列のすべての定義を、この引数で呼ぶものとして型付けする（呼ぶ定義は、実行時に決まる）
+            # Overridden method: type every definition in the family as called with these arguments (runtime decides which runs)
             ret: Type = BOTTOM
-            for member in [m for m in self.family_of(fi) if m is not fi] + [fi]:  # bound は、最後（受け手の型から見た定義）が残る
+            for member in [m for m in self.family_of(fi) if m is not fi] + [fi]:  # bound keeps the last definition (as seen from the receiver type)
                 r = self.call_user(member, e, scope, skip=1)
                 if member.stub and any(not m.stub for m in self.family_of(fi)):
                     continue
                 try:
                     ret = join(ret, r)
                 except JoinError:
-                    raise CompileError(f"メソッド {name} の、上書きされた定義の戻り値の型が合いません: {ret} と {r}", e.lineno)
+                    raise CompileError(f"overridden definitions of method {name} have incompatible return types: {ret} and {r}", e.lineno)
             return ret
         return self.call_user(fi, e, scope, skip=0 if fi.kind == "static" else 1)
 
     def call_super(self, e: ast.Call, scope, name: str) -> Type:
-        """super().method(...): 基底クラスの定義を、直接（上書きされた定義ではなく）呼ぶ。"""
+        """super().method(...): call the base-class definition directly (not the overriding definition)."""
         cur = self.cur_func
         ci = cur.cls if cur is not None else None
         if ci is None:
-            raise CompileError("super() は、クラスのメソッドの中でのみ使えます", e.lineno)
+            raise CompileError("super() can only be used inside a method of a class", e.lineno)
         fi = ci.base.methods.get(name) if ci.base is not None else None
         if fi is None:
             if name == "__init__" and not e.keywords and not any(isinstance(a, ast.Starred) for a in e.args):
                 for a in e.args:
                     t = self.tyv(a, scope)
                     if ci.is_exc and t not in (BOTTOM, INT, BOOL, FLOAT, STR, NONE) and scalar_arms(t) is None:
-                        raise CompileError(f"例外の引数は、数値、文字列、None のみ対応しています（{t}）", e.lineno)
+                        raise CompileError(f"exception arguments only support numbers, strings, and None ({t})", e.lineno)
                 self.bound[id(e)] = list(e.args)
-                return NONE  # 基底クラスに __init__ がない（object、または、組み込みの例外）
-            raise CompileError(f"基底クラスにメソッド {name} がありません", e.lineno)
+                return NONE  # the base has no __init__ (object or a built-in exception)
+            raise CompileError(f"base class has no method {name}", e.lineno)
         return self.call_user(fi, e, scope, skip=1)
 
-    # ------------------------------------------------------------ 演算子
+    # ------------------------------------------------------------ operators
     def binop_method(self, op, lt: Type, rt: Type):
-        """二項演算 `lt 演算 rt` で呼ばれるメソッドと、その引数（self を除く）の型。(メソッド, 引数の型)。なければ (None, None)。
+        """The method called by binary operation `lt op rt` and its argument type (excluding self): (method, argument type), or (None, None).
 
-        左辺がクラスで、順方向のメソッド（__add__ など）があれば、それ。なければ、右辺がクラスのとき、右辺のクラスの反射メソッド
-        （__radd__ など）を、右辺を self、左辺を other として呼ぶ。反射メソッドは、左辺が int、float、bool、または、クラスのときだけ使う
-        （それ以外の左辺の型は、Python が、自分の演算を試す前に、別の処理をするものがあるので、扱わない）。
-        """
+        If the left side is a class and has a forward method (__add__, etc.), use it. Otherwise, when the right side is a class, use the right class's reflected method
+        (__radd__, etc.) with the right side as self and the left side as other. Reflected methods are used only when the left side is int, float, bool, or a class
+        (other left-side types may involve Python-specific behavior before trying their own operation, so they are not handled)."""
         name = BINOP_DUNDERS.get(type(op))
         if name is None:
             return None, None
@@ -530,12 +529,12 @@ class ClassInfer:
         if fi is None:
             sym = SYMBOLS.get(type(op), type(op).__name__)
             name = BINOP_DUNDERS.get(type(op))
-            raise CompileError(f"{lt} と {rt} の演算 {sym} は未対応です（{name} も、右辺のクラスの反射メソッドもありません）",
+            raise CompileError(f"operation {sym} on {lt} and {rt} is not supported (no {name}, and the right operand's reflected method is missing)",
                                getattr(node, "lineno", None))
         return self.use_method(fi, [arg], node)
 
     def class_inplace(self, op, lt: TClass, rt: Type, node) -> Type | None:
-        """`x += y` の __iadd__ など。あれば、その戻り値の型。"""
+        """__iadd__ and similar for `x += y`; returns its result type if present."""
         name = BINOP_DUNDERS.get(type(op))
         fi = self.classes[lt.name].methods.get("__i" + name[2:]) if name else None
         return self.use_method(fi, [rt], node) if fi is not None else None
@@ -544,7 +543,7 @@ class ClassInfer:
         name = UNARY_DUNDERS[type(op)]
         fi = self.classes[t.name].methods.get(name)
         if fi is None:
-            raise CompileError(f"{t} に対する単項演算は未対応です（{name} がありません）", getattr(node, "lineno", None))
+            raise CompileError(f"unary operation on {t} is not supported (no {name})", getattr(node, "lineno", None))
         return self.use_method(fi, [], node)
 
     def class_compare(self, op, lt: Type, rt: Type, node) -> None:
@@ -554,7 +553,7 @@ class ClassInfer:
             if isinstance(rt, TClass):
                 fi = self.dunder(rt, "__contains__")
                 if fi is None:
-                    raise CompileError(f"{rt} に in は使えません（__contains__ がありません）", getattr(node, "lineno", None))
+                    raise CompileError(f"in is not supported for {rt} (no __contains__)", getattr(node, "lineno", None))
                 self.use_method(fi, [lt], node)
             else:
                 lv = self.as_list_type(rt) if rt != BOTTOM else None
@@ -571,49 +570,49 @@ class ClassInfer:
                 self.touch_cmp(lt, "__eq__", node)
                 return
             if name == "__eq__":
-                return  # __eq__ がなければ、同一のオブジェクトかどうか
-            # 大小の比較は、相手の反対向きの特殊メソッドでもよい（a > b は、b.__lt__(a)）
+                return  # without __eq__, compare object identity
+            # Ordering comparisons may use the counterpart's opposite special method (a > b uses b.__lt__(a))
             opposite = {"__gt__": "__lt__", "__lt__": "__gt__", "__ge__": "__le__", "__le__": "__ge__"}[name]
             if isinstance(rt, TClass) and self.dunder(rt, opposite) is not None:
                 self.use_method(self.dunder(rt, opposite), [lt], node)
                 return
             raise CompileError(
-                f"{lt} は {SYMBOLS[type(op)]} で比べられません（{name} がありません）", getattr(node, "lineno", None))
+                f"{lt} cannot be compared with {SYMBOLS[type(op)]} (no {name})", getattr(node, "lineno", None))
         if isinstance(rt, TClass):
             if isinstance(op, (ast.Eq, ast.NotEq)):
                 return
             opposite = {"__gt__": "__lt__", "__lt__": "__gt__", "__ge__": "__le__", "__le__": "__ge__"}[name]
             fi = self.dunder(rt, opposite)
             if fi is None:
-                raise CompileError(f"{rt} は {SYMBOLS[type(op)]} で比べられません", getattr(node, "lineno", None))
+                raise CompileError(f"{rt} cannot be compared with {SYMBOLS[type(op)]}", getattr(node, "lineno", None))
             self.use_method(fi, [lt], node)
 
-    # ------------------------------------------------------------ 添字、len、反復
+    # ------------------------------------------------------------ indexing, len, iteration
     def class_getitem(self, t: TClass, it: Type, node) -> Type:
         fi = self.dunder(t, "__getitem__")
         if fi is None:
-            raise CompileError(f"{t} に添字は使えません（__getitem__ がありません）", getattr(node, "lineno", None))
+            raise CompileError(f"{t} does not support indexing (no __getitem__)", getattr(node, "lineno", None))
         return self.use_method(fi, [it], node)
 
     def class_setitem(self, t: TClass, it: Type, value: Type, node) -> None:
         fi = self.dunder(t, "__setitem__")
         if fi is None:
-            raise CompileError(f"{t} の添字に代入できません（__setitem__ がありません）", getattr(node, "lineno", None))
+            raise CompileError(f"{t} does not support item assignment (no __setitem__)", getattr(node, "lineno", None))
         self.use_method(fi, [it, value], node)
 
     def class_len(self, t: TClass, node) -> Type:
         fi = self.dunder(t, "__len__")
         if fi is None:
-            raise CompileError(f"len({t}) は使えません（__len__ がありません）", getattr(node, "lineno", None))
+            raise CompileError(f"len({t}) is not supported (no __len__)", getattr(node, "lineno", None))
         r = self.use_method(fi, [], node)
         if r not in (BOTTOM, INT, BOOL):
-            # Python では、len() の呼び出しが、実行時に TypeError になる
-            raise CompileError(f"__len__ の戻り値が int ではありません（{r}）。len({t}) は、実行時に TypeError になります",
+            # In Python, the len() call raises TypeError at runtime
+            raise CompileError(f"__len__ returned {r}, not int; len({t}) would raise TypeError at runtime",
                                getattr(node, "lineno", None))
         return INT
 
     def class_iter(self, t: TClass):
-        """__iter__ が返す値の、反復の型。__iter__ がなければ None。"""
+        """The iteration type of the value returned by __iter__, or None without __iter__."""
         fi = self.dunder(t, "__iter__")
         if fi is None:
             return None
@@ -622,42 +621,42 @@ class ClassInfer:
             return TList(BOTTOM)
         return self.as_list_type(fi.ret)
 
-    # ------------------------------------------------------------ クラス本体
+    # ------------------------------------------------------------ class body
     def st_ClassDef(self, s: ast.ClassDef, scope) -> None:
         ci = self.classes.get(s.name)
         if ci is None or ci.node is not s:
-            raise CompileError("条件分岐などの中の class は未対応です", s.lineno)
+            raise CompileError("classes inside conditional branches are not supported", s.lineno)
         for st in ci.body_stmts:
             self.stmt(st, ci.body_scope)
         for name, cv in ci.field_defaults.items():
-            # クラス変数の値が、インスタンスの属性の初期値になる。C++ では同じ型の値として代入するので、型を合成する
+            # A class variable value initializes an instance attribute; C++ assigns values of the same type, so join the types
             self.join_var(ci.fields[name], cv.ty, s)
             self.join_var(cv, ci.fields[name].ty, s)
 
 
 class ClassCodegen:
-    """CodeGen に混ぜる、クラスのコード生成。"""
+    """Class code generation mixed into CodeGen."""
 
-    # ------------------------------------------------------------ 定義の出力
+    # ------------------------------------------------------------ emitting definitions
     def live_classes(self) -> list[ClassInfo]:
-        """出力するクラス。一度も生成されず（__init__ が解析されず）、属性の型が決まらないクラスは、出力しない。"""
+        """Classes to emit. Classes never instantiated (__init__ not analyzed) with undecidable attribute types are not emitted."""
         return [ci for ci in self.inf.classes.values()
                 if ci.live or all(is_complete(self.inf.resolve_funcs(v.ty)) for v in ci.fields.values())]
 
     def gen_class_decls(self) -> list[str]:
-        """構造体（属性とクラス変数）の定義。"""
+        """Definition of the struct (attributes and class variables)."""
         out: list[str] = []
         classes = self.live_classes()
         if not classes:
             return out
-        out.append("// ---- クラス")
+        out.append("// ---- classes")
         for ci in classes:
             out.append(f"struct {ci.name};")
-        for ci in sorted(classes, key=lambda c: len(class_chain(c.name))):  # 基底クラスを先に
+        for ci in sorted(classes, key=lambda c: len(class_chain(c.name))):  # base classes first
             heading = f"struct {ci.name}"
             if ci.base is not None:
                 heading += f" : {ci.base.name}"
-            elif ci.children:  # 継承の根: 仮想関数（上書きされるメソッド）から、自分自身を shared_ptr で取り出せるようにする
+            elif ci.children:  # inheritance root: allow virtual functions (overridden methods) to extract self as shared_ptr
                 heading += f" : std::enable_shared_from_this<{ci.name}>"
             out.append(heading + " {")
             if ci.base is None and ci.children:
@@ -667,20 +666,20 @@ class ClassCodegen:
             elif ci.base is not None:
                 out.append(f'    const char* PyClassName() const override {{ return "{ci.name}"; }}')
             for name, v in ci.fields.items():
-                if name in ci.own_fields:  # 基底クラスの属性は、基底クラスの構造体にある
+                if name in ci.own_fields:  # base-class attributes live in the base struct
                     out.append(
-                        f"    {self.ct(v.ty, ci.node, f': クラス {ci.name} の属性 {name}')} {self.field_name(name)}{{}};")
+                        f"    {self.ct(v.ty, ci.node, f': attribute {name} of class {ci.name}')} {self.field_name(name)}{{}};")
                     if isinstance(v.ty, TFunc) and name in ci.class_vars:
                         out.append(f"    bool cvset_{name} = false;")
             own_cvs = {n: v for n, v in ci.class_vars.items() if v.cname == f"{ci.name}::cv_{n}"}
             for name, v in own_cvs.items():
-                out.append(f"    static {self.ct(v.ty, ci.node, f': クラス変数 {ci.name}.{name}')} cv_{name};")
-            for name in sorted(ci.own_class_vars):  # 派生クラスで上書きされる（または、上書きする）クラス変数の、読み取り関数
+                out.append(f"    static {self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} cv_{name};")
+            for name in sorted(ci.own_class_vars):  # accessors for class variables overridden by (or overriding) derived classes
                 if self.cv_in_family(ci, name):
                     kw = "virtual " if ci.base is None or name not in ci.base.class_vars else ""
                     ov = " override" if kw == "" else ""
                     out.append(f"    {kw}{self.cv_ctype(ci, name)} {self.cvname(name)}() const{ov};")
-            for name in sorted(ci.own_methods):  # 上書きされるメソッドの、仮想関数
+            for name in sorted(ci.own_methods):  # virtual functions for overridden methods
                 fi = ci.methods[name]
                 if self.is_virtual(fi):
                     params, ret = self.virtual_sig(fi)
@@ -689,12 +688,12 @@ class ClassCodegen:
                     out.append(f"    {kw}{ret} {self.vname(fi)}({params}){ov};")
             out.append("};")
             for name, v in own_cvs.items():
-                out.append(f"{self.ct(v.ty, ci.node, f': クラス変数 {ci.name}.{name}')} {ci.name}::cv_{name}{{}};")
+                out.append(f"{self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} {ci.name}::cv_{name}{{}};")
             for name in sorted(ci.own_class_vars):
                 if self.cv_in_family(ci, name):
                     out.append(f"{self.cv_ctype(ci, name)} {ci.name}::{self.cvname(name)}() const {{ return cv_{name}; }}")
         hashed = [ci for ci in classes if self.called(ci.methods.get("__hash__"))]
-        if hashed:  # Hasher の特殊化は、ランタイムの名前空間で宣言する（使われる前に必要）
+        if hashed:  # Hasher specialization is declared in the runtime namespace (needed before use)
             out.append("}  // namespace user")
             out.append("namespace pyrt {")
             for ci in hashed:
@@ -705,15 +704,15 @@ class ClassCodegen:
         return out
 
     def gen_class_helpers(self) -> list[str]:
-        """コンストラクタ、文字列化、比較の演算子。メソッドの宣言のあと、定義の前に出力する。"""
+        """Constructors, string conversion, and comparison operators. Emitted after method declarations and before definitions."""
         out: list[str] = []
         for ci in self.live_classes():
             n = ci.name
             init = ci.methods.get("__init__")
             params = init.params[1:] if init is not None else []
-            decl = ", ".join(f"{self.ct(p.ty, ci.node, f': {n} の引数 {p.name}')} {self.cname(p)}" for p in params)
+            decl = ", ".join(f"{self.ct(p.ty, ci.node, f': argument {p.name} of {n}')} {self.cname(p)}" for p in params)
             if init is None and ci.is_exc:
-                decl = "std::vector<rt::ExcArg> args_"  # 例外のクラスで __init__ がないとき、コンストラクタの引数が args になる
+                decl = "std::vector<rt::ExcArg> args_"  # without __init__, an exception class constructor takes args
             out.append(f"std::shared_ptr<{n}> {n}_new({decl}) {{")
             out.append(f"    auto self = std::make_shared<{n}>();")
             if ci.is_exc:
@@ -730,14 +729,14 @@ class ClassCodegen:
                 out.append(f"    {init.cname}({args});")
             out.append("    return self;")
             out.append("}")
-            for name in sorted(ci.own_methods):  # 仮想関数の定義: 実行時の型の定義へ渡す
+            for name in sorted(ci.own_methods):  # virtual function definitions dispatch to the runtime type definition
                 fi = ci.methods[name]
                 if self.is_virtual(fi) and self.called(fi):
                     out += self.virtual_thunk(ci, fi)
             sp = f"const std::shared_ptr<{n}>&"
             default = f'"<__main__.{n} object at 0x" + rt::HexAddr(o.get()) + ">"'
             rep, st = ci.methods.get("__repr__"), ci.methods.get("__str__")
-            if ci.is_exc:  # 例外のインスタンスの既定の文字列は、args から決まる
+            if ci.is_exc:  # the default string of an exception instance is derived from args
                 default = f'rt::ExcArgsRepr("{n}", o->args)'
             rep_expr = self.mcall(rep, ["o"]) if self.called(rep) else default
             str_expr = self.mcall(st, ["o"]) if self.called(st) else (
@@ -749,7 +748,7 @@ class ClassCodegen:
                 out.append(f"inline auto ObjIter({sp} o) {{ return rt::IterList({self.mcall(it, ['o'])}); }}")
             self_t = f"std::shared_ptr<{n}>"
 
-            def ok(fi) -> bool:  # 引数が同じクラスの値（基底クラスの定義なら、基底クラスの値）で、演算子にできる
+            def ok(fi) -> bool:  # the argument is a value of the same class (or its base for base definitions) and can be used with the operator
                 return (self.called(fi) and len(fi.params) == 2
                         and (fi.params[1].ty == self.class_type(n) or fi.params[1].ty == self.class_type(fi.cls.name)))
 
@@ -782,9 +781,9 @@ class ClassCodegen:
                            f"{{ return static_cast<size_t>({call}); }}")
         return out
 
-    # ------------------------------------------------------------ 継承（上書きされるメソッド）
+    # ------------------------------------------------------------ inheritance (overridden methods)
     def is_virtual(self, fi) -> bool:
-        """上書きされる（または、上書きする）メソッドで、呼ばれるものか。呼び出しは、仮想関数を通す。"""
+        """Whether this method is overridden or overrides another, and thus called; calls go through virtual functions."""
         if fi is None or fi.kind != "method":
             return False
         family = self.inf.family_of(fi)
@@ -795,9 +794,9 @@ class ClassCodegen:
         return "v_" + fi.node.name.replace("__", "D")
 
     def virtual_sig(self, fi) -> tuple[str, str]:
-        """仮想関数の引数と戻り値の C++ の型。系列の根の引数の型と、系列の定義すべてを合わせた戻り値の型。"""
+        """C++ argument and return types of a virtual function: the root family argument types and the joined return type of all family definitions."""
         root = fi.virtual_root or fi
-        params = ", ".join(f"{self.ct(p.ty, root.node, f': メソッド {root.name} の引数 {p.name}')} a{i}_"
+        params = ", ".join(f"{self.ct(p.ty, root.node, f': argument {p.name} of method {root.name}')} a{i}_"
                            for i, p in enumerate(root.params[1:]))
         ret = BOTTOM
         members = self.inf.family_of(root)
@@ -806,8 +805,8 @@ class ClassCodegen:
             try:
                 ret = join(ret, m.ret)
             except JoinError:
-                raise CompileError(f"メソッド {root.name} の、上書きされた定義の戻り値の型が合いません", root.node.lineno)
-        return params, "void" if ret in (NONE, BOTTOM) else self.ct(ret, root.node, f": メソッド {root.name} の戻り値")
+                raise CompileError(f"overridden definitions of method {root.name} have incompatible return types", root.node.lineno)
+        return params, "void" if ret in (NONE, BOTTOM) else self.ct(ret, root.node, f": return value of method {root.name}")
 
     def virtual_thunk(self, ci, fi) -> list[str]:
         params, ret = self.virtual_sig(fi)
@@ -815,19 +814,19 @@ class ClassCodegen:
         args = ", ".join([f"std::static_pointer_cast<{ci.name}>(shared_from_this())"]
                          + [f"a{i}_" for i in range(len(root.params) - 1)])
         impl = f"{fi.cname}({args})"
-        if fi.ret == NONE and ret != "void":  # 抽象メソッド（本体が pass、raise だけ）の定義: 値を返さない
+        if fi.ret == NONE and ret != "void":  # abstract method definition (body is only pass or raise): returns no value
             body = f'{impl}; rt::Fatal("NotImplementedError", "");'
         else:
             body = f"return {impl};" if ret != "void" else f"{impl};"
         return [f"{ret} {ci.name}::{self.vname(fi)}({params}) {{ {body} }}"]
 
     def mcall(self, fi, args: list[str]) -> str:
-        """メソッド fi を、args（先頭は受け手）で呼ぶ式。上書きされるメソッドは、仮想関数を通す。"""
+        """An expression calling method fi with args (the first is the receiver). Overridden methods go through virtual functions."""
         if self.is_virtual(fi):
             return f"{args[0]}->{self.vname(fi)}({', '.join(args[1:])})"
         return f"{fi.cname}({', '.join(args)})"
 
-    # ------------------------------------------------------------ 補助
+    # ------------------------------------------------------------ helpers
     def called(self, fi) -> bool:
         return fi is not None and fi.called
 
@@ -839,13 +838,13 @@ class ClassCodegen:
         return TClass(name)
 
     def is_self(self, e: ast.expr) -> bool:
-        """e が、いま出力しているメソッドの self（null にならない）か。"""
+        """Whether e is self of the method being emitted (and cannot be null)."""
         fi = self.cur_func
         return (isinstance(e, ast.Name) and fi is not None and fi.cls is not None
                 and fi.kind in ("method", "getter", "setter") and bool(fi.params) and e.id == fi.params[0].name)
 
     def obj_code(self, base: ast.expr, what: str) -> str:
-        """メソッドの呼び出しの受け手。None の場合は AttributeError にする（self は検査しない）。"""
+        """The receiver of a method call. None raises AttributeError (self is not checked)."""
         code = self.cg(base)
         return code if self.is_self(base) else f'rt::NotNone({code}, "{what}")'
 
@@ -853,14 +852,14 @@ class ClassCodegen:
         t = self.type_of(e)
         return self.inf.classes[t.name] if isinstance(t, TClass) else None
 
-    # ------------------------------------------------------------ 属性
+    # ------------------------------------------------------------ attributes
     def cg_class_attr(self, e: ast.Attribute) -> str | None:
         ci = self.inf.class_ref(e.value, self.scope)
         if ci is not None:
             if (isinstance(e.value, ast.Name) and self.inf.var_of(e.value, self.scope) is not None
-                    and self.cv_virtual(ci, e.attr)):  # cls.x（classmethod の cls は、呼ばれたクラスではなく、定義したクラスになる）
+                    and self.cv_virtual(ci, e.attr)):  # cls.x (classmethod cls is the defining class, not the called class)
                 raise CompileError(
-                    f"クラス変数 {e.attr} は派生クラスで上書きされているので、classmethod の cls からは読めません", e.lineno)
+                    f"class variable {e.attr} is overridden in a derived class and cannot be read from the classmethod's cls", e.lineno)
             return f"{ci.name}::cv_{e.attr}"
         if self.type_of(e.value) == NONE:
             return f'rt::NoneAttr("{e.attr}")'
@@ -895,21 +894,21 @@ class ClassCodegen:
         return None
 
     def cv_in_family(self, ci: ClassInfo, attr: str) -> bool:
-        """クラス変数 attr の定義が、上書きの関係（基底クラスの変数を上書きする、または、派生クラスに上書きされる）にあるか。"""
+        """Whether the definition of class variable attr participates in an override relation (overrides a base variable or is overridden by a derived class)."""
         return bool(self.inf.cv_overriders(ci, attr)) or (ci.base is not None and attr in ci.base.class_vars)
 
     def cv_ctype(self, ci: ClassInfo, attr: str) -> str:
-        """読み取り関数の戻り値の型: 系列（根と、すべての上書き）の変数の型を合わせたもの。"""
+        """Return type of the accessor: the join of the variable types in the family (root and all overrides)."""
         top = ci
         while top.base is not None and attr in top.base.class_vars:
             top = top.base
         t = top.class_vars[attr].ty
         for d in self.inf.cv_overriders(top, attr):
             t = join(t, d.class_vars[attr].ty)
-        return self.ct(t, top.node, f": クラス変数 {top.name}.{attr}")
+        return self.ct(t, top.node, f": class variable {top.name}.{attr}")
 
     def cv_virtual(self, ci: ClassInfo, attr: str) -> bool:
-        """インスタンスから読むクラス変数が、派生クラスで上書きされているか。"""
+        """Whether a class variable read from an instance is overridden in a derived class."""
         return bool(self.inf.cv_overriders(ci, attr))
 
     @staticmethod
@@ -955,7 +954,7 @@ class ClassCodegen:
             return ci.fields[t.attr].ty
         return None
 
-    # ------------------------------------------------------------ 呼び出し
+    # ------------------------------------------------------------ calls
     def cg_class_new(self, ci: ClassInfo, e: ast.Call) -> str:
         bound = self.inf.bound[id(e)]
         init = ci.methods.get("__init__")
@@ -986,11 +985,11 @@ class ClassCodegen:
         skip = 0 if fi.kind == "static" else 1
         codes = [self.cg(a, p.ty) for a, p in zip(bound, fi.params[skip:])]
         returns_none = fi.ret == NONE
-        if self.is_virtual(fi):  # 上書きされるメソッドは、系列の定義すべての戻り値の型で決まる（抽象メソッドの定義は除く）
+        if self.is_virtual(fi):  # overridden methods use the joined return type of all family definitions (excluding abstract ones)
             returns_none = self.virtual_sig(fi)[1] == "void"
         if returns_none and not as_stmt:
             from .errors import CompileError as CE
-            raise CE(f"None を返すメソッド {fi.node.name} の値は使えません", e.lineno)
+            raise CE(f"the value of method {fi.node.name}, which returns None, cannot be used", e.lineno)
         if fi.kind == "method" and not via_class:
             exprs = [f.value] + list(bound)
             allc = [self.obj_code(f.value, name)] + codes
@@ -1000,7 +999,7 @@ class ClassCodegen:
             return self.ordered(exprs, allc, lambda c: self.mcall(fi, c))
         return self.ordered(exprs, allc, lambda c: f"{fi.cname}({', '.join(c)})")
 
-    # ------------------------------------------------------------ 演算子
+    # ------------------------------------------------------------ operators
     def class_binop_code(self, op, l: str, lt, r: str, rt) -> str:
         fi, _ = self.inf.binop_method(op, lt, rt)
         name = BINOP_DUNDERS[type(op)]
@@ -1010,7 +1009,7 @@ class ClassCodegen:
             return self.mcall(fi, [l, r])
         if isinstance(fi.params[1].ty, TUnion):
             l = self.union_code(l, lt, fi.params[1].ty, fi.node)
-        return self.mcall(fi, [r, l])  # 反射メソッド: 右辺が self、左辺が other
+        return self.mcall(fi, [r, l])  # reflected method: right side is self, left side is other
 
     def class_inplace_code(self, op, lt):
         name = BINOP_DUNDERS.get(type(op))
@@ -1020,7 +1019,7 @@ class ClassCodegen:
         return self.mcall(self.inf.classes[t.name].methods[UNARY_DUNDERS[type(op)]], [x])
 
     def class_compare_code(self, op, a: str, at, b: str, bt) -> str | None:
-        """クラスの値を含む比較。通常の経路（C++ の演算子）でよいときは None。"""
+        """Comparison involving a class value; None when the ordinary path (C++ operators) is fine."""
         if isinstance(op, (ast.Is, ast.IsNot)):
             if isinstance(at, TClass) and bt == NONE:
                 res = f"({a} == nullptr)"
@@ -1041,7 +1040,7 @@ class ClassCodegen:
             if isinstance(at, TClass) and bt == NONE or at == NONE and isinstance(bt, TClass):
                 x = a if isinstance(at, TClass) else b
                 return f"({x} {'==' if isinstance(op, ast.Eq) else '!='} nullptr)"
-            return None  # 生成した operator== / operator!= を使う（__eq__ がなければ、ポインタの比較）
+            return None  # use generated operator== / operator!= (pointer comparison without __eq__)
         if isinstance(at, TClass):
             fi = self.inf.dunder(at, name)
             if fi is not None:
@@ -1065,12 +1064,12 @@ class ClassCodegen:
         fi = self.inf.classes[t.name].methods["__iter__"]
         return f"rt::IterList({self.mcall(fi, [code])})"
 
-    # ------------------------------------------------------------ クラス本体
+    # ------------------------------------------------------------ class body
     def st_ClassDef(self, s: ast.ClassDef) -> None:
         ci = self.inf.classes[s.name]
-        if ci not in self.live_classes():  # 出力しないクラスの、クラス変数の代入も出力しない
+        if ci not in self.live_classes():  # do not emit class-variable assignments for classes not emitted
             if any(not inert_class_value(st.value) for st in ci.body_stmts):
-                raise CompileError("使われない class の本体の式は未対応です", s.lineno)
+                raise CompileError("expressions in the body of an unused class are not supported", s.lineno)
             return
         saved = self.scope
         self.scope = ci.body_scope

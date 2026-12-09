@@ -6,10 +6,10 @@ from .libs import LIBS
 
 SUPPORTED_MODULES = ("atexit", "builtins", "sys", "math", "heapq", "bisect", "collections", "functools", "itertools", "operator",
                      "time", "copy", "random", "fractions", "os", "string", "io", "pprint") + tuple(LIBS.modules)
-# import だけを読み飛ばす（型注釈にしか使われない）モジュール
+# modules whose imports are skipped (used only in annotations)
 IGNORED_MODULES = ("typing", "__future__", "abc")
 
-# モジュールとして扱う名前（`from sys import stdin` や `sys.stdin.readline` の途中の名前）
+# names treated as modules (e.g. from `from sys import stdin` or intermediate names in `sys.stdin.readline`)
 MODULE_PATHS = {"atexit", "builtins", "sys", "sys.stdin", "sys.stdout", "sys.stderr", "sys.stdin.buffer", "sys.stdout.buffer", "math", "heapq", "bisect", "collections", "functools", "itertools", "itertools.chain", "operator", "time", "copy", "random", "fractions", "os", "os.path", "string", "io", "pprint"} | LIBS.module_paths
 
 BUILTINS = {
@@ -30,15 +30,15 @@ def qualified_builtin(path: str | None) -> str | None:
     return None
 
 
-# itertools の関数（結果は、すべて list として先に作る。無限に続く count、cycle、repeat は未対応）
+# itertools functions (results are built eagerly as lists; infinite count, cycle, and repeat are not supported)
 ITERTOOLS = {
     "itertools.permutations", "itertools.combinations", "itertools.combinations_with_replacement",
     "itertools.product", "itertools.accumulate", "itertools.groupby", "itertools.chain",
-    "itertools.chain.from_iterable", "itertools.pairwise", "heapq.merge",  # heapq.merge も、結果を list として先に作る
+    "itertools.chain.from_iterable", "itertools.pairwise", "heapq.merge",  # heapq.merge also builds the result eagerly as a list
     "itertools.zip_longest", "itertools.compress",
 }
 
-# operator の関数。算術は直接呼べて、関数として key= などにも渡せる。それ以外は、関数として渡す形のみ。
+# operator functions. Arithmetic can be called directly or passed as a function to key= etc.; others only as function values.
 OPERATOR_BINARY = {
     "operator.add": "Add", "operator.sub": "Sub", "operator.mul": "Mult", "operator.truediv": "Div",
     "operator.floordiv": "FloorDiv", "operator.mod": "Mod",
@@ -51,23 +51,23 @@ OPERATOR_COMPARE = {
 }
 OPERATOR_OTHER = {"operator.neg", "operator.itemgetter"}
 
-# sorted(...)[:n] に書き換える関数（heapq.nsmallest(n, it, key=k) は、sorted(it, key=k)[:n] と同じ。nlargest は、reverse=True）
+# functions rewritten to sorted(...)[:n] (heapq.nsmallest(n, it, key=k) equals sorted(it, key=k)[:n]; nlargest uses reverse=True)
 SORTED_SLICE_FUNCS = {"heapq.nsmallest", "heapq.nlargest"}
 
-# copy の関数（結果の型は、引数の型と同じ）
+# copy functions (the result type equals the argument type)
 COPYFUNCS = {"copy.copy", "copy.deepcopy"}
 
 
-# os.getenv は、戻り値の型が既定値で変わるので、型と生成は個別に書く
+# os.getenv has a return type that depends on the default, so its type and code generation are written separately
 OS_GETENV = "os.getenv"
 SPECIAL_NATIVE_FUNCS = {OS_GETENV, "atexit.register", "sys.exit"}
 
-# デコレータとしてだけ使える名前（memo.py が、使う箇所を書き換える）
+# names usable only as decorators (memo.py rewrites their use sites)
 DECORATOR_ONLY = {"functools.lru_cache", "functools.cache", "functools.cmp_to_key"}
 
-# fractions のクラス（型を作る呼び出し）
+# fractions classes (calls that construct the type)
 
-# collections のクラス（型を作る呼び出し）
+# collections classes (calls that construct the type)
 CTORS = {"collections.defaultdict", "collections.Counter", "collections.deque", "queue.deque"}
 
 
@@ -79,7 +79,7 @@ GENERIC: dict[str, str] = {
 
 
 def star_names(module: str) -> list[str]:
-    """`from module import *` が持ち込む、対応済みの名前（`module.名前` のうち、名前が 1 つだけのもの）。"""
+    """Supported names introduced by `from module import *` (from `module.name` entries with exactly one name)."""
     if module == "builtins":
         return sorted(EXPORTED_BUILTINS)
     tables = (DECORATOR_ONLY, LIBS.consts, GENERIC, CTORS, ITERTOOLS, OPERATOR_BINARY, OPERATOR_COMPARE, OPERATOR_OTHER,

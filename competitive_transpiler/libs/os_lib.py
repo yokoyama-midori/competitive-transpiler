@@ -1,4 +1,4 @@
-"""os: 記述子の read、write、close、pipe、fstat（実際のシステムコール）。C++ の実装は runtime/38_os_fd.h。
+"""os: descriptor read, write, close, pipe, fstat (real system calls). C++ implementation: runtime/38_os_fd.h.
 os.getenv is handled by the native call implementation."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from .registry import BYTES_KIND, INT_KIND, LIBS, P, STR_KIND, Kind, _plain
 
 LIBS.module("os", runtime=("38_os_fd",))
 
-STAT = LIBS.opaque_type("os.stat_result", "rt::StatResult")  # 属性は st_size のみ
+STAT = LIBS.opaque_type("os.stat_result", "rt::StatResult")  # only the st_size attribute
 
 LIBS.func("os.read", [P("fd", INT_KIND), P("n", INT_KIND)], BYTES, "rt::OsRead({fd}, {n})")
 BUFFER_KIND = Kind("bytes or memoryview", lambda t: t in (BYTES, MEMORYVIEW), _plain)
@@ -25,7 +25,7 @@ LIBS.func("os.getcwd", [], STR, "rt::OsGetcwd()")
 LIBS.const("os.devnull", STR, 'rt::Str("/dev/null")')
 LIBS.const("os.environ", TDict(STR, STR), "rt::Environ()")
 
-# os.path（存在の確認は、C++ の実装が 26_sys.h で、名前から選ばれる。getsize と join は 38_os_fd.h）
+# os.path (existence checks are selected by name in the C++ implementation 26_sys.h; getsize and join are in 38_os_fd.h)
 LIBS.module("os.path", runtime=("38_os_fd",))
 LIBS.func("os.path.exists", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 0)")
 LIBS.func("os.path.isfile", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 1)")

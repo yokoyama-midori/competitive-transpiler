@@ -1,7 +1,7 @@
-"""型の表現と、型の合成（join）。
+"""Type representation and composition (join).
 
-型は不変の値で、構造的に比較できる。BOTTOM は「まだ決まっていない」を表す。
-変数の型は、その変数に代入されるすべての値の型を join したものとする。
+Types are immutable values compared structurally. BOTTOM means "not decided yet".
+A variable's type is the join of the types of all values assigned to it.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ class TPrim(Type):
 
 @dataclass(frozen=True)
 class TOpaque(TPrim):
-    """ライブラリが定義する、不透明な型（C++ の型名を持つ。メソッドと演算は、libs の登録表が決める）。"""
+    """A library-defined opaque type (it has a C++ type name; methods and operations are determined by the libs registry)."""
 
     cpp: str = ""
 
@@ -38,14 +38,13 @@ class TList(Type):
         return f"list[{self.elem}]"
 
 
-QUEUE_KINDS = {"fifo": 0, "lifo": 1, "priority": 2}  # rt::BasicQueue の Kind
+QUEUE_KINDS = {"fifo": 0, "lifo": 1, "priority": 2}  # kind of rt::BasicQueue
 
 
 @dataclass(frozen=True)
 class TQueue(Type):
-    """queue.Queue、LifoQueue、PriorityQueue、SimpleQueue（kind: fifo、lifo、priority）。
-    list や deque のように、反復、添字、len、真偽値には使えない（put、get、empty、qsize などのメソッドだけ）。
-    C++ では、rt::BasicQueue（runtime/45_queue.h）。"""
+    """queue.Queue, LifoQueue, PriorityQueue, or SimpleQueue (kind: fifo, lifo, priority).
+    Like list and deque, it cannot be used for iteration, indexing, len, or truthiness (only methods such as put, get, empty, qsize). In C++, rt::BasicQueue (runtime/45_queue.h)."""
 
     elem: Type
     kind: str = "fifo"
@@ -56,7 +55,7 @@ class TQueue(Type):
 
 @dataclass(frozen=True)
 class TArray(TList):
-    """array.array（C++ では list と同じ rt::List。要素の型は、型コードで決まる）。list のメソッドのうち、array にあるものだけを使える。"""
+    """array.array (C++ uses the same rt::List as list; the element type is determined by the typecode). Only list methods available on array can be used."""
 
     code: str = "i"
 
@@ -76,8 +75,8 @@ class TTuple(Type):
 class TDict(Type):
     key: Type
     val: Type
-    # "" は普通の dict、"default" は defaultdict（存在しないキーを読むと、値の型の初期値を挿入する）、
-    # "counter" は Counter（存在しないキーを読むと 0）。C++ では、どれも同じ Dict で、動作モードだけが違う。
+    # "" is a normal dict, "default" is defaultdict (reading a missing key inserts the value type's default),
+    # "counter" is Counter (reading a missing key returns 0). In C++, all use the same Dict with a different mode.
     kind: str = ""
 
     def __str__(self) -> str:
@@ -103,7 +102,7 @@ class TFrozenSet(TSet):
 
 @dataclass(frozen=True)
 class TVTuple(Type):
-    """要素の型がそろった、長さが実行時に決まる tuple（permutations の結果、tuple(list) など）。"""
+    """A tuple with a uniform element type and a length decided at runtime (results of permutations, tuple(list), etc.)."""
     elem: Type
 
     def __str__(self) -> str:
@@ -131,7 +130,7 @@ class TOpt(Type):
 
 @dataclass(frozen=True)
 class TClassObj(Type):
-    """クラスそのもの（classmethod の cls）。"""
+    """The class itself (the cls of a classmethod)."""
     name: str
 
     def __str__(self) -> str:
@@ -140,7 +139,7 @@ class TClassObj(Type):
 
 @dataclass(frozen=True)
 class TIter(Type):
-    """iter(x) が返すイテレータ。位置を共有する（next や for で、続きから読む）。"""
+    """An iterator returned by iter(x). It shares its position (next and for continue from where it stopped)."""
     elem: Type
 
     def __str__(self) -> str:
@@ -149,11 +148,10 @@ class TIter(Type):
 
 @dataclass(frozen=True)
 class TUnion(Type):
-    """型の違う値のどれかを取り得る値（arms: 取り得る型。平坦で、重複がなく、決まった順に並ぶ。2 つ以上）。
+    """A value that may be any of several types (arms: the possible types, flattened, deduplicated, and ordered; at least two).
 
-    list と int、str と list など、1 つの変数が、実行中に、型の違う値を持つ場合。C++ では、タグつきの値（rt::UnionValue）で、
-    使うときに、arm（取り得る型）ごとに、静的に型付けした処理へ振り分ける。list などの arm は、参照を持つので、共有は保たれる。
-    """
+    For a variable that can hold values of different types at runtime, such as list and int, or str and list. In C++ this is a tagged value (rt::UnionValue),
+    dispatched to statically typed code per arm when used. Arms such as list hold references, so sharing is preserved."""
     arms: tuple[Type, ...]
 
     def __str__(self) -> str:
@@ -161,7 +159,7 @@ class TUnion(Type):
 
 
 def union_of(*types: Type) -> Type:
-    """型の和。ユニオン型は、arm に分けて、重複を除き、決まった順（型の名前）に並べる。arm が 1 つなら、その型。"""
+    """Union of types. Union types are split into arms, deduplicated, and ordered by type name. One arm means that type."""
     arms: list[Type] = []
     for t in types:
         for a in (t.arms if isinstance(t, TUnion) else (t,)):
@@ -172,8 +170,8 @@ def union_of(*types: Type) -> Type:
 
 
 def union_merge(a: Type, b: Type) -> Type:
-    """型の和。足す型が、既存の arm にちょうど合成できる（結果が、どちらかの型と同じで、int から float への変換を伴わない）なら、
-    その arm と併合する（`list[int]` と `list[未決定]` は、`list[int]` 1 つ）。"""
+    """Union of types. If the added type merges exactly into an existing arm (the result equals one of the types, with no int-to-float conversion),
+    merge it into that arm (`list[int]` and `list[not decided]` become one `list[int]`)."""
     arms: list[Type] = []
     nullable = False
     def alternatives(t: Type):
@@ -216,7 +214,7 @@ class TDeque(Type):
 
 
 class FuncRef:
-    """値として扱う関数の 1 つ（def で定義した関数、lambda、組み込み関数）。式の構文木と、その式がある範囲で区別する。"""
+    """One of the functions used as a value (a def function, lambda, or builtin), distinguished by its expression and scope."""
 
     def __init__(self, node, scope):
         self.node = node
@@ -239,12 +237,12 @@ class BoundFuncRef:
 
 @dataclass(frozen=True)
 class TFunc(Type):
-    """関数の値。refs は、この型の値になり得る関数の集まり（呼び出すときは、すべての候補を型付けする）。
-    params と ret は、呼び出される引数の型と、戻り値の型（C++ では std::function<ret(params...)>）。
-    params が None のときは、引数の個数がまだ決まっていない（組み込み関数など）。"""
+    """A function value. refs is the set of functions this value may be; all candidates are typed when called.
+    params and ret are the argument types and return type (in C++, std::function<ret(params...)>).
+    params is None while the arity is still unknown (e.g. builtins)."""
     refs: frozenset
     params: tuple | None = None
-    ret: Type = None  # type: ignore[assignment]  # __post_init__ で BOTTOM にする
+    ret: Type = None  # type: ignore[assignment]  # __post_init__ sets this to BOTTOM
 
     def __post_init__(self) -> None:
         if self.ret is None:
@@ -255,17 +253,17 @@ class TFunc(Type):
         return f"function[({ps}) -> {self.ret}]"
 
 
-BOTTOM = TPrim("<未決定>")
+BOTTOM = TPrim("<not decided>")
 INT = TPrim("int")
 FLOAT = TPrim("float")
 BOOL = TPrim("bool")
 STR = TPrim("str")
 NONE = TPrim("None")
 CLASS_REF = TOpaque("class reference", "rt::ClassRef")
-EXC = TPrim("Exception")  # 例外のインスタンス（C++ では rt::PyException。`except E as e` の e など）
-BYTES = TPrim("bytes")  # bytes（C++ では rt::Bytes。std::string を継承し、添字と反復は int、repr は b'...'）
-FRACTION = TPrim("Fraction")  # fractions.Fraction（C++ では rt::Fraction。分子と分母は 64 ビット）
-SCALAR_TYPES = (INT, FLOAT, BOOL, STR)  # スカラーの食い違いも、ユニオン型（arm がスカラー）にまとめる
+EXC = TPrim("Exception")  # an exception instance (in C++, rt::PyException; e.g. e in `except E as e`)
+BYTES = TPrim("bytes")  # bytes (in C++, rt::Bytes; inherits std::string; indexing and iteration yield int, repr is b'...')
+FRACTION = TPrim("Fraction")  # fractions.Fraction (in C++, rt::Fraction; numerator and denominator are 64-bit)
+SCALAR_TYPES = (INT, FLOAT, BOOL, STR)  # scalar mismatches are also combined into a union (scalar arms)
 
 
 def scalar_union() -> "TUnion":
@@ -273,7 +271,7 @@ def scalar_union() -> "TUnion":
 
 
 def scalar_arms(t: Type) -> tuple[Type, ...] | None:
-    """スカラー（int、float、bool、str）か、arm がスカラーだけのユニオン型の、arm。それ以外は None。"""
+    """The arms of a scalar (int, float, bool, str) or of a union whose arms are all scalars; otherwise None."""
     if t in SCALAR_TYPES:
         return (t,)
     if isinstance(t, TUnion) and all(a in SCALAR_TYPES for a in t.arms):
@@ -281,13 +279,13 @@ def scalar_arms(t: Type) -> tuple[Type, ...] | None:
     return None
 
 
-# クラスの継承関係（クラス名 -> 基底クラスの名前。基底がなければ None）。Infer が、クラスを集めるときに登録する。
-# 変換は、1 つのスレッドの中で完結する（テスト実行器は、複数のスレッドで同時に変換する）ので、スレッドごとに持つ
+# Class inheritance (class name -> base class name, or None). Infer registers classes here.
+# Compilation is confined to one thread (the test runner transpiles with several threads), so this is thread-local.
 _class_state = threading.local()
 
 
 class _ClassBase:
-    """スレッドごとの、クラスの継承関係の表への窓口（CLASS_BASE[名前] = 基底、CLASS_BASE.clear()）。"""
+    """Thread-local accessor for the class inheritance table (CLASS_BASE[name] = base, CLASS_BASE.clear())."""
 
     @staticmethod
     def _table() -> dict[str, str | None]:
@@ -312,7 +310,7 @@ CLASS_BASE = _ClassBase()
 
 
 def class_chain(name: str) -> list[str]:
-    """クラス名から、基底クラスをたどった並び（自分が先頭）。"""
+    """The chain of base classes from a class name (the class itself first)."""
     out = [name]
     while CLASS_BASE.get(out[-1]) is not None:
         out.append(CLASS_BASE[out[-1]])  # type: ignore[arg-type]
@@ -324,29 +322,29 @@ def is_subclass(name: str, base: str) -> bool:
 
 
 def common_base(a: str, b: str) -> str | None:
-    """2 つのクラスの、共通の基底クラスのうち、最も近いもの。なければ None。"""
+    """The nearest common base class of two classes, or None."""
     chain_b = set(class_chain(b))
     return next((c for c in class_chain(a) if c in chain_b), None)
 
 
 class JoinError(Exception):
     def __init__(self, a: Type, b: Type):
-        super().__init__(f"{a} と {b}")
+        super().__init__(f"{a} and {b}")
         self.a = a
         self.b = b
 
 
-# 要素の型を 1 つ持つ型（フィールド elem）。作り直しは、replace(t, elem=...) で行う（kind や型コードなど、ほかのフィールドと型そのものを保つ）
+# A type with one element type (field elem). Rebuild with replace(t, elem=...) to keep other fields and the kind (e.g. typecode).
 ELEM_TYPES = (TList, TSet, TDeque, TQueue, TVTuple, TIter)
 
 
 def is_shared_ref(t: Type) -> bool:
-    """代入や引数で、実体を共有する（参照として渡る）コンテナの型か。要素の型が広がったら、渡し元にも戻す対象（refine）。"""
+    """A container type passed by reference, so assignment and arguments share the value; widening its element type refines the source (refine)."""
     return isinstance(t, (TList, TDict, TSet, TDeque, TQueue))
 
 
 def is_unhashable(t: Type) -> bool:
-    """dict のキーや set の要素にできない型か（Python では TypeError）。Queue は、ハッシュできる。"""
+    """A type that cannot be a dict key or set element (TypeError in Python). Queue values are hashable."""
     if isinstance(t, (TList, TDict, TDeque)) or (isinstance(t, TSet) and not isinstance(t, TFrozenSet)):
         return True
     if isinstance(t, TVTuple):
@@ -357,7 +355,7 @@ def is_unhashable(t: Type) -> bool:
 
 
 def is_complete(t: Type) -> bool:
-    """型の中に BOTTOM を含まないか。"""
+    """Whether the type contains no BOTTOM anywhere."""
     if t == BOTTOM:
         return False
     if isinstance(t, ELEM_TYPES):
@@ -376,11 +374,10 @@ def is_complete(t: Type) -> bool:
 
 
 def fill_default(t: Type, top: bool = True) -> Type | None:
-    """コンテナの中の「未決定」を int で埋める。埋められなければ None。
+    """Fill undecided positions inside containers with int. Return None if impossible.
 
-    要素が一度も観測されない空のコンテナは、要素の型が何であっても動作が変わらないため、
-    任意の型（int）に決めてよい。コンテナの外にある未決定（値が一度も代入されない変数など）は埋めない。
-    """
+    An empty container whose elements are never observed behaves the same for any element type, so
+    any type (int) is acceptable. Undecided positions outside containers (e.g. a variable never assigned) are not filled."""
     if t == BOTTOM:
         return None if top else INT
     if isinstance(t, ELEM_TYPES):
@@ -393,13 +390,13 @@ def fill_default(t: Type, top: bool = True) -> Type | None:
         k, v = fill_default(t.key, False), fill_default(t.val, False)
         return None if k is None or v is None else TDict(k, v, t.kind)
     if isinstance(t, TTuple):
-        es = [fill_default(e, True) for e in t.elems]  # タプルの要素は、コンテナの外と同じ扱い
+        es = [fill_default(e, True) for e in t.elems]  # tuple elements are treated like values outside containers
         return None if any(e is None for e in es) else TTuple(tuple(es))
     if isinstance(t, TUnion):
         arms = [fill_default(a, False) for a in t.arms]
         return None if any(a is None for a in arms) else union_of(*arms)  # type: ignore[arg-type]
     if isinstance(t, TFunc):
-        # 呼ばれない関数の値は、引数と戻り値の型が観測されない。値を使わないので、何でもよい（int と仮定する）
+        # An uncalled function value never has its arguments or return type observed. Since it is never used, any type works (assume int).
         if t.params is None:
             return None
         ps = [fill_default(p, False) for p in t.params]
@@ -417,7 +414,7 @@ def is_numeric(t: Type) -> bool:
 
 
 def opt_of(t: Type) -> Type:
-    """t の値に None も加えた型。"""
+    """The type of t plus None."""
     if isinstance(t, TClass):
         return replace(t, nullable=True)
     if t in (NONE, BOTTOM) or isinstance(t, (TOpt, TClassObj)):
@@ -426,15 +423,14 @@ def opt_of(t: Type) -> Type:
 
 
 def unopt(t: Type) -> Type:
-    """Optional の値を、None でないものとして使うときの型。"""
+    """The type of an Optional value used as a non-None value."""
     return t.inner if isinstance(t, TOpt) else t
 
 
 def fill_holes(t: Type, ann: Type | None) -> Type:
-    """推論した型 t の、未決定の位置（BOTTOM、None だけの型）だけを、注釈の型 ann で補う。
+    """Fill only the undecided positions of inferred type t (BOTTOM or a None-only type) with the annotation type ann.
 
-    推論が決めた型は、注釈で変えない（Python は注釈を実行時に検査しないので、注釈は間違っていてもよい）。
-    """
+    Types decided by inference are not changed by annotations (Python does not check annotations at runtime, so annotations may be wrong)."""
     if ann is None or t == ann:
         return t
     if t == BOTTOM:
@@ -444,7 +440,7 @@ def fill_holes(t: Type, ann: Type | None) -> Type:
     if isinstance(t, TOpt):
         return TOpt(fill_holes(t.inner, unopt(ann)))
     if isinstance(t, ELEM_TYPES) and isinstance(ann, type(t)) and getattr(t, "kind", None) == getattr(ann, "kind", None):
-        return replace(t, elem=fill_holes(t.elem, ann.elem))  # TQueue は、種類（kind）が同じときだけ
+        return replace(t, elem=fill_holes(t.elem, ann.elem))  # TQueue only when the kind matches
     if isinstance(t, TDict) and isinstance(ann, TDict):
         return TDict(fill_holes(t.key, ann.key), fill_holes(t.val, ann.val), t.kind)
     if isinstance(t, TTuple) and isinstance(ann, TTuple) and len(t.elems) == len(ann.elems):
@@ -453,17 +449,16 @@ def fill_holes(t: Type, ann: Type | None) -> Type:
 
 
 def value_type(t: Type) -> Type:
-    """値そのものを使う（計算、添字、メソッドの呼び出しなど）ときの型。
+    """The type when the value itself is used (arithmetic, indexing, method calls, ...).
 
-    Optional は中身の型にする。None だけの型は、型の合成の途中では、あとで値の型に広がり得るので、未決定とみなす
-    （最後まで None のままなら、その値を使う式は実行時に TypeError になるが、変換はまだ対応していない）。
-    """
+    Optional becomes its inner type. A None-only type may widen to a value type during composition, so it is treated as undecided
+    (if it remains None, using the value would raise TypeError at runtime, which is not supported yet)."""
     t = unopt(t)
     return BOTTOM if t == NONE else t
 
 
 def join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: bool = False, union: bool = False) -> Type:
-    """2 つの型を 1 つにまとめる（詳細は _join）。union が真のときは、まとめられなければ、ユニオン型（型の違う値のどれか）にする。"""
+    """Combine two types into one (see _join). If union is true, use a union when they cannot be combined (any of several value types)."""
     if not union:
         return _join(a, b, on_lossy, scalars, elem_union)
     try:
@@ -476,7 +471,7 @@ MAX_TYPE_DEPTH = 24
 
 
 def type_depth(t: Type, limit: int = MAX_TYPE_DEPTH) -> int:
-    """型の入れ子の深さ（list[list[int]] は 3）。limit を超えるところは、数えずに打ち切る（その場合、limit より大きい値を返す）。"""
+    """Nesting depth of a type (list[list[int]] is 3). Values beyond limit are not counted, and a value greater than limit is returned."""
     if limit < 0:
         return 1
     best = 0
@@ -491,10 +486,10 @@ def type_depth(t: Type, limit: int = MAX_TYPE_DEPTH) -> int:
 
 
 def join_elem(a: Type, b: Type, on_lossy=None, elem_union: bool = False, hashed: bool = False) -> Type:
-    """コンテナの要素の型を合成する。int と float は、float にそろえずに、ユニオン型にする
-    （要素ごとに、値が int か float かが決まる: `[inf, 0]` の 0 は、int のまま出力される）。
-    ユニオン型にするのは elem_union が真のときだけ。偽のときは、JoinError（呼び出し側が elem_union で、もう一度合成する）。
-    set の要素と dict のキー（hashed）は、`1 == 1.0` で同じ要素になるので、float にそろえる（ユニオン型にしない）。"""
+    """Combine container element types. int and float are not unified to float but kept as a union
+    (each element keeps whether the value is int or float: 0 in `[inf, 0]` is printed as int).
+    A union is used only when elem_union is true; otherwise JoinError is raised and the caller retries with elem_union.
+    Set elements and dict keys (hashed) unify to float because `1 == 1.0` makes them the same element (no union)."""
     if {a, b} == {INT, FLOAT} and not hashed:
         if not elem_union:
             raise JoinError(a, b)
@@ -503,40 +498,38 @@ def join_elem(a: Type, b: Type, on_lossy=None, elem_union: bool = False, hashed:
 
 
 def _join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: bool = False) -> Type:
-    """2 つの型を 1 つにまとめる。まとめられなければ JoinError。
+    """Combine two types into one, or raise JoinError.
 
-    int と float は float にまとめる。このとき on_lossy が呼ばれる
-    （int の値が float として出力され、Python と表示が変わる場合があるため）。
-    scalars が真のとき、int、float、bool、str の食い違いは、ユニオン型（arm がスカラー）にまとめる。
-    コンテナの要素の型を合成するときは、elem_union にする（既定は偽: list[int] の値を、list[ユニオン型] の変数へは、参照のまま渡せないため）。
-    elem_union が真のときは、要素の型の食い違いも、ユニオン型にまとめる（`list[int]` と `list[str]` は `list[union[int | str]]`）。
-    変数などの型の更新で、合成できなかったときだけ、この指定で、もう一度合成する（`Infer.widen`）。
-    union が真のときは、合成できない 2 つの型を、ユニオン型（型の違う値のどれか）にする（要素には広げない: 値そのものの型の和）。
-    """
+    int and float combine to float; on_lossy is called because an int value printed as float may differ from Python.
+    If scalars is true, mismatched int, float, bool, and str are combined into a union (scalar arms).
+    Container element types use elem_union (default false: a list[int] value cannot be passed by reference to a list[union] variable).
+    With elem_union, mismatched element types are also combined into a union (`list[int]` and `list[str]` become `list[union[int | str]]`).
+    When updating a variable type fails, Infer.widen retries with this option.
+    If union is true, two incompatible types become a union (any of several value types; not widened into elements)."""
     if a == b:
         return a
     if a == BOTTOM:
         return b
     if b == BOTTOM:
         return a
-    if a == NONE:  # None との合成: クラスの値は、None（空の参照）も取り得る。それ以外は Optional にする
+    if a == NONE:  # with None: a class value may also be None (an empty reference); otherwise it becomes Optional
         return opt_of(b)
     if b == NONE:
         return opt_of(a)
     if isinstance(a, TOpt) or isinstance(b, TOpt):
         return opt_of(_join(unopt(a), unopt(b), on_lossy, scalars, elem_union))
-    if isinstance(a, TUnion) or isinstance(b, TUnion):  # ユニオン型: 片方の arm なら、そのユニオン。それ以外は、union が真のときだけ、arm を足す
+    if isinstance(a, TUnion) or isinstance(b, TUnion):  # union: an arm keeps the union; otherwise add arms only when union is true
         u = union_merge(a, b)
         if u == a or u == b:
             return u
         if scalars and scalar_arms(a) is not None and scalar_arms(b) is not None:
-            return u  # スカラーだけのユニオン型に、スカラーを足す
+            return u  # add a scalar to a scalar-only union
         raise JoinError(a, b)
-    if isinstance(a, TArray) or isinstance(b, TArray):  # array は、同じ型コードの array とだけ合成できる（list とは別の型）
+    if isinstance(a, TArray) or isinstance(b, TArray):  # arrays combine only with arrays of the same typecode (a distinct type from list)
         if isinstance(a, TArray) and isinstance(b, TArray) and a.code == b.code:
-            return TArray(join(a.elem, b.elem, on_lossy, False), a.code)  # array の要素の型は、型コードで決まる
+            return TArray(join(a.elem, b.elem, on_lossy, False), a.code)  # array element type is fixed by the typecode
         raise JoinError(a, b)
-    if isinstance(a, TQueue) or isinstance(b, TQueue):  # 同じ種類の Queue どうしだけ合成できる
+    if isinstance(a, TQueue) or isinstance(b, TQueue):  # only queues of the same kind combine
         if isinstance(a, TQueue) and isinstance(b, TQueue) and a.kind == b.kind:
             return TQueue(join_elem(a.elem, b.elem, on_lossy, elem_union), a.kind)
         raise JoinError(a, b)
@@ -548,18 +541,18 @@ def _join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: boo
                 ea, eb = unopt(a.elem), unopt(b.elem)
                 if all(isinstance(x, (TList, TTuple, TVTuple, TDict, TSet, TDeque, TClass, TUnion)) or x in (INT, FLOAT, BOOL, STR, BYTES)
                        for x in (ea, eb)) and a.elem != BOTTOM and b.elem != BOTTOM:
-                    return replace(a, elem=union_merge(a.elem, b.elem))  # 要素の型が食い違う（list[int] と int など）: 要素をユニオン型にする
+                    return replace(a, elem=union_merge(a.elem, b.elem))  # mismatched element types (e.g. list[int] and int): union the elements
                 raise
         return replace(a, elem=join_elem(a.elem, b.elem, on_lossy, elem_union, isinstance(a, TSet)))
     if isinstance(a, TDict) and isinstance(b, TDict):
         if a.kind and b.kind and a.kind != b.kind:
             raise JoinError(a, b)
-        # 種類が片方だけ決まっている場合（値の型の補完で作られた普通の dict との合成）は、決まっている種類にそろえる
+        # When only one side has a kind (combining with a plain dict created by type completion), use the known kind
         return TDict(join_elem(a.key, b.key, on_lossy, elem_union, True), join_elem(a.val, b.val, on_lossy, elem_union), a.kind or b.kind)
     if isinstance(a, TTuple) and isinstance(b, TTuple) and len(a.elems) == len(b.elems):
         return TTuple(tuple(join(x, y, on_lossy, scalars, elem_union) for x, y in zip(a.elems, b.elems)))
     if elem_union and isinstance(a, (TTuple, TVTuple)) and isinstance(b, (TTuple, TVTuple)):
-        # 長さの違う tuple は、要素の型をそろえた、長さが実行時に決まる tuple（tuple[T, ...]）にまとめる
+        # Tuples of different lengths combine into a runtime-length tuple with a uniform element type (tuple[T, ...])
         elem: Type = BOTTOM
         for x in (*(a.elems if isinstance(a, TTuple) else (a.elem,)), *(b.elems if isinstance(b, TTuple) else (b.elem,))):
             elem = join(elem, x, on_lossy, True, True)
@@ -577,8 +570,8 @@ def _join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: boo
             on_lossy()
         return FLOAT
     if {a, b} <= {INT, BOOL, FRACTION} and FRACTION in (a, b):
-        return FRACTION  # int と Fraction が混在する変数は、Fraction にそろえる（int の値も、Fraction として扱う）
-    if isinstance(a, TClass) and isinstance(b, TClass):  # 継承関係のあるクラスは、共通の基底クラスにまとめる
+        return FRACTION  # a variable mixing int and Fraction becomes Fraction (int values are treated as Fraction)
+    if isinstance(a, TClass) and isinstance(b, TClass):  # related classes combine into their nearest common base class
         c = common_base(a.name, b.name)
         if c is not None:
             return TClass(c, a.nullable or b.nullable)
@@ -588,7 +581,7 @@ def _join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: boo
 
 
 def ctype(t: Type) -> str:
-    """型に対応する C++ の型名。"""
+    """The C++ type name for a type."""
     if isinstance(t, TOpaque):
         return t.cpp
     if t == INT:
@@ -634,14 +627,13 @@ def ctype(t: Type) -> str:
     if isinstance(t, TFunc):
         ret = "void" if t.ret == NONE else ctype(t.ret)
         return f"std::function<{ret}({', '.join(ctype(p) for p in (t.params or ()))})>"
-    raise ValueError(f"C++ の型にできない型: {t}")
+    raise ValueError(f"type cannot be converted to C++: {t}")
 
 
 def eq_family(t: Type) -> str | None:
-    """== で、同じ家族の値としか等しくならない型の、家族の名前。決められない型は None。
+    """The family name for types that compare equal with == only within the same family; None if undecidable.
 
-    数値（int、float、bool）は、互いに等しくなりうる。list と tuple、str と bytes などは、別の家族で、== は常に False になる。
-    """
+    Numbers (int, float, bool) may equal each other. list and tuple, or str and bytes, are different families and == is always False."""
     if t in (INT, FLOAT, BOOL):
         return "number"
     if t == NONE:
@@ -661,5 +653,5 @@ def eq_family(t: Type) -> str | None:
     return None
 
 
-SCALAR_UNION = scalar_union()  # bool | float | int | str（C++ では rt::ScalarUnion）
-EXC_ARG = TOpt(SCALAR_UNION)  # 例外の引数 e.args[i]: None か、数、str（C++ では rt::ExcArg）
+SCALAR_UNION = scalar_union()  # bool | float | int | str (rt::ScalarUnion in C++)
+EXC_ARG = TOpt(SCALAR_UNION)  # e.args[i] of an exception: None, a number, or str (rt::ExcArg in C++)

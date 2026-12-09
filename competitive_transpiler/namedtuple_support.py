@@ -1,11 +1,12 @@
-"""`NamedTuple` と `namedtuple` を、フィールドから生成したメソッドを持つ、普通のクラスに書き換える（AST の書き換え）。
+"""Rewrite `NamedTuple` and `namedtuple` into ordinary classes with methods generated from fields (an AST rewrite).
 
     class Item(NamedTuple): name: str; qty: int = 1       Item = namedtuple("Item", "name qty", defaults=[1])
     Item = NamedTuple("Item", [("name", str), ("qty", int)])
 
-生成するもの: `__init__`、`__repr__`、`__eq__`、`__lt__` など、`__hash__`、`__len__`、`__getitem__`、`__iter__`。
-フィールドの一覧は、`PassFacts.nt_fields` に入れて、あとの処理へ渡す。変換器は、これを使って、`a, b = p` の展開と、定数の添字
-（`p[0]`）を、フィールドの型のまま扱う。普通の tuple との比較、`_replace`、`_asdict` は、未対応。
+Generated: `__init__`, `__repr__`, `__eq__`, `__lt__`, etc., `__hash__`, `__len__`, `__getitem__`, and `__iter__`.
+The field list goes into `PassFacts.nt_fields` for later stages. The transpiler uses it to unpack `a, b = p` and to
+handle constant indexing (`p[0]`) with the field types. Comparison with a normal tuple, `_replace`, and `_asdict`
+are not supported.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ def is_named(e: ast.expr, name: str, names: set[str], modules: set[str]) -> bool
 
 
 def build(name: str, fields: list[tuple[str, str | None, str | None]], extra: list[ast.stmt], lineno: int) -> ast.ClassDef:
-    """fields は (名前, 注釈のソース, 既定値のソース) の並び。"""
+    """fields is a sequence of (name, annotation source, default source)."""
     params = ["self"] + [f"{n}{': ' + a if a else ''}{' = ' + d if d else ''}" for n, a, d in fields]
     init = "\n        ".join([f"self.{n} = {n}" for n, _, _ in fields] or ["pass"])
     key = "".join(f"self.{n}, " for n, _, _ in fields)
@@ -50,7 +51,7 @@ def build(name: str, fields: list[tuple[str, str | None, str | None]], extra: li
 
 
 def split_names(spec: ast.expr) -> list[str] | None:
-    """namedtuple の第 2 引数（"a b"、"a, b"、["a", "b"]）から、フィールド名の並び。"""
+    """Field names from namedtuple's second argument ("a b", "a, b", or ["a", "b"])."""
     if isinstance(spec, ast.Constant) and isinstance(spec.value, str):
         return spec.value.replace(",", " ").split()
     if isinstance(spec, (ast.List, ast.Tuple)) and all(isinstance(e, ast.Constant) and isinstance(e.value, str)
@@ -61,9 +62,9 @@ def split_names(spec: ast.expr) -> list[str] | None:
 
 def desugar_namedtuples(tree: ast.Module, facts: PassFacts | None = None) -> ast.Module:
     facts = facts or PassFacts()
-    nt_names: set[str] = set()  # NamedTuple（typing）の名前
-    plain_names: set[str] = set()  # namedtuple（collections）の名前
-    modules: set[str] = set()  # typing、collections を import した名前
+    nt_names: set[str] = set()  # names of NamedTuple (typing)
+    plain_names: set[str] = set()  # names of namedtuple (collections)
+    modules: set[str] = set()  # names imported for typing and collections
     mod_of: dict[str, str] = {}
     for s in tree.body:
         if isinstance(s, ast.ImportFrom) and not s.level:

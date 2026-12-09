@@ -15,7 +15,7 @@ TARGETS = {"prec": "__dec_set_prec", "rounding": "__dec_set_rounding",
 
 
 def getcontext_names(tree: ast.Module) -> tuple[set[str], set[str]]:
-    """(getcontext を指す名前, decimal モジュールを指す名前)。"""
+    """(The name referring to getcontext, the name referring to the decimal module)."""
     funcs: set[str] = set()
     mods: set[str] = set()
     for s in ast.walk(tree):
@@ -89,7 +89,7 @@ def rewrite_decimal_context(tree: ast.Module) -> ast.Module:
     used_names.update(n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
     tree = SetContext(funcs, mods, used_names).visit(tree)
     used = name_loads(tree.body)
-    for node in ast.walk(tree):  # 関数の中の import も、同じように扱う
+    for node in ast.walk(tree):  # imports inside functions are handled the same way
         body = getattr(node, "body", None)
         if not isinstance(body, list):
             continue

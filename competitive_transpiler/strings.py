@@ -1,7 +1,7 @@
-"""str のメソッド、str.format、`%` による書式の、型推論とコード生成。
+"""Type inference and code generation for str methods, str.format, and `%` formatting.
 
-メソッドは、引数の個数と種類、戻り値の型の表（STR_SPECS）で検査する。書式文字列は、文字列リテラルの
-ときだけ対応し、変換時に分解して、f 文字列と同じ rt::Format の呼び出しに直す。
+Methods are checked against a table of argument counts, kinds, and result types (STR_SPECS). Format strings are
+supported only as literals; they are parsed at transpile time and lowered to the same rt::Format calls as f-strings.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from .errors import CompileError
 from .libs import LIBS
 from .types import BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TIter, TList, TOpt, TTuple, TUnion, TVTuple, Type, is_intlike, scalar_arms, unopt
 
-# 引数の種類: s = str、i = int、oi = int か None、ns = str か None、S = str か str の tuple、b = bool
+# Argument kinds: s = str, i = int, oi = int or None, ns = str or None, S = str or a tuple of str, b = bool
 STR_LIST = TList(STR)
 PARTS = TTuple((STR, STR, STR))
-# 名前 -> (最小の引数数, 最大の引数数, 引数の種類, 戻り値の型, 省略した引数の C++ での既定値)
+# name -> (minimum args, maximum args, argument kinds, return type, C++ default for omitted args)
 STR_SPECS: dict[str, tuple] = {
     "count": (1, 3, ("s", "oi", "oi"), INT, ("", "std::nullopt", "std::nullopt")),
     "find": (1, 3, ("s", "oi", "oi"), INT, ("", "std::nullopt", "std::nullopt")),
@@ -46,7 +46,7 @@ for _n in ("upper", "lower", "capitalize", "title", "swapcase", "casefold"):
     STR_SPECS[_n] = (0, 0, (), STR, ())
 for _n in ("isalpha", "isalnum", "isascii", "isdecimal", "isdigit", "islower", "isnumeric", "isspace", "isupper"):
     STR_SPECS[_n] = (0, 0, (), BOOL, ())
-# キーワード引数を受け付けるメソッド: 名前 -> 位置の順に並べたキーワード名
+# Methods that accept keyword arguments: name -> keyword names in positional order
 STR_KEYWORDS = {"split": ("sep", "maxsplit"), "rsplit": ("sep", "maxsplit"), "splitlines": ("keepends",)}
 
 RUNTIME_FUNCS = {
@@ -64,27 +64,27 @@ def is_none(e: ast.expr) -> bool:
 
 
 class FormatPlan:
-    """書式文字列を分解した結果。items は、('lit', 文字列) か、('arg', 引数の番号, 変換, 書式指定)。"""
+    """The parsed format string. items is ('lit', string) or ('arg', argument index, conversion, format spec)."""
 
     def __init__(self, items: list, args: list[ast.expr], star_types: list[Type] | None = None,
                  star_list: bool = False, star_tuple: bool = False) -> None:
         self.items = items
-        self.args = args  # 評価する順の引数（式、または（式, 型）の組）
-        self.star_types = star_types  # `format(*t)` のとき: 位置引数の型
-        self.star_list = star_list  # `format(*t)` の t を、先に AsList するか
-        self.star_tuple = star_tuple  # `format(*t)` の t が、固定長の tuple か
+        self.args = args  # arguments in evaluation order (expressions, or (expression, type) pairs)
+        self.star_types = star_types  # for `format(*t)`: positional argument types
+        self.star_list = star_list  # for `format(*t)`: whether t is passed through AsList first
+        self.star_tuple = star_tuple  # for `format(*t)`: whether t is a fixed-length tuple
 
 
 class StrInfer:
-    """Infer に混ぜる、str のメソッドと書式の型推論。"""
+    """str method and format type inference mixed into Infer."""
 
-    # ------------------------------------------------------------ メソッド
+    # ------------------------------------------------------------ methods
     def str_method(self, e: ast.Call, scope, name: str) -> Type:
         f = e.func
         a = e.args
-        if name == "encode":  # 文字列を bytes にする（エンコーディングは、UTF-8 のみ。ASCII 以外は、バイト列のまま）
+        if name == "encode":  # str to bytes (UTF-8 only; non-ASCII is kept as raw bytes)
             if len(a) > 2 or e.keywords:
-                raise CompileError("encode の引数は 0〜2 個の位置引数です", e.lineno)
+                raise CompileError("encode takes 0 to 2 positional arguments", e.lineno)
             for x in a:
                 self.ty(x, scope)
             return BYTES
@@ -92,32 +92,32 @@ class StrInfer:
             return self.str_format(e, scope)
         if name == "join":
             if e.keywords:
-                raise CompileError("str.join のキーワード引数は未対応です", e.lineno)
+                raise CompileError("str.join does not support keyword arguments", e.lineno)
             self.args_exact(e, 1, "join")
             t = self.ty(a[0], scope)
-            if isinstance(t, TList) and isinstance(t.elem, TUnion) and STR in t.elem.arms:  # ユニオン型の要素の list: 要素を str として読む（実行時に検査して取り出す）
+            if isinstance(t, TList) and isinstance(t.elem, TUnion) and STR in t.elem.arms:  # list of union elements: read elements as str (checked and extracted at runtime)
                 t = self.narrow_union(a[0], t, t, TList(STR), "join")
             lv = None if t == BOTTOM else self.as_list_type(t)
             if t != BOTTOM and (lv is None or unopt(lv.elem) not in (STR, BOTTOM)):
-                raise CompileError(f"join の引数は str を要素とする list / tuple などです（{t}）", e.lineno)
+                raise CompileError(f"join expects a list, tuple, or similar containing str ({t})", e.lineno)
             return STR
         spec = STR_SPECS.get(name)
         if spec is None:
-            raise CompileError(f"str のメソッド {name} は未対応です", e.lineno)
+            raise CompileError(f"str method {name} is not supported", e.lineno)
         lo, hi, kinds, ret, _ = spec
         names = STR_KEYWORDS.get(name, ())
         pos: list[ast.expr | None] = list(a) + [None] * (hi - len(a))
         if len(a) > hi:
-            raise CompileError(f"str.{name} の引数は {lo}〜{hi} 個です", e.lineno)
+            raise CompileError(f"str.{name} takes {lo} to {hi} arguments", e.lineno)
         for k in e.keywords:
             if k.arg not in names:
-                raise CompileError(f"str.{name} のキーワード引数 {k.arg} は未対応です", e.lineno)
+                raise CompileError(f"str.{name} does not support keyword argument {k.arg}", e.lineno)
             i = names.index(k.arg)
             if i < len(a) or pos[i] is not None:
-                raise CompileError(f"str.{name} の引数 {k.arg} が二重に渡されています", e.lineno)
+                raise CompileError(f"str.{name} argument {k.arg} is passed twice", e.lineno)
             pos[i] = k.value
         if sum(1 for x in pos if x is not None) < lo or any(x is None for x in pos[:lo]):
-            raise CompileError(f"str.{name} の引数は {lo}〜{hi} 個です", e.lineno)
+            raise CompileError(f"str.{name} takes {lo} to {hi} arguments", e.lineno)
         for x, kind in zip(pos, kinds):
             if x is None:
                 continue
@@ -140,44 +140,44 @@ class StrInfer:
                  or (isinstance(t, TVTuple) and t.elem == STR),
         }[kind]
         if not ok:
-            want = {"s": "str", "i": "int", "oi": "int または None", "ns": "str または None", "b": "bool",
-                    "S": "str、または str の tuple"}[kind]
-            raise CompileError(f"str.{name} の引数は {want} です（{t}）", getattr(x, "lineno", None))
+            want = {"s": "str", "i": "int", "oi": "int or None", "ns": "str or None", "b": "bool",
+                    "S": "str or a tuple of str"}[kind]
+            raise CompileError(f"str.{name} expects {want} ({t})", getattr(x, "lineno", None))
 
     # ------------------------------------------------------------ str.format
     def str_format(self, e: ast.Call, scope) -> Type:
         f = e.func
         assert isinstance(f, ast.Attribute)
         if not (isinstance(f.value, ast.Constant) and isinstance(f.value.value, str)):
-            raise CompileError("str.format は、書式文字列が文字列リテラルの形のみ対応しています", e.lineno)
+            raise CompileError("str.format is supported only when the format string is a string literal", e.lineno)
         if any(k.arg is None for k in e.keywords):
-            raise CompileError("** による展開は未対応です", e.lineno)
+            raise CompileError("** expansion is not supported", e.lineno)
         try:
             parsed = list(string.Formatter().parse(f.value.value))
         except ValueError as ex:
-            raise CompileError(f"書式文字列が不正です: {ex}", e.lineno)
+            raise CompileError(f"invalid format string: {ex}", e.lineno)
         star: ast.expr | None = None
         star_types: list[Type] = []
         star_list = False
         star_tuple = False
         if any(isinstance(x, ast.Starred) for x in e.args):
             if e.keywords:
-                raise CompileError("str.format の星付き引数とキーワード引数の併用は未対応です", e.lineno)
+                raise CompileError("str.format cannot combine starred and keyword arguments", e.lineno)
             if len(e.args) != 1 or not isinstance(e.args[0], ast.Starred):
-                raise CompileError("str.format の星付き引数は、1 個だけ渡す形のみ対応しています", e.lineno)
+                raise CompileError("str.format supports exactly one starred argument", e.lineno)
             star = e.args[0].value
             need = self.format_positional_count(parsed, e)
             st = self.tyv(star, scope)
             if isinstance(st, TTuple):
                 if need > len(st.elems):
-                    raise CompileError(f"書式文字列の {{}} の数 {need} が、tuple の要素数 {len(st.elems)} を超えています",
+                    raise CompileError(f"the format string has {need} {{}} fields but the tuple has only {len(st.elems)} elements",
                                        e.lineno)
                 star_types = list(st.elems[:need])
                 star_tuple = True
             elif st != BOTTOM:
                 lv = self.as_list_type(st)
                 if lv is None:
-                    raise CompileError(f"str.format の *{st} は未対応です", e.lineno)
+                    raise CompileError(f"str.format does not support *{st}", e.lineno)
                 star_types = [lv.elem] * need
                 star_list = isinstance(st, TIter)
             else:
@@ -205,34 +205,34 @@ class StrInfer:
             if field is None:
                 continue
             if conv not in (None, "r", "s"):
-                raise CompileError(f"書式の変換 !{conv} は未対応です", e.lineno)
+                raise CompileError(f"format conversion !{conv} is not supported", e.lineno)
             if spec and ("{" in spec or "}" in spec):
-                raise CompileError("書式指定の中の {} は未対応です", e.lineno)
+                raise CompileError("nested {} in a format spec is not supported", e.lineno)
             if field == "":
                 if manual:
-                    raise CompileError("書式文字列で、自動の番号付きと手動の番号付きの {} を混ぜられません", e.lineno)
+                    raise CompileError("cannot mix automatic and manual field numbering in a format string", e.lineno)
                 idx = auto
                 auto += 1
                 if idx >= len(positional):
-                    raise CompileError(f"書式文字列の {{}} の数が、引数の数 {len(positional)} を超えています", e.lineno)
+                    raise CompileError(f"the format string has more {{}} fields than the {len(positional)} arguments", e.lineno)
                 arg = positional[idx]
             elif field.isdigit():
                 if auto:
-                    raise CompileError("書式文字列で、自動の番号付きと手動の番号付きの {} を混ぜられません", e.lineno)
+                    raise CompileError("cannot mix automatic and manual field numbering in a format string", e.lineno)
                 manual = True
                 if int(field) >= len(positional):
-                    raise CompileError(f"書式文字列の番号 {field} が、引数の数 {len(positional)} を超えています", e.lineno)
+                    raise CompileError(f"format field number {field} exceeds the {len(positional)} arguments", e.lineno)
                 arg = positional[int(field)]
             elif field.isidentifier():
                 if field not in named:
-                    raise CompileError(f"書式文字列の名前 {field} の引数がありません", e.lineno)
+                    raise CompileError(f"no argument named {field} in the format string", e.lineno)
                 arg = named[field]
             else:
-                raise CompileError(f"書式文字列の {{{field}}} は未対応です（属性や添字の参照）", e.lineno)
+                raise CompileError(f"format field {{{field}}} is not supported (attribute or index access)", e.lineno)
             t = types[id(arg)]
             if spec and conv is None and t not in (BOTTOM, INT, BOOL, FLOAT, STR) and t not in LIBS.formattable_types \
                     and scalar_arms(t) is None:
-                raise CompileError(f"{t} には書式指定を使えません", e.lineno)
+                raise CompileError(f"{t} cannot be used with a format spec", e.lineno)
             items.append(("arg", order.index(arg), conv, spec))
         if star is not None:
             items = [("sarg", it[1], it[2], it[3]) if it[0] == "arg" else it for it in items]
@@ -243,7 +243,7 @@ class StrInfer:
         return STR
 
     def format_positional_count(self, parsed: list, e: ast.Call) -> int:
-        """書式文字列が参照する位置引数の個数（自動番号と手動番号）。"""
+        """The number of positional arguments referenced by the format string (automatic and manual numbering)."""
         auto = 0
         manual: int | None = None
         for literal, field, spec, conv in parsed:
@@ -254,21 +254,21 @@ class StrInfer:
             elif field.isdigit():
                 manual = max(manual or 0, int(field) + 1)
         if auto and manual is not None:
-            raise CompileError("書式文字列で、自動の番号付きと手動の番号付きの {} を混ぜられません", e.lineno)
+            raise CompileError("cannot mix automatic and manual field numbering in a format string", e.lineno)
         return auto if auto else (manual or 0)
 
-    # ------------------------------------------------------------ % による書式
+    # ------------------------------------------------------------ % formatting
     PERCENT_RE = re.compile(r"%(?:\((?P<key>[^)]*)\))?(?P<flags>[-+ #0]*)(?P<width>\*|\d+)?"
                             r"(?:\.(?P<prec>\*|\d+))?[hlL]?(?P<type>[diouxXeEfFgGcrsa%])")
 
     def percent_format(self, node: ast.BinOp, scope, rt: Type) -> Type:
         fmt = node.left.value  # type: ignore[attr-defined]
         right = node.right
-        if rt == BOTTOM:  # 右辺の型が、まだ決まっていない（後の周回で決まる）
+        if rt == BOTTOM:  # the right side type is not decided yet (decided in a later iteration)
             return STR
         if isinstance(right, ast.Tuple):
             if any(isinstance(x, ast.Starred) for x in right.elts):
-                raise CompileError("% 書式の右辺の星付きの要素は未対応です", node.lineno)
+                raise CompileError("starred elements on the right side of % formatting are not supported", node.lineno)
             args: list = [("expr", x) for x in right.elts]
             types = [self.ty(x, scope) for x in right.elts]
         elif isinstance(rt, TTuple):
@@ -285,29 +285,29 @@ class StrInfer:
                 items.append(("lit", fmt[pos:m.start()].replace("%%", "%")))
             pos = m.end()
             if m.group("key") is not None:
-                raise CompileError("% 書式の %(名前)s の形は未対応です", node.lineno)
+                raise CompileError("%(name)s format is not supported", node.lineno)
             ty = m.group("type")
             if ty == "%":
                 items.append(("lit", "%"))
                 continue
             if ty == "a":
-                raise CompileError("% 書式の %a は未対応です", node.lineno)
-            star: dict[str, tuple] = {}  # 幅と精度の * は、値より前の引数（幅、精度の順）から取る
+                raise CompileError("%a format is not supported", node.lineno)
+            star: dict[str, tuple] = {}  # * width and precision come from arguments before the value (width, then precision)
             for part in ("width", "prec"):
                 if (m.group(part) or "") == "*":
                     if used >= len(args):
-                        raise CompileError("% 書式の変換の数に対して、引数が足りません（TypeError: not enough arguments）", node.lineno)
+                        raise CompileError("not enough arguments for the % format conversions (TypeError: not enough arguments)", node.lineno)
                     if types[used] not in (BOTTOM, INT, BOOL):
-                        raise CompileError(f"% 書式の * に {types[used]} は使えません（TypeError: * wants int）", node.lineno)
+                        raise CompileError(f"% format * cannot use {types[used]} (TypeError: * wants int)", node.lineno)
                     star[part] = ("arg", used)
                     used += 1
             if used >= len(args):
-                raise CompileError("% 書式の変換の数に対して、引数が足りません（TypeError: not enough arguments）", node.lineno)
+                raise CompileError("not enough arguments for the % format conversions (TypeError: not enough arguments)", node.lineno)
             t = types[used]
             if ty in "diouxXeEfFgG" and t not in (BOTTOM, INT, BOOL, FLOAT):
-                raise CompileError(f"% 書式の %{ty} に {t} は使えません（TypeError）", node.lineno)
+                raise CompileError(f"%{ty} format cannot use {t} (TypeError)", node.lineno)
             if ty == "c" and t not in (BOTTOM, INT, BOOL, STR):
-                raise CompileError(f"% 書式の %c に {t} は使えません（TypeError）", node.lineno)
+                raise CompileError(f"%c format cannot use {t} (TypeError)", node.lineno)
             items.append(("pf", used, m.group("flags"), star.get("width", m.group("width") or ""),
                           star.get("prec", m.group("prec")), ty))
             used += 1
@@ -315,16 +315,16 @@ class StrInfer:
             items.append(("lit", fmt[pos:].replace("%%", "%")))
         if used != len(args):
             raise CompileError(
-                "% 書式の変換の数に対して、引数が多すぎます（TypeError: not all arguments converted）", node.lineno)
+                "too many arguments for the % format conversions (TypeError: not all arguments converted)", node.lineno)
         self.percent_plans[id(node)] = (items, args)
         return STR
 
 
 class StrGen:
-    """CodeGen に混ぜる、str のメソッドと書式のコード生成。"""
+    """str method and format code generation mixed into CodeGen."""
 
     def str_arg_code(self, x: ast.expr, kind: str) -> str:
-        if isinstance(self.type_of(x), TOpt):  # Optional は値を取り出す（None なら TypeError）
+        if isinstance(self.type_of(x), TOpt):  # unwrap Optional (None raises TypeError)
             code = self.str_arg_code_raw(x, kind, self.unwrap(self.cg(x), "TypeError", "argument must be str, not NoneType"))
             return code
         return self.str_arg_code_raw(x, kind, None)
@@ -366,7 +366,7 @@ class StrGen:
         if n == "join":
             src = e.args[0]
             raw = self.type_of(src)
-            code = self.cg(src, None if id(src) in self.inf.union_applied else TList(STR))  # ユニオン型の要素の list は、そのまま作り、あとで str として読み取る
+            code = self.cg(src, None if id(src) in self.inf.union_applied else TList(STR))  # build a union-element list as-is; read as str later
             if isinstance(raw, TOpt):
                 code = self.unwrap(code, "TypeError", "can only join an iterable")
             lv = self.inf.as_list_type(unopt(raw))
@@ -374,7 +374,7 @@ class StrGen:
                 return self.ordered([f.value, src], [recv, code], lambda c: f"rt::JoinIter({c[0]}, {c[1]})")
             code = self.as_list_code(code, raw)
             if lv is not None and isinstance(lv.elem, TOpt):
-                code = f"rt::UnwrapList({code})"  # 要素が Optional の list は、値の list にする（None なら TypeError）
+                code = f"rt::UnwrapList({code})"  # turn a list of Optionals into a list of values (None raises TypeError)
             return self.ordered([f.value, src], [recv, code], lambda c: f"rt::Join({c[0]}, {c[1]})")
         pos, kinds = self.inf.str_args[id(e)]
         _, _, _, _, defaults = STR_SPECS[n]
@@ -407,7 +407,7 @@ class StrGen:
 
         return self.ordered([f.value] + present, [recv] + codes, build)
 
-    # ------------------------------------------------------------ 書式
+    # ------------------------------------------------------------ formatting
     def format_piece(self, code: str, t: Type, conv: str | None, spec: str) -> str:
         if spec and conv is None and isinstance(t, TOpt):
             code = self.unwrap(code, "TypeError", "unsupported format string passed to NoneType.__format__")
@@ -500,11 +500,11 @@ class StrGen:
             elif ty == "c":
                 v = f"rt::Str(rt::Chr({v}))" if t != STR else v
             elif ty in "diu":
-                if self.int_overflow == "promote":  # float は、0 に向けて、整数にする。整数は、Int のまま（巨大な値を保つ）
+                if self.int_overflow == "promote":  # float truncates toward zero; int stays Int (preserving huge values)
                     v = f"rt::ToInt({v})" if t == FLOAT else f"((rt::Int)({v}))"
                 else:
                     v = f"((int64_t)({v}))"
-            if isinstance(width, tuple) or isinstance(prec, tuple):  # 幅か精度が、実行時に決まる
+            if isinstance(width, tuple) or isinstance(prec, tuple):  # width or precision is decided at runtime
                 wcode = f"static_cast<int64_t>({names[width[1]]})" if isinstance(width, tuple) else (width or "0")
                 pcode = f"static_cast<int64_t>({names[prec[1]]})" if isinstance(prec, tuple) else (prec or "0")
                 wgiven = "true" if (isinstance(width, tuple) or width) else "false"

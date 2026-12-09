@@ -1,22 +1,23 @@
-"""変数の分割（def-use の web）。
+"""Variable splitting (def-use webs).
 
-同じ名前の変数でも、値が流れる範囲（代入から、その値を読む使用まで）が重ならなければ、
-別の変数として扱える。たとえば次のコードでは、a は str の変数と int の変数に分けられる:
+Even with the same name, variables can be treated separately when their value-flow ranges
+(from an assignment to the uses that read it) do not overlap. In the following code, for example,
+a is split into a str variable and an int variable:
 
     a = input()        # web 1: str
     n = int(a)
-    a = n * 2          # web 2: int（ここより前の a は、もう読まれない）
+    a = n * 2          # web 2: int (the earlier a is no longer read)
     print(a)
 
-手順:
-1. 構造化された文（if / while / for / break / continue / return）の上で、到達定義を解析する。
-   到達定義: プログラムの各地点で、変数の値を決めた可能性のある代入の集合。
-2. 使用（変数の読み出し）ごとに、その使用に届く代入をすべて同じグループにまとめる（union-find）。
-   1 つの使用は、届く代入のどれが値を決めたかを区別できないので、同じ変数でなければならない。
-3. グループ（web）ごとに、別の変数にする。型も web ごとに決める。
+Steps:
+1. Analyze reaching definitions over structured statements (if / while / for / break / continue / return).
+   A reaching definition is the set of assignments that may have decided a variable's value at each program point.
+2. For each use (read of a variable), group all assignments reaching that use into one group (union-find).
+   A use cannot distinguish which reaching assignment decided the value, so they must be the same variable.
+3. Make each group (web) a distinct variable, with its own type.
 
-分岐の合流点で、型の違う値が同じ使用に届く場合は、分割できない（1 つの web になる）。
-その場合の型の衝突は、これまでどおり、型推論がエラーにする。
+If values of different types reach the same use at a merge point, the split is impossible (one web).
+Type inference reports the resulting type conflict as before.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ State = "dict[str, frozenset[int]] | None"
 
 
 def merge(a, b):
-    """2 つの到達定義の状態を合流させる。None は「到達しない」。"""
+    """Merge the states of two reaching definitions. None means "does not reach"."""
     if a is None:
         return None if b is None else dict(b)
     if b is None:
@@ -63,13 +64,13 @@ class WebAnalysis:
     def __init__(self, splittable: set[str], params: list[str]) -> None:
         self.splittable = set(splittable)
         self.params = list(params)
-        self.parent: list[int] = []  # union-find（代入の ID を要素とする）
+        self.parent: list[int] = []  # union-find (elements are assignment IDs)
         self.def_name: list[str] = []
-        self.param_def: dict[int, str] = {}  # 代入 ID -> 引数名（関数の入口での代入）
-        self.undef: dict[str, int] = {}  # 変数名 -> 「未代入」を表す代入 ID
-        self.use_defs: dict[int, tuple[ast.Name, set[int]]] = {}  # 読み出し -> 届く代入の集合
-        self.store_def: dict[int, int] = {}  # 書き込みの Name -> 代入 ID
-        self.aug_targets: list[int] = []  # x += ... の x（読む変数と書く変数は同じ web にする）
+        self.param_def: dict[int, str] = {}  # assignment ID -> parameter name (assignment at function entry)
+        self.undef: dict[str, int] = {}  # variable name -> assignment ID representing "not assigned"
+        self.use_defs: dict[int, tuple[ast.Name, set[int]]] = {}  # read -> set of reaching assignments
+        self.store_def: dict[int, int] = {}  # written Name -> assignment ID
+        self.aug_targets: list[int] = []  # x in x += ... (read and written x must be the same web)
         self.loops: list[_Loop] = []
 
     # ------------------------------------------------------------ union-find
@@ -88,9 +89,9 @@ class WebAnalysis:
     def union(self, a: int, b: int) -> None:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
-            self.parent[max(ra, rb)] = min(ra, rb)  # 代表は、最も早い代入にする
+            self.parent[max(ra, rb)] = min(ra, rb)  # the representative is the earliest assignment
 
-    # ------------------------------------------------------------ 実行
+    # ------------------------------------------------------------ execution
     def run(self, body: list[ast.stmt]) -> "WebAnalysis":
         state: dict[str, frozenset[int]] = {}
         for n in sorted(self.splittable):
@@ -106,20 +107,20 @@ class WebAnalysis:
             ids_list = sorted(ids)
             for x in ids_list[1:]:
                 self.union(ids_list[0], x)
-        # x += ... は、list や set ではその場で更新する（別名を通して見える）ので、
-        # 読む x と書く x は、同じ変数でなければならない。
+        # In list and set, x += ... mutates in place (visible through aliases), so the read x and
+        # the written x must be the same variable.
         for nid in self.aug_targets:
             if nid in self.store_def and nid in self.use_defs:
                 self.union(self.store_def[nid], min(self.use_defs[nid][1]))
         return self
 
     def result(self) -> tuple[dict[int, int], dict[int, int]]:
-        """(読み出しの Name の id -> web, 書き込みの Name の id -> web)。web は代表の代入 ID。"""
+        """(id of a read Name -> web, id of a written Name -> web). A web is the representative assignment ID."""
         load_web = {nid: self.find(min(ids)) for nid, (_, ids) in self.use_defs.items() if ids}
         store_web = {nid: self.find(d) for nid, d in self.store_def.items()}
         return load_web, store_web
 
-    # ------------------------------------------------------------ 式
+    # ------------------------------------------------------------ expressions
     def dead_state(self) -> dict[str, frozenset[int]]:
         return {n: frozenset({d}) for n, d in self.undef.items()}
 
@@ -131,7 +132,7 @@ class WebAnalysis:
         self.use_defs[id(node)] = (node, (prev[1] | ids) if prev else set(ids))
 
     def loads(self, e, state: dict, shadow: frozenset = frozenset()) -> None:
-        """式の中の、変数の読み出しを記録する。内包表記の変数は、外側の変数を隠す。"""
+        """Record variable reads in an expression. Comprehension variables shadow outer variables."""
         if e is None:
             return
         if isinstance(e, ast.Name):
@@ -160,7 +161,7 @@ class WebAnalysis:
             self.loads(child, state, shadow)
 
     def store(self, target: ast.expr, state: dict) -> None:
-        """代入先の記録。state を書き換える。代入 ID は Name ごとに固定する（反復しても増えない）。"""
+        """Record an assignment target. Mutates state. The assignment ID is fixed per Name (it does not grow on iteration)."""
         if isinstance(target, ast.Name):
             if target.id in self.splittable:
                 d = self.store_def.get(id(target))
@@ -179,11 +180,11 @@ class WebAnalysis:
         elif isinstance(target, ast.Attribute):
             self.loads(target.value, state)
 
-    # ------------------------------------------------------------ 文
+    # ------------------------------------------------------------ statements
     def stmts(self, body: list[ast.stmt], state):
         for s in body:
             if state is None:
-                # 到達しないコード。到達定義は意味を持たないが、Name を解決できるよう、仮の状態で処理する。
+                # Unreachable code. Reaching definitions are meaningless, but process it with a provisional state so Names resolve.
                 self.stmt(s, self.dead_state())
                 continue
             state = self.stmt(s, state)
@@ -193,7 +194,7 @@ class WebAnalysis:
         m = getattr(self, "w_" + type(s).__name__, None)
         if m is not None:
             return m(s, state)
-        for child in ast.iter_child_nodes(s):  # 未対応の文。読み出しだけ記録する
+        for child in ast.iter_child_nodes(s):  # unsupported statement; record reads only
             if isinstance(child, ast.expr):
                 self.loads(child, state)
         return state
@@ -218,7 +219,7 @@ class WebAnalysis:
         self.loads(s.value, state)
         if isinstance(s.target, ast.Name):
             if s.target.id in self.splittable:
-                self.record_use(s.target, state)  # x += 1 は、x を読み、x に書く
+                self.record_use(s.target, state)  # x += 1 reads x and writes x
                 self.aug_targets.append(id(s.target))
         else:
             self.loads(s.target, state)
@@ -264,7 +265,7 @@ class WebAnalysis:
         return merge(a, b)
 
     def _loop(self, entry: dict, head_fn):
-        """ループの不動点。head_fn(head) が、1 周分を処理して (本体の終了状態, _Loop) を返す。"""
+        """Loop fixed point. head_fn(head) processes one iteration and returns (body exit state, _Loop)."""
         head = dict(entry)
         ctx = _Loop()
         for _ in range(50):
@@ -290,7 +291,7 @@ class WebAnalysis:
         head, ctx = self._loop(state, one)
         always = isinstance(s.test, ast.Constant) and bool(s.test.value)
         exit_state = None if always else dict(head)
-        if s.orelse and exit_state is not None:  # else は、break なしで終わったときだけ実行される
+        if s.orelse and exit_state is not None:  # else runs only when the loop finished without break
             exit_state = self.stmts(s.orelse, exit_state)
         for b in ctx.breaks:
             exit_state = merge(exit_state, b)
@@ -309,7 +310,7 @@ class WebAnalysis:
             return out, ctx
 
         head, ctx = self._loop(state, one)
-        exit_state = dict(head)  # 反復が 0 回の場合を含む
+        exit_state = dict(head)  # includes the case of zero iterations
         if s.orelse:
             exit_state = self.stmts(s.orelse, exit_state)
         for b in ctx.breaks:

@@ -1,4 +1,4 @@
-"""C++ の生成。型推論の結果（Infer.expr_types と各 Var の型）を使う。"""
+"""C++ code generation. Uses type inference results (Infer.expr_types and each Var's type)."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ CPP_RESERVED = {
     "uint64_t", "size_t", "std", "stdin", "stdout", "stderr", "EOF", "NULL", "errno", "assert",
 }
 
-# str のメソッド名 → ランタイムの関数名
+# str method name -> runtime function name
 
 def mangle(name: str) -> str:
     if name in CPP_RESERVED or name.startswith("py_") or name.startswith("__") or name.startswith("_py"):
@@ -70,26 +70,25 @@ def cpp_str(s: str) -> str:
     return f'rt::Str("{"".join(out)}", {len(data)})'
 
 
-# 副作用を持たない組み込み関数（引数にも副作用がなければ、評価順序を気にしなくてよい）
+# Built-in functions without side effects (if their arguments have no side effects, evaluation order does not matter)
 PURE_BUILTINS = {
     "len", "abs", "round", "pow", "repr", "ascii", "slice", "callable", "ord", "chr", "format", "filter", "hash", "iter", "divmod", "__nn", "bin", "oct", "hex", "min", "max", "sum", "int", "float", "str", "bool", "sorted",
     "reversed", "list", "range", "any", "all", "map", "enumerate", "zip", "set", "dict",
 }
 
 
-# 引数の値を、そのまま保存する（Optional のまま渡す）メソッド
+# Methods that store an argument value as-is (keeping Optional)
 STORING_METHODS = {"append", "appendleft", "add", "remove", "discard", "index", "count", "insert", "setdefault",
                    "get", "pop", "push"}
 
 
 def is_impure(e: ast.expr, types: dict | None = None) -> bool:
-    """式の評価で、副作用（入力、変更、ユーザー関数の実行）が起こり得るか。
+    """Whether evaluating the expression may have side effects (input, mutation, user-function execution).
 
-    types は式の型の表。defaultdict の d[k] は、キーがなければ挿入するので副作用がある。
-    """
+    types is the expression type table. defaultdict d[k] has a side effect because it inserts missing keys."""
     for n in ast.walk(e):
         if isinstance(n, ast.NamedExpr):
-            return True  # 変数への代入
+            return True  # assignment to a variable
         if types is not None and isinstance(n, ast.Subscript):
             bt = types.get(id(n.value))
             if isinstance(bt, TDict) and bt.kind == "default":
@@ -97,7 +96,7 @@ def is_impure(e: ast.expr, types: dict | None = None) -> bool:
         if isinstance(n, ast.Call):
             f = n.func
             if isinstance(f, ast.Name) and f.id in PURE_BUILTINS:
-                # イテレータを渡す呼び出し（list(it)、sum(it) など）は、位置を進めるので、副作用がある
+                # Calls taking an iterator (list(it), sum(it), etc.) advance it and have a side effect
                 if types is not None and any(isinstance(types.get(id(a)), TIter) for a in n.args):
                     return True
                 continue
@@ -106,7 +105,7 @@ def is_impure(e: ast.expr, types: dict | None = None) -> bool:
 
 
 def need_order(exprs: list[ast.expr], types: dict | None = None) -> bool:
-    """C++ は評価順序が未定義なので、順序が結果に影響し得る場合に True。"""
+    """True when the order matters because C++ leaves evaluation order unspecified."""
     sensitive = [e for e in exprs if not isinstance(e, ast.Constant)]
     return len(sensitive) >= 2 and any(is_impure(e, types) for e in exprs)
 
@@ -134,16 +133,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.em = Emitter()
         self.scope: Scope = inf.module_scope
         self.cur_func: FuncInfo | None = None
-        self.nested_names: dict[int, str] = {}  # 入れ子の関数（id）-> C++ での名前
-        self.const_globals: dict[int, tuple[int | float, ast.expr]] = {}  # 定数にするグローバル変数（Var の id）-> （値、代入の右辺）
-        self.const_assigns: set[int] = set()  # 定数にするグローバル変数の代入文（id）。モジュールの本体では出力しない
-        self.const_ref_vars: dict[int, int] = {}  # 一時値から 1 回だけ代入されるローカル変数（Var の id）-> 代入文（id）
-        self.in_handler = 0  # except の本体の入れ子の深さ（引数のない raise の検査）
-        self.break_flags: list[str | None] = []  # 外側のループごとの、break を記録する変数（else がなければ None）
+        self.nested_names: dict[int, str] = {}  # nested function (id) -> C++ name
+        self.const_globals: dict[int, tuple[int | float, ast.expr]] = {}  # global made constant (Var id) -> (value, assignment RHS)
+        self.const_assigns: set[int] = set()  # assignment statements (ids) for constant globals; not emitted in the module body
+        self.const_ref_vars: dict[int, int] = {}  # local assigned once from a temporary (Var id) -> assignment id
+        self.in_handler = 0  # nesting depth of except bodies (for checking bare raise)
+        self.break_flags: list[str | None] = []  # per outer loop, the variable recording break (None without else)
         self.tmp = 0
         self.expr_overrides: dict[int, str] = {}
 
-    # ------------------------------------------------------------ 補助
+    # ------------------------------------------------------------ helpers
     def new_tmp(self, prefix: str = "t") -> str:
         self.tmp += 1
         return f"_py_{prefix}{self.tmp}"
@@ -155,32 +154,32 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 v = self.inf.var_of(e, self.scope)
                 if v is not None:
                     return v.ty
-            raise CompileError("内部エラー: 式の型が記録されていません", getattr(e, "lineno", None))
+            raise CompileError("internal error: the expression type was not recorded", getattr(e, "lineno", None))
         return t
 
     def fill(self, t: Type, node: ast.AST | None = None, what: str = "") -> Type:
-        """未決定の型を補う。要素が観測されない空のコンテナは int と仮定して警告する。"""
+        """Fill undecided types; an empty container with no observed element is assumed to hold int."""
         t = self.inf.resolve_funcs(t)
         if is_complete(t):
             return t
         d = fill_default(t)
         if d is None:
             raise CompileError(
-                f"型を決定できません{what}（値が代入されない変数、または型の決まらない式です。"
-                f"型注釈を付けてください。例: x: list[int] = []）", getattr(node, "lineno", None))
+                f"cannot determine the type{what} (a variable is never assigned, or the expression has no "
+                f"type; add a type annotation, e.g. x: list[int] = [])", getattr(node, "lineno", None))
         self.diag.warn(
-            f"空のコンテナの要素の型が決まらないため int と仮定します{what}"
-            "（要素が追加されない限り、動作は変わりません）", getattr(node, "lineno", None))
+            f"the element type of an empty container is unknown; assuming int{what} "
+            "(behavior is unchanged unless elements are added)", getattr(node, "lineno", None))
         return d
 
     def ct(self, t: Type, node: ast.AST | None = None, what: str = "") -> str:
         return ctype(self.fill(t, node, what))
 
-    # ------------------------------------------------------------ グローバルの定数
+    # ------------------------------------------------------------ global constants
     CONST_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.Pow, ast.LShift, ast.RShift)
 
     def const_value(self, e: ast.expr) -> int | float | None:
-        """リテラルだけでできた式の値。整数は、途中の値も含めて 64 ビットに収まるもの（`10 ** 9 + 7`、`1 << 60`）。float は、リテラルと、その符号だけ。"""
+        """The value of an expression made only of literals. Integers must fit in 64 bits at every step (`10 ** 9 + 7`, `1 << 60`). For floats, only a literal and its sign."""
         if isinstance(e, ast.Constant) and type(e.value) in (int, float):
             v = e.value
         elif isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.USub, ast.UAdd)):
@@ -205,11 +204,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         else:
             return None
         if type(v) is int and not -(1 << 63) < v < (1 << 63):
-            return None  # 範囲を超える値と、最小値（INT64_C では書けない）は、実行時に計算する
+            return None  # out-of-range values and INT64_MIN (not writable with INT64_C) are computed at runtime
         return v
 
     def const_int_of(self, e: ast.expr) -> int | None:
-        """整数の定数（リテラルだけの式、または、定数にしたグローバル変数）なら、その値。int64_t の範囲で、最小値を除く"""
+        """The value if this is an integer constant (a literal-only expression or a global made constant), excluding INT64_MIN."""
         v = self.const_value(e)
         if type(v) is not int and isinstance(e, ast.Name) and self.inf.var_of(e, self.scope) is not None:
             c = self.const_globals.get(id(self.lookup(e)))
@@ -220,10 +219,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return None
 
     def find_const_globals(self) -> None:
-        """モジュール直下で、`名前 = 定数式` と 1 回だけ代入され、ほかに、その名前を束縛する場所がないグローバル変数を探す。"""
+        """Find globals assigned exactly once at module level as `name = constant expression` with no other binding of the name."""
         inf = self.inf
         counts: dict[str, int] = {}
-        blocked: set[str] = set()  # 代入以外で、その名前を束縛する場所がある（引数、関数、クラス、import、global など）
+        blocked: set[str] = set()  # names bound by other constructs (parameters, functions, classes, imports, global, etc.)
         for n in ast.walk(inf.tree):
             if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
                 counts[n.id] = counts.get(n.id, 0) + 1
@@ -458,15 +457,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return out
 
     def cname(self, v: Var) -> str:
-        if v.cname in self.inf.classes:  # クラスと同じ名前の変数: 型の名前（std::shared_ptr<クラス>）を隠さないように、別の名前にする
+        if v.cname in self.inf.classes:  # variable with the same name as a class: rename so it does not hide the type name (std::shared_ptr<Class>)
             return v.cname + "_"
         return mangle(v.cname)
 
     def lookup(self, node: ast.Name, store: bool = False) -> Var:
-        """Name ノードが指す変数（変数の分割により、同じ名前でも位置ごとに異なり得る）。"""
+        """The variable a Name node refers to (variable splitting may make the same name differ by position)."""
         v = self.inf.var_of(node, self.scope, store)
         if v is None:
-            raise CompileError(f"名前 {node.id} を解決できません", getattr(node, "lineno", None))
+            raise CompileError(f"cannot resolve name {node.id}", getattr(node, "lineno", None))
         return v
 
     def capture(self, fn) -> str:
@@ -501,7 +500,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"(rt::Int)({code})" if t == BOOL else code
 
     def mixed_num(self, code: str, t: Type, other: Type) -> str:
-        """int と float の演算で、int の側を double にする。promote のとき、Int は、double と直接は演算できない"""
+        """In int/float arithmetic, convert the int side to double. With promote, Int cannot be operated on directly with double."""
         if self.int_overflow == "promote" and other == FLOAT and is_intlike(t):
             return f"(double)({self.as_int(code, t)})"
         return self.as_int(code, t)
@@ -510,19 +509,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def as_double(code: str) -> str:
         return f"(double)({code})"
 
-    # ------------------------------------------------------------ 全体
+    # ------------------------------------------------------------ whole program
     def generate(self) -> str:
         inf = self.inf
         out = [
-            # 整数演算の桁あふれの扱い（ランタイムが、このマクロで切り替える）
+            # Integer overflow handling (the runtime switches on this macro)
             *(["#define COMPETITIVE_TRANSPILER_INT_WRAP 1"] if self.int_overflow == "wrap" else []),
-            *(["#define COMPETITIVE_TRANSPILER_INT_PROMOTE 1"] if self.int_overflow == "promote" else []),  # Int が、多倍長整数のクラスになる（00b_bigint）
-            # 添字の範囲の検査（ランタイムの NormalizeIndex が、このマクロで切り替える）
+            *(["#define COMPETITIVE_TRANSPILER_INT_PROMOTE 1"] if self.int_overflow == "promote" else []),  # Int becomes an arbitrary-precision class (00b_bigint)
+            # Index bounds checking (runtime NormalizeIndex switches on this macro)
             *(["#define COMPETITIVE_TRANSPILER_NO_BOUNDS 1"] if self.bounds_check == "off" else []),
-            RUNTIME_PLACEHOLDER,  # ユーザーのコードを出力したあと、使う機能だけのランタイムに置き換える
+            RUNTIME_PLACEHOLDER,  # Replaced after emitting user code with a runtime containing only the used features
             "namespace rt = pyrt;",
         ]
-        # グローバル変数
+        # global variables
         gl: list[str] = []
         module_locals: list[str] = []
         shared_names = {
@@ -538,7 +537,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(node, (ast.Global, ast.Nonlocal))
             for name in node.names
         )
-        live = self.live_names(list(inf.tree.body))  # 関数とクラスの中を含む、全体
+        live = self.live_names(list(inf.tree.body))  # everything, including inside functions and classes
         self.find_const_globals()
         self.const_ref_vars = self.find_const_ref_vars(shared_names)
         for v in inf.module_scope.all_vars():
@@ -546,11 +545,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 continue
             if id(v) in self.const_ref_vars:
                 continue
-            ct = self.ct(v.ty, None, f": グローバル変数 {v.name}")
+            ct = self.ct(v.ty, None, f": global variable {v.name}")
             const = self.const_globals.get(id(v))
-            if const is not None:  # 実行時に代入せず、定数にする（% MOD が、定数での除算になる）
+            if const is not None:  # make it a constant instead of assigning at runtime (% MOD becomes division by a constant)
                 value, node = const
-                kw = "const" if self.int_overflow == "promote" and ct == "rt::Int" else "constexpr"  # Int は、constexpr にできない
+                kw = "const" if self.int_overflow == "promote" and ct == "rt::Int" else "constexpr"  # Int cannot be constexpr
                 gl.append(f"{kw} {ct} {self.cname(v)} = {f'INT64_C({value})' if type(value) is int else self.cg(node)};")
                 continue
             declaration = f"{ct} {self.cname(v)}{{}};"
@@ -558,24 +557,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 module_locals.append(declaration)
             else:
                 gl.append(declaration)
-        # ユーザーのコードは namespace に入れる（C の関数 log や time などとの名前の衝突を避ける）
+        # User code goes in a namespace (avoiding collisions with C functions such as log and time)
         out.append("namespace user {")
         out += self.gen_class_decls()
-        out.append("// ---- グローバル変数")
+        out.append("// ---- global variables")
         out += gl
-        # 関数
+        # functions
         called = [fi for fi in inf.func_order if fi.called and fi.parent is None]
         for fi in inf.func_order:
             if not fi.called and fi.parent is None and fi.cls is None:
-                self.diag.warn(f"関数 {fi.name} は呼ばれないため出力しません", fi.node.lineno)
-        out.append("// ---- 関数の宣言")
+                self.diag.warn(f"function {fi.name} is never called; it is not emitted", fi.node.lineno)
+        out.append("// ---- function declarations")
         for fi in called:
             out.append(self.func_signature(fi) + ";")
         out += self.gen_class_helpers()
-        out.append("// ---- 関数の定義")
+        out.append("// ---- function definitions")
         for fi in called:
             out.append(self.gen_function(fi))
-        # モジュール直下の文
+        # module-level statements
         out.append("void py_module_main() {")
         out.extend("    " + declaration for declaration in module_locals)
         self.em = Emitter()
@@ -591,11 +590,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("    rt::SetArgv(argc, argv);")
         out.append("    std::ios::sync_with_stdio(false);")
         out.append("    std::cin.tie(nullptr);")
-        # 深い再帰と、クラスのオブジェクトの長い連鎖（連結リストなど）の解放は、スタックを多く使う
+        # Deep recursion and freeing long chains of class objects (linked lists, etc.) use a lot of stack
         uses_limit = bool(self.inf.classes) or any(
             isinstance(n, ast.Call) and self.inf.native_path(n.func, None) == "sys.setrecursionlimit"
             for n in ast.walk(self.inf.tree))
-        for ci in self.live_classes():  # 例外のクラスの継承関係を、実行時の表に登録する（except の照合に使う）
+        for ci in self.live_classes():  # register exception class inheritance in the runtime table (used for except matching)
             if ci.is_exc:
                 parent = ci.base.name if ci.base is not None else ci.exc_base
                 out.append(f'    rt::ExcRegister("{ci.name}", "{parent}");')
@@ -603,27 +602,27 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("        rt::RunWithLargeStack(user::py_module_main);" if uses_limit
                    else "        user::py_module_main();")
         out.append("    } catch (const rt::PyException& e) {")
-        out.append("        rt::ReportUncaught(e);  // 捕まえられなかった例外")
+        out.append("        rt::ReportUncaught(e);  // uncaught exception")
         out.append("    }")
-        # 出力を書き出して、デストラクタを走らせずに終了する（終了時に長い連鎖を解放して、スタックがあふれるのを避ける）
+        # Flush output and exit without running destructors (avoid stack overflow while freeing long chains at exit)
         out.append("    rt::ExitProcess(0);")
         out.append("}")
         code = "\n".join(out) + "\n"
-        files = list(LIBS.runtime_for(self.inf.used_libs))  # libs のライブラリが宣言したランタイムのファイル
+        files = list(LIBS.runtime_for(self.inf.used_libs))  # runtime files declared by libs libraries
         if self.int_overflow == "promote":
-            files += ["00b_bigint", "00c_int_promote"]  # 多倍長整数と、その演算
+            files += ["00b_bigint", "00c_int_promote"]  # arbitrary-precision integers and their operations
         names = select(code, required=files)
         if files:
             # Preserve dependency metadata for consumers of generated C++ (such as PCH builds).
             code += f"{RUNTIME_MARK} {' '.join(files)}\n"
-        # embed_runtime=False は、テストのビルドを速くするためのもの（プリコンパイル済みヘッダーを使う）
+        # embed_runtime=False speeds up test builds (uses a precompiled header)
         rt = runtime_text(names) if self.embed_runtime else f'#include "{include_name(names)}"'
         return code.replace(RUNTIME_PLACEHOLDER, rt, 1)
 
     def fcname(self, fi: FuncInfo) -> str:
-        """関数の C++ での名前。入れ子の関数は、外側の関数の中の変数（std::function）なので、一意な名前にする。"""
+        """The C++ name of a function. A nested function is a variable (std::function) in the enclosing function, so use a unique name."""
         if fi.cname is not None:
-            return fi.cname  # メソッド
+            return fi.cname  # method
         if fi.parent is None:
             return mangle(fi.name)
         if id(fi) not in self.nested_names:
@@ -631,7 +630,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return self.nested_names[id(fi)]
 
     def ret_ctype(self, fi: FuncInfo) -> str:
-        return "void" if fi.ret == NONE else self.ct(fi.ret, fi.node, f": 関数 {fi.name} の戻り値")
+        return "void" if fi.ret == NONE else self.ct(fi.ret, fi.node, f": return value of {fi.name}")
 
     def param_ctype(self, fi: FuncInfo, p: Var) -> str:
         ct = self.ct(p.ty, fi.node, f": parameter {p.name} of {fi.name}")
@@ -640,17 +639,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return ct
 
     def params_decl(self, fi: FuncInfo) -> str:
-        params = fi.params[1:] if fi.kind == "classmethod" else fi.params  # cls は、C++ の引数にしない
+        params = fi.params[1:] if fi.kind == "classmethod" else fi.params  # cls is not a C++ parameter
         return ", ".join(f"{self.param_ctype(fi, p)} {self.cname(p)}" for p in params)
 
     def func_signature(self, fi: FuncInfo) -> str:
         return f"{self.ret_ctype(fi)} {self.fcname(fi)}({self.params_decl(fi)})"
 
     def emit_function_body(self, fi: FuncInfo) -> None:
-        """ローカル変数の宣言、入れ子の関数の宣言、本体、戻り値のない終わり方の検査。"""
+        """Local declarations, nested-function declarations, body, and checks for falling off without a return value."""
         if fi.is_gen:
-            # ジェネレータは、本体をコルーチンとして実行するイテレータを返す（引数は値で捕捉する）
-            self.em.emit(f"return rt::Generate<{self.ct(fi.ret.elem, fi.node, f': 関数 {fi.name} の yield')}>"
+            # A generator returns an iterator running the body as a coroutine (arguments are captured by value)
+            self.em.emit(f"return rt::Generate<{self.ct(fi.ret.elem, fi.node, f': yield of {fi.name}')}>"
                          "([=](auto& yield_) mutable {")
             self.em.level += 1
         live = self.live_names(fi.node.body)
@@ -666,12 +665,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         deferred: list[str] = []
         for v in fi.scope.all_vars():
             if v.kind == "local" and not self.dead_only(v, live) and id(v) not in self.const_ref_vars:
-                declaration = f"{self.ct(v.ty, fi.node, f': 関数 {fi.name} の変数 {v.name}')} {self.cname(v)}{{}};"
+                declaration = f"{self.ct(v.ty, fi.node, f': variable {v.name} of {fi.name}')} {self.cname(v)}{{}};"
                 if guards and v.name not in guard_names and isinstance(v.ty, (TList, TDict, TSet)) and not isinstance(v.ty, TArray):
                     deferred.append(declaration)
                 else:
                     self.em.emit(declaration)
-        for ch in fi.children:  # 相互再帰や、定義より前の参照のため、先に宣言しておく
+        for ch in fi.children:  # declare first for mutual recursion and forward references
             if ch.called:
                 self.em.emit(f"std::function<{self.ret_ctype(ch)}({self.param_types(ch)})> {self.fcname(ch)};")
         self.stmts(guards)
@@ -683,7 +682,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit("});")
         elif fi.ret != NONE:
             if self.inf.can_fall_through(fi.node.body, fi.scope):
-                self.em.emit("return {};")  # 最後まで到達すると、None を返す
+                self.em.emit("return {};")  # falling through returns None
             else:
                 self.em.emit('rt::Fatal("TypeError", "function ended without returning a value");')
 
@@ -691,10 +690,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return ", ".join(self.param_ctype(fi, p) for p in fi.params)
 
     def st_FunctionDef(self, s: ast.FunctionDef) -> None:
-        """入れ子の関数の定義。外側の関数の変数を参照で捕捉する C++ のラムダを、宣言済みの std::function に代入する。"""
+        """Definition of a nested function: assign a C++ lambda capturing outer variables by reference to the declared std::function."""
         fi = self.inf.func_by_node[id(s)]
         if not fi.called:
-            self.diag.warn(f"関数 {fi.name} は呼ばれないため出力しません", s.lineno)
+            self.diag.warn(f"function {fi.name} is never called; it is not emitted", s.lineno)
             return
         saved_scope, saved_func = self.scope, self.cur_func
         self.em.emit(f"{self.fcname(fi)} = [&]({self.params_decl(fi)}) -> {self.ret_ctype(fi)} {{")
@@ -722,18 +721,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.scope = self.inf.module_scope
         return text
 
-    # ------------------------------------------------------------ 文
+    # ------------------------------------------------------------ statements
     def stmts(self, body: list[ast.stmt]) -> None:
         for s in body:
             self.stmt(s)
             if self.ends_block(s):
-                break  # 以降は実行されない（変数が常に None の検査で、通る枝が return などで終わる）
+                break  # the rest is unreachable (in an always-None check, the taken branch ends with return, etc.)
 
     def stmt(self, s: ast.stmt) -> None:
         if id(s) in self.const_assigns:
             return
         ud = self.inf.union_memo.get(id(s)) if self.inf.union_seen else None
-        if ud is not None:  # ユニオン型の値の添字への代入: 値のタグ（arm）で、arm ごとの代入へ振り分ける
+        if ud is not None:  # item assignment to a union: dispatch by the runtime tag to per-arm assignments
             self.cg_dispatch_stmt(ud[1])  # type: ignore[arg-type]
             return
         m = getattr(self, "st_" + type(s).__name__)
@@ -771,7 +770,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def st_Break(self, s) -> None:
         if self.break_flags and self.break_flags[-1] is not None:
-            self.em.emit(f"{self.break_flags[-1]} = true;")  # for-else / while-else: else を実行しない印
+            self.em.emit(f"{self.break_flags[-1]} = true;")  # for-else / while-else: mark that else must not run
         self.em.emit("break;")
 
     def st_Continue(self, s) -> None:
@@ -800,12 +799,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"(void)({self.cg(s.value)});")
 
     def target_type(self, t: ast.expr) -> Type | None:
-        """代入先の型（空リテラルなどの期待型として使う）。"""
+        """The assignment target type (used as the expected type for empty literals, etc.)."""
         if isinstance(t, ast.Name):
             return self.lookup(t, store=True).ty
         if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Slice):
             bt = self.type_of(t.value)
-            return bt if isinstance(bt, TList) else None  # スライスへ代入する値は、list の形
+            return bt if isinstance(bt, TList) else None  # a value assigned to a slice must have list form
         if isinstance(t, ast.Subscript):
             bt = self.type_of(t.value)
             if isinstance(bt, TList):
@@ -826,7 +825,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
             v = self.lookup(s.targets[0], store=True)
             if self.const_ref_vars.get(id(v)) == id(s):
-                ct = self.ct(v.ty, s, f": 変数 {v.name}")
+                ct = self.ct(v.ty, s, f": variable {v.name}")
                 self.em.emit(f"{ct} const& {self.cname(v)} = {self.cg(s.value, v.ty)};")
                 return
         if len(s.targets) == 1:
@@ -839,7 +838,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         vt = self.type_of(s.value)
         self.em.emit(f"auto {tmp} = {self.cg(s.value, self.target_type(s.targets[0]))};")
         for t in s.targets:
-            self.assign_value(t, tmp, vt, s, raw=True)  # 値は、最初の代入先の型で作ったので、ほかの代入先（ユニオン型など）の型へ、変換する
+            self.assign_value(t, tmp, vt, s, raw=True)  # the value was built for the first target; convert it to other target types (e.g. unions)
 
     def st_AnnAssign(self, s: ast.AnnAssign) -> None:
         if s.value is None:
@@ -848,10 +847,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.assign_value(s.target, self.cg(s.value, exp), self.type_of(s.value), s)
 
     def index_code(self, sl: ast.expr, base_type: Type) -> str:
-        """添字（dict ではキー）の C++ 式。"""
+        """C++ expression for a subscript (the key for dict)."""
         if (isinstance(base_type, TDict) and isinstance(base_type.key, TVTuple)
                 and isinstance(sl, ast.Tuple)):
-            et = self.ct(base_type.key.elem, sl, ": dict のキー")
+            et = self.ct(base_type.key.elem, sl, ": dict key")
             parts = [self.cg(x, base_type.key.elem) for x in sl.elts]
             pushes = " ".join(f"r_.vec().push_back(({et})({c}));" for c in parts)
             return f"([&]() {{ rt::List<{et}> r_; {pushes} return rt::VTupleOf<{et}>(r_); }})()"
@@ -871,12 +870,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         parts.append(c)
                     return f"{self.ct(base_type.key, sl)}({', '.join(parts)})"
             if isinstance(self.type_of(sl), TOpt) and not isinstance(base_type.key, TOpt):
-                code = self.unwrap(code, "KeyError", "None")  # キーが None なら、キーがない（KeyError: None）。None でなければ、その値で引く
+                code = self.unwrap(code, "KeyError", "None")  # None key means missing (KeyError: None); otherwise look up by the value
             return code
         return self.as_int(code, self.type_v(sl))
 
     def store(self, base_type: Type, base: str, index: str, value: str) -> None:
-        """base[index] = value を出力する。"""
+        """Emit base[index] = value."""
         if base_type == MEMORYVIEW:
             self.em.emit(f"(void)({value});")
             self.em.emit(f"rt::MemoryViewRejectWrite({base});")
@@ -925,7 +924,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return reads
 
     def st_AugAssign(self, s: ast.AugAssign) -> None:
-        if id(s) in self.inf.aug_extend:  # list += 反復できる値
+        if id(s) in self.inf.aug_extend:  # list += iterable
             self.stmt(self.inf.aug_extend[id(s)])
             return
         lt0 = self.type_of(s.target)
@@ -936,7 +935,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         aug = SYMBOLS.get(type(s.op), "?") + "="
         t = s.target
         if isinstance(t, ast.Subscript) and not isinstance(t.slice, ast.Slice):
-            # 配列と添字は 1 回だけ評価し、読み出しと書き込みで共有する
+            # Evaluate the array and index once and share them between read and write
             bt = self.type_v(t.value)
             b, i = self.new_tmp("b"), self.new_tmp("i")
             self.em.emit("{")
@@ -984,7 +983,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     f"{cpp_str(f'unsupported operand type(s) for {aug}: NoneType')})")
         if isinstance(lt, TClass):
             fi = self.class_inplace_code(s.op, lt)
-            if fi is not None:  # __iadd__ など。戻り値を代入する
+            if fi is not None:  # __iadd__ etc.; assign the result
                 self.assign_value(t, self.mcall(fi, [left, right]), lt, s)
                 return
         if isinstance(lt, TList) and isinstance(s.op, ast.Add):
@@ -1044,24 +1043,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return self.inf.binop_ty(s.op, lt, rt, s)
 
     def assign_value(self, target: ast.expr, value: str, vt: Type, node: ast.AST, raw: bool = False) -> None:
-        """raw: value は、まだ、代入先の型に変換されていない（for の変数、タプルの展開の要素）。"""
+        """raw: value has not yet been converted to the target type (for variables, unpacked tuple elements)."""
         if isinstance(target, ast.Name):
             v = self.lookup(target, store=True)
             if raw and isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TUnion) and vt != v.ty:
                 value = f"rt::UnionOptionalAdopt<{self.ct(v.ty.inner, node)}>({value})"
             if raw and isinstance(v.ty, TUnion) and vt != v.ty and not isinstance(vt, TOpt):
-                if vt in v.ty.arms or any(fill_holes(vt, a) == a for a in v.ty.arms):  # 型が未確定の空リテラル（set() など）も、arm に当たる
-                    value = f"rt::UnionAdopt<{self.ct(v.ty, node)}>({value})"  # 展開の要素が、変換済みのこともあるので、arm の値でも、変換済みのユニオン型の値でも受ける
+                if vt in v.ty.arms or any(fill_holes(vt, a) == a for a in v.ty.arms):  # an undecided empty literal (e.g. set()) also matches an arm
+                    value = f"rt::UnionAdopt<{self.ct(v.ty, node)}>({value})"  # accepted as an arm value or an already-converted union value
                 else:
                     value = self.union_code(value, vt, v.ty, node)  # type: ignore[arg-type]
             target_list = (v.ty if isinstance(v.ty, TList)
                            else v.ty.inner if isinstance(v.ty, TOpt) and isinstance(v.ty.inner, TList) else None)
             if isinstance(target_list, TList) and isinstance(vt, TList) and vt != target_list:
-                # 変数が float の list にそろえられたのに、右辺が int の list のとき（int と float の混在）。
-                # 入れ子の list や None -> Optional も、要素ごとに変換する。
+                # When the variable became a list[float] but the right side is a list[int] (mixed int/float).
+                # Nested lists and None -> Optional are also converted element by element.
                 src = vt if is_complete(vt) else self.fill(vt, node)
                 if is_complete(src):
-                    value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': リストの要素型')}>({value})"
+                    value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': list element type')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
             slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
@@ -1069,7 +1068,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 self.em.emit(f"rt::{slot}() = rt::TextStreamOf({value});")
                 return
             if not self.assign_class_attr(target, value):
-                raise CompileError("未対応の代入先です", getattr(node, "lineno", None))
+                raise CompileError("unsupported assignment target", getattr(node, "lineno", None))
         elif isinstance(target, ast.Subscript) and self.type_of(target.value) == MEMORYVIEW:
             tmp, base = self.new_tmp("v"), self.new_tmp("view")
             self.em.emit(f"auto {tmp} = {value};")
@@ -1083,7 +1082,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Slice):
             sl = target.slice
             tmp = self.new_tmp("v")
-            self.em.emit(f"auto {tmp} = {self.as_list_code(value, vt)};")  # 右辺を先に評価する
+            self.em.emit(f"auto {tmp} = {self.as_list_code(value, vt)};")  # evaluate the right side first
             self.em.emit(f"rt::SliceAssign({self.cg(target.value)}, {self.opt(sl.lower)}, {self.opt(sl.upper)}, "
                          f"{self.opt(sl.step)}, {tmp});")
         elif isinstance(target, ast.Subscript):
@@ -1095,17 +1094,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 self.em.emit(self.mcall(fi, [self.obj_code(target.value, '__setitem__'),
                                              self.cg(target.slice, fi.params[1].ty), tmp]) + ";")
             elif isinstance(bt, TDict):
-                # 右辺を先に評価する（Python と同じ順序）
+                # Evaluate the right side first (same order as Python)
                 tmp = self.new_tmp("v")
                 self.em.emit(f"auto {tmp} = {value};")
                 self.em.emit(f"rt::SetItem({self.cg(target.value)}, {self.index_code(target.slice, bt)}, {tmp});")
             elif isinstance(bt, (TList, TDeque)) and not isinstance(target.slice, ast.Slice):
                 et = unopt(bt.elem)
                 if raw and isinstance(et, TUnion) and vt != bt.elem and vt != et and not isinstance(vt, (TOpt, TUnion)):
-                    value = f"rt::UnionAdopt<{self.ct(et, node)}>({value})"  # 展開の要素を、リストの要素のユニオン型にする（変換済みの値も受ける）
+                    value = f"rt::UnionAdopt<{self.ct(et, node)}>({value})"  # convert an element to the list's union element type (accepts converted values)
                 elif isinstance(et, TList) and isinstance(vt, TList) and is_complete(vt) and vt != et and isinstance(et.elem, TOpt) \
                         and et.elem.inner == vt.elem:
-                    value = f"rt::ConvertList<{self.ct(et.elem, node, ': リストの要素型')}>({value})"  # list[str] を、list[Optional[str]] の要素にする（新しく作った list を、要素ごとに変換する）
+                    value = f"rt::ConvertList<{self.ct(et.elem, node, ': list element type')}>({value})"  # convert list[str] to elements of list[Optional[str]] (element-wise on the new list)
                 self.em.emit(f"rt::AtStore({self.cg(target.value)}, {self.index_code(target.slice, bt)}) = {value};")
             else:
                 self.em.emit(f"{self.cg(target)} = {value};")
@@ -1113,7 +1112,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(vt, TOpt):
                 value = self.unwrap(value, "TypeError", "cannot unpack non-iterable NoneType object")
                 vt = unopt(vt)
-            if isinstance(vt, TOpaque) and vt.name == "file":  # ファイルは、行の list として展開する
+            if isinstance(vt, TOpaque) and vt.name == "file":  # expand a file into a list of lines
                 value = f"rt::AsList({value})"
                 vt = TList(STR)
             if (not raw and isinstance(vt, TIter) and isinstance(node, ast.Assign)
@@ -1144,7 +1143,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 # list and use the usual list unpacking.
                 value = f"rt::AsList({value})"
                 vt = TList(vt.elem)
-            if isinstance(vt, TClass) and self.inf.classes[vt.name].nt_fields is not None:  # 名前つきタプルの展開
+            if isinstance(vt, TClass) and self.inf.classes[vt.name].nt_fields is not None:  # namedtuple unpacking
                 ci = self.inf.classes[vt.name]
                 tmp = self.new_tmp("u")
                 self.em.emit(f"auto {tmp} = {value};")
@@ -1186,12 +1185,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     et = vt.elem if isinstance(vt, (TList, TVTuple)) else BOTTOM
                     self.assign_value(el, f"rt::At({tmp}, {k})", et, node, raw=True)
         else:
-            raise CompileError("未対応の代入先です", getattr(node, "lineno", None))
+            raise CompileError("unsupported assignment target", getattr(node, "lineno", None))
 
     def cond(self, e: ast.expr) -> str:
         if isinstance(self.inf.expr_types.get(id(e)), TClass):
             return self.class_truth(self.cg(e), self.type_of(e))
-        if isinstance(e, ast.BoolOp):  # 条件の and / or は、真偽だけを使う（被演算子の型は揃っていなくてよい）
+        if isinstance(e, ast.BoolOp):  # condition and/or uses only truthiness (operands need not have the same type)
             return "(" + (" && " if isinstance(e.op, ast.And) else " || ").join(self.cond(v) for v in e.values) + ")"
         t = self.type_of(e)
         code = self.cg(e)
@@ -1204,7 +1203,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.stmts(s.body)
             return
         live = self.static_cond(s)
-        if live is not None:  # 型から真偽が決まる条件: 通らない枝は、型が決まらず C++ にできないことがあるので、出力しない
+        if live is not None:  # condition with a statically known truth value: do not emit the untaken branch (its types may be undecidable)
             self.stmts(s.body if live else s.orelse)
             return
         self.em.emit(f"if ({self.cond(s.test)}) {{")
@@ -1216,10 +1215,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if len(orelse) == 1 and isinstance(orelse[0], ast.If) and not is_main_guard(orelse[0]):
                 e = orelse[0]
                 sv = self.static_cond(e)
-                if sv is False:  # この elif は通らない: 次の枝へ
+                if sv is False:  # this elif is not taken: continue to the next branch
                     orelse = e.orelse
                     continue
-                if sv is True:  # この elif は、必ず通る: else として出力して、終わる
+                if sv is True:  # this elif is always taken: emit as else and finish
                     self.em.emit("} else {")
                     self.em.level += 1
                     self.stmts(e.body)
@@ -1240,7 +1239,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.em.emit("}")
 
     def ends_block(self, s: ast.stmt) -> bool:
-        """常に None の変数の検査の、必ず通る枝が return / raise などで終わるなら、同じ並びの以降の文は到達しない。"""
+        """If the always-taken branch of an always-None check ends with return/raise, later statements in the same sequence are unreachable."""
         if not isinstance(s, ast.If):
             return False
         live = self.static_cond(s)
@@ -1249,7 +1248,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return not self.inf.can_fall_through(s.body if live else s.orelse, self.scope)
 
     def live_names(self, body: list) -> set[str]:
-        """body のうち、通る側だけ（型から真偽が決まる if の、通らない側を除く）に現れる名前。"""
+        """Names appearing only in the taken paths of body (excluding untaken sides of statically decided ifs)."""
         names: set[str] = set()
 
         def walk(n: ast.AST) -> None:
@@ -1276,11 +1275,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     @staticmethod
     def dead_only(v, live: set[str]) -> bool:
-        """型が決まらず（BOTTOM を含む）、通る側のコードに現れない変数は、宣言しない（通らない分岐にだけ現れる変数）。"""
+        """Do not declare variables with undecidable types (containing BOTTOM) that do not appear in taken code (they appear only in untaken branches)."""
         return not is_complete(v.ty) and fill_default(v.ty) is None and v.name not in live
 
     def static_cond(self, node: ast.AST) -> bool | None:
-        """if、条件式の条件が、型から決まるなら、その結果（型推論が、最後の周回で記録したもの）。決まらなければ None。"""
+        """If an if/conditional condition is statically decided, its value (recorded by inference in the final iteration), or None."""
         return self.inf.static_conds.get(id(node))
 
     def loop_with_else(self, s, gen_loop) -> None:
@@ -1315,13 +1314,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         fi = self.cur_func
         assert fi is not None
         if fi.is_gen:
-            self.em.emit("return;")  # ジェネレータの終わり
+            self.em.emit("return;")  # end of generator
             return
         if s.value is None and fi.ret != NONE:
-            self.em.emit("return {};")  # 値を返す関数の、値のない return は、None を返す
+            self.em.emit("return {};")  # a bare return in a value-returning function returns None
             return
         if s.value is None or fi.ret == NONE:
-            if isinstance(s.value, ast.Call):  # `return print(x)`、`return g(x)`（g は None を返す）: 呼び出しを文として出力して、戻る
+            if isinstance(s.value, ast.Call):  # `return print(x)`, `return g(x)` (g returns None): emit the call as a statement and return
                 self.em.emit(f"{self.cg_call(s.value, as_stmt=True)};")
             elif s.value is not None:
                 self.em.emit(f"(void)({self.cg(s.value)});")
@@ -1338,7 +1337,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def st_Delete(self, s: ast.Delete) -> None:
         for t in s.targets:
             if isinstance(t, ast.Name):
-                continue  # 変数への del は、生成するコードがない（変数の型は、そのまま残る）
+                continue  # del of a variable generates no code (the variable type remains)
             assert isinstance(t, ast.Subscript)
             if isinstance(t.slice, ast.Slice):
                 sl = t.slice
@@ -1348,9 +1347,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             bt = self.type_of(t.value)
             self.em.emit(f"rt::DelItem({self.cg(t.value)}, {self.index_code(t.slice, bt)});")
 
-    # ------------------------------------------------------------ for ループ
+    # ------------------------------------------------------------ for loops
     def check_target(self, target: ast.expr, vt: Type, node: ast.AST) -> None:
-        """代入先の変数（タプルの分解を含む）の型へ、値の型 vt を渡せるか検査する。"""
+        """Check that a value of type vt can be passed to the target variable type (including tuple unpacking)."""
         if isinstance(target, ast.Name):
             self.check_types(vt, self.lookup(target, store=True).ty, node)
         elif isinstance(target, ast.Tuple) and isinstance(vt, TTuple) and len(target.elts) == len(vt.elems):
@@ -1358,7 +1357,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 self.check_target(el, et, node)
 
     def assign_loop_var(self, target: ast.expr, value: str, vt: Type, node: ast.AST) -> None:
-        """for 文の変数への代入。要素の型と、変数の型が食い違わないか検査する。"""
+        """Assign the iteration variable in a for statement; check that the element type and variable type agree."""
         self.check_target(target, vt, node)
         self.assign_value(target, value, vt, node, raw=True)
 
@@ -1447,7 +1446,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             em.emit(f"rt::Int {a} = {start}; rt::Int {b} = {stop}; rt::Int {st} = {step};")
             if len(args) == 3:
                 em.emit(f"rt::CheckRangeStep({st});")
-            advance = f"{i} = rt::RangeNext({i}, {b}, {st})" if len(args) == 3 else f"{i} += {st}"  # 刻み幅が 1 のときは、あふれない
+            advance = f"{i} = rt::RangeNext({i}, {b}, {st})" if len(args) == 3 else f"{i} += {st}"  # step 1 cannot overflow
             em.emit(f"for (rt::Int {i} = {a}; rt::RangeContinues({i}, {b}, {st}); {advance}) {{")
             em.level += 1
             self.assign_loop_var(target, i, INT, it)
@@ -1555,15 +1554,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(ta, TOpt):
                 code = self.unwrap(code, "TypeError", "'NoneType' object is not iterable")
                 ta = unopt(ta)
-            # set と dict は、反復の間に変更されても安全なよう、list にして（スナップショット）反復する
+            # Iterate set and dict over a list snapshot so mutation during iteration is safe
             if isinstance(ta, TClass):
                 return self.class_iter_code(code, ta)
             if ta == BYTES:
-                return f"rt::BytesToList({code})"  # bytes を反復すると、int
+                return f"rt::BytesToList({code})"  # iterating bytes yields int
             if isinstance(ta, TUnion):
                 return f"rt::UnionToList<{self.ct(self.inf.as_list_type(ta).elem, a)}>({code})"  # type: ignore[union-attr]
             if isinstance(ta, (TSet, TDict, TTuple, TDeque, TVTuple, TIter)) or ta in LIBS.iterables:
-                return f"rt::AsList({code})"  # ファイルオブジェクトなど、反復できるライブラリの型は、残りの行の list にする
+                return f"rt::AsList({code})"  # iterable library types such as files become a list of remaining lines
             return code
         finally:
             self.scope = saved
@@ -1574,23 +1573,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         t = self.type_v(a)
         lv = self.inf.as_list_type(t)
         if lv is None:
-            raise CompileError(f"{t} は反復できません", getattr(a, "lineno", None))
+            raise CompileError(f"{t} is not iterable", getattr(a, "lineno", None))
         return lv.elem
 
     def zip_elem_type(self, it: ast.Call) -> Type:
         return TTuple(tuple(self.elem_of_source(a) for a in it.args))
 
-    # ------------------------------------------------------------ 式
+    # ------------------------------------------------------------ expressions
     FRESH_CALLS = {"list", "set", "dict", "deque", "defaultdict", "Counter"}
 
     def is_fresh(self, e: ast.expr) -> bool:
-        """新しく作る空のコンテナの式（`[]`、`{}`、`set()` など）か。型は、渡す先の型に合わせて決まる。"""
+        """Whether this is a newly built empty container (`[]`, `{}`, `set()`, etc.); its type follows the destination."""
         if isinstance(e, (ast.List, ast.Set, ast.Dict, ast.Tuple, ast.ListComp, ast.SetComp, ast.DictComp, ast.Constant)):
-            return True  # 要素の式は、それぞれ cg で検査する
+            return True  # element expressions are checked individually in cg
         if isinstance(e, ast.Call):
             f = e.func
             name = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else "")
-            path = self.inf.native_path(f, self.scope)  # `DD = defaultdict` のような別名も、元の名前で判断する
+            path = self.inf.native_path(f, self.scope)  # resolve aliases such as `DD = defaultdict` to the original name
             if path is not None:
                 name = path.rsplit(".", 1)[-1]
             return name == "defaultdict" or (name in self.FRESH_CALLS and not e.args)
@@ -1599,7 +1598,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return False
 
     def check_flow(self, e: ast.expr, expected: Type) -> None:
-        """式 e の値を、型 expected の入れ物へ渡すとき、コンテナの型が食い違わないか検査する。"""
+        """Check for a container type mismatch when passing expression e to a destination of type expected."""
         src = self.inf.expr_types.get(id(e))
         if src is None and isinstance(e, ast.Name):
             v = self.inf.var_of(e, self.scope)
@@ -1614,10 +1613,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     FRESH_LIST_FUNCS = {"list", "sorted", "map"}
 
     def converts_to_union_list(self, e: ast.expr, src: Type, expected: Type) -> bool:
-        """式 e が、新しく作る list[T] を返す呼び出し（`s.split()`、`sorted(...)` など）で、渡す先が、T を arm に持つ要素のユニオン型の list か。
+        """Whether e is a call that returns a newly built list[T] (`s.split()`, `sorted(...)`, etc.) and the destination is a list whose element union has T as an arm.
 
-        新しく作る list は、ほかに参照がないので、要素をユニオン型にした list へ、コピーして渡せる（`rt::ToUnionList`）。
-        """
+        The new list has no other references, so it can be copied to a list with union elements (`rt::ToUnionList`)."""
         src, expected = unopt(src), unopt(expected)
         if not (isinstance(src, TList) and isinstance(expected, TList) and isinstance(expected.elem, TUnion)
                 and src.elem in expected.elem.arms and isinstance(e, ast.Call)):
@@ -1628,25 +1626,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return isinstance(f, ast.Name) and f.id in self.FRESH_LIST_FUNCS and self.inf.var_of(f, self.scope) is None
 
     def is_deque_of_literal(self, e: ast.expr) -> bool:
-        """`deque([...])`（リテラルか内包表記から作る deque）か。"""
+        """Whether this is `deque([...])` (a deque built from a literal or comprehension)."""
         if not (isinstance(e, ast.Call) and e.args and isinstance(e.args[0], (ast.List, ast.ListComp))):
             return False
         path = self.inf.native_path(e.func, self.scope)
         return path is not None and path.rsplit(".", 1)[-1] == "deque"
 
     def is_fresh_repeat(self, e: ast.expr) -> bool:
-        """`[x] * n`、`[x] * a * b` のように、リテラルか内包表記を、繰り返して作る式か。"""
+        """Whether this is `[x] * n` or `[x] * a * b`, repeating a literal or comprehension."""
         if isinstance(e, (ast.List, ast.ListComp)):
             return True
         return isinstance(e, ast.BinOp) and isinstance(e.op, ast.Mult) and (
             self.is_fresh_repeat(e.left) or self.is_fresh_repeat(e.right))
 
     def builds_as(self, e: ast.expr, src: Type, expected: Type) -> bool:
-        """式 e が、新しく作るコンテナの式で、期待される型 expected（要素がユニオン型に広がったもの）で、そのまま組み立てられるか。
+        """Whether e is a newly built container expression that can be built directly as the expected type (with union-widened elements).
 
-        要素の型が食い違った変数は、list[ユニオン型] になる。その変数へ渡す式が、リテラル、内包表記、`[x] * n` のように、
-        その場で作るコンテナなら、期待される型で作れば、参照を共有する別のコンテナはない（広げた型で、最初から作る）。
-        """
+        A variable with mismatched element types becomes list[union]. If the expression passed to it is a literal, a comprehension, or `[x] * n`,
+        built on the spot, it can be built as the expected type; no other container shares it (build it widened from the start)."""
         if self.is_deque_of_literal(e):
             return isinstance(expected, TDeque) and isinstance(src, TDeque) and join(src, expected, elem_union=True) == expected
         if not isinstance(e, (ast.List, ast.ListComp, ast.BinOp, ast.Tuple)):
@@ -1654,29 +1651,29 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(e, ast.BinOp) and not self.is_fresh_repeat(e):
             return False
         try:
-            return join(unopt(src), unopt(expected), elem_union=True) == unopt(expected)  # src を、expected の型に広げられる（ユニオン型の要素、tuple[T, ...]）
+            return join(unopt(src), unopt(expected), elem_union=True) == unopt(expected)  # src can widen to expected (union elements, tuple[T, ...])
         except JoinError:
             return False
 
     def check_types(self, src: Type, expected: Type, node: ast.AST) -> None:
         if mismatch(src, expected):
             raise CompileError(
-                f"型が食い違っています: {emitted(src)} の値を、{expected} として使っています"
-                "（同じコンテナの要素の型が、別の経路から別々に決まりました。"
-                "型注釈を付けるか、空のコンテナを使う前に要素を入れてください）", getattr(node, "lineno", None))
+                f"type mismatch: using a value of {emitted(src)} as {expected} "
+                "(the element type of the same container was decided differently through another path; "
+                "add a type annotation or insert elements before using an empty container)", getattr(node, "lineno", None))
 
     def cg(self, e: ast.expr, expected: Type | None = None) -> str:
         m = getattr(self, "cg_" + type(e).__name__, None)
         if m is None:
-            raise CompileError(f"未対応の式: {type(e).__name__}", getattr(e, "lineno", None))
+            raise CompileError(f"unsupported expression: {type(e).__name__}", getattr(e, "lineno", None))
         if expected is not None:
             self.check_flow(e, expected)
         ud = self.inf.union_memo.get(id(e)) if self.inf.union_seen else None
         if id(e) in self.expr_overrides:
             code = self.expr_overrides[id(e)]
-        elif self.inf.union_seen and id(e) in self.inf.chain_lowered:  # ユニオン型を含む、連鎖した比較
+        elif self.inf.union_seen and id(e) in self.inf.chain_lowered:  # chained comparison involving a union
             code = self.cg(self.inf.chain_lowered[id(e)], expected)
-        elif ud is not None:  # ユニオン型の被演算子を持つ操作は、arm ごとのコードへ、実行時に振り分ける
+        elif ud is not None:  # operations with a union operand dispatch to per-arm code at runtime
             code = self.cg_dispatch(ud[1], expected, False)  # type: ignore[arg-type]
         else:
             code = m(e, as_stmt=False, expected=expected) if m == self.cg_Call else m(e, expected)
@@ -1690,24 +1687,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             else:
                 code = self.union_code(code, src, unopt(expected), e)
         if expected is not None and isinstance(unopt(expected), TVTuple) and isinstance(self.inf.expr_types.get(id(e)), TTuple):
-            code = f"rt::ToVTuple<{self.ct(unopt(expected).elem, e)}>({code})"  # tuple は不変なので、tuple[T, ...] へ、値として作り直せる
+            code = f"rt::ToVTuple<{self.ct(unopt(expected).elem, e)}>({code})"  # tuples are immutable, so they can be rebuilt as tuple[T, ...]
         elif (isinstance(expected, TOpt) and isinstance(expected.inner, TVTuple) and isinstance(self.inf.expr_types.get(id(e)), TOpt)
               and isinstance(self.inf.expr_types[id(e)].inner, TTuple)):  # type: ignore[union-attr]
             code = f"rt::ToOptVTuple<{self.ct(expected.inner.elem, e)}>({code})"
-        if id(e) in self.inf.union_applied:  # ユニオン型の値を、使われる型として、実行時に検査して取り出す
+        if id(e) in self.inf.union_applied:  # unwrap a union value as the used type, checked at runtime
             code = self.poly_narrow_code(code, self.inf.union_narrow[id(e)])
         if self.int_overflow == "promote" and expected == FLOAT and self.inf.expr_types.get(id(e)) == INT:
-            code = f"(double)({code})"  # Int は、double に、暗黙には変換されない
+            code = f"(double)({code})"  # Int does not implicitly convert to double
         return code
 
     def union_code(self, code: str, src: Type | None, dst: TUnion, e: ast.expr) -> str:
-        """型 src の値を、ユニオン型 dst の値にする（src が arm なら、その arm の値。src がユニオン型なら、arm の対応で作り直す）。"""
+        """Convert a value of type src to union dst (an arm if src is an arm; rebuild a union by arm mapping)."""
         if src is None or src == dst or isinstance(src, TOpt):
             return code
         du = self.ct(dst, e)
         if isinstance(src, TUnion):
             if not all(a in dst.arms for a in src.arms):
-                raise CompileError(f"内部エラー: ユニオン型の変換 {src} -> {dst}", getattr(e, "lineno", None))
+                raise CompileError(f"internal error: union conversion {src} -> {dst}", getattr(e, "lineno", None))
             return f"rt::UnionConvert<{du}>({code}, std::array<size_t, {len(src.arms)}>{{{', '.join(str(dst.arms.index(a)) for a in src.arms)}}})"
         if src in dst.arms:
             return f"{du}::Of<{dst.arms.index(src)}>({code})"
@@ -1722,11 +1719,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                           and (arm.nullable or not src.nullable)]
             if len(compatible) == 1:
                 return f"{du}::Of<{compatible[0]}>({code})"
-        fits = [a for a in dst.arms if fill_holes(src, a) == a]  # 未確定の空リテラル（resolve_type が、arm の型で出力する）
+        fits = [a for a in dst.arms if fill_holes(src, a) == a]  # undecided empty literals (resolve_type emits them as the arm type)
         if len(fits) == 1:
             arm = fits[0]
             if isinstance(src, TList) and isinstance(arm, TList) and src != arm:
-                et = self.ct(arm.elem, e, ": union の list の要素")
+                et = self.ct(arm.elem, e, ": element of a union list")
                 code = f"rt::ConvertList<{et}>({code})"
             return f"{du}::Of<{dst.arms.index(arm)}>({code})"
         return code
@@ -1759,10 +1756,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::UnionAsInt({code}, {1 if what == 'index' else 0})"
         if want == TList(STR):
             return f"rt::UnionListAsStr({code})"
-        raise CompileError("内部エラー: ユニオン型の取り出し先の型", 0)
+        raise CompileError("internal error: target type for union extraction", 0)
 
     def cg_NamedExpr(self, e: ast.NamedExpr, expected) -> str:
-        """`(x := 値)` は、C++ の代入式 `(x = 値)` にする（値が、式の値になる）。"""
+        """Lower `(x := value)` to the C++ assignment expression `(x = value)` (the assigned value is the expression value)."""
         v = self.lookup(e.target, store=True)  # type: ignore[arg-type]
         return f"({self.cname(v)} = {self.cg(e.value, v.ty)})"
 
@@ -1771,13 +1768,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(v, bool):
             return "true" if v else "false"
         if isinstance(v, int):
-            if self.int_overflow == "promote":  # Int を引数に取る関数が、選ばれるように、Int の値にする
-                if not -(1 << 63) < v < (1 << 63):  # INT64_C では書けない値
+            if self.int_overflow == "promote":  # make it Int so functions taking Int are selected
+                if not -(1 << 63) < v < (1 << 63):  # not writable with INT64_C
                     return f'rt::Int::from_string("{v}")'
                 return f"rt::Int(INT64_C({v}))"
             return f"INT64_C({v})"
         if isinstance(v, float):
-            if v != v or v in (float("inf"), float("-inf")):  # 1e309 などの定数は、inf になる
+            if v != v or v in (float("inf"), float("-inf")):  # constants such as 1e309 become inf
                 return "std::numeric_limits<double>::infinity()" if v > 0 else "(-std::numeric_limits<double>::infinity())"
             return repr(v)
         if isinstance(v, str):
@@ -1786,9 +1783,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::Bytes({cpp_str(v.decode('ascii'))})"
         if v is None:
             if isinstance(expected, (TClass, TOpt)):
-                return f"{self.ct(expected, e)}()"  # 空の参照、空の Optional
+                return f"{self.ct(expected, e)}()"  # empty reference or empty Optional
             return "rt::NoneType{}"
-        raise CompileError("未対応の定数です", e.lineno)
+        raise CompileError("unsupported constant", e.lineno)
 
     def cg_Name(self, e: ast.Name, expected) -> str:
         builtin_class = self.inf.builtin_class_refs.get(id(e))
@@ -1803,7 +1800,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return value
             if e.id in self.inf.classes:
                 return f'rt::ClassRef{{"{e.id}", true}}'
-            return self.func_value_code(e, expected)  # 関数を値として使う
+            return self.func_value_code(e, expected)  # use the function as a value
         return self.cname(self.lookup(e))
 
     BUILTIN_TYPE_NAMES = {INT: "int", FLOAT: "float", STR: "str", BOOL: "bool", BYTES: "bytes", NONE: "NoneType"}
@@ -1886,7 +1883,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return code
         if self.type_v(e.value) == EXC and e.attr == "args":
             return f"rt::ExcArgs({self.cg(e.value)})"
-        aspec = LIBS.attrs.get((self.type_v(e.value), e.attr))  # ライブラリの型の属性
+        aspec = LIBS.attrs.get((self.type_v(e.value), e.attr))  # attribute of a library type
         if aspec is not None:
             return LIBS.emit_attr(self, aspec, e.value, e.attr)
         at = self.type_v(e.value)
@@ -1897,7 +1894,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered([e.value], [self.cg(e.value)], lambda c: cpp_str(at.code) if e.attr == "typecode" else f"INT64_C({ITEMSIZE[at.code]})")
         if at == STR and e.attr in ("index", "find", "rindex", "rfind", "count"):
             return self.func_value_code(e, expected)
-        raise CompileError("属性アクセスは未対応です", e.lineno)
+        raise CompileError("attribute access is not supported", e.lineno)
 
     def cg_JoinedStr(self, e: ast.JoinedStr, expected) -> str:
         vals = [v for v in e.values if isinstance(v, ast.FormattedValue)]
@@ -1918,10 +1915,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     elif fv.conversion == 115:  # !s
                         c = f"rt::Str(rt::ToStr({c}))"
                     elif fv.conversion == 97:  # !a
-                        raise CompileError("!a は未対応です", e.lineno)
+                        raise CompileError("!a is not supported", e.lineno)
                     if (spec or dynamic) and isinstance(self.type_of(fv.value), TOpt):
                         c = self.unwrap(c, "TypeError", "unsupported format string passed to NoneType.__format__")
-                    if dynamic:  # 入れ子の {} を含む書式指定は、実行時に文字列を組み立てる
+                    if dynamic:  # a format spec with nested {} builds the string at runtime
                         parts.append(f"rt::Format({c}, {self.cg(fv.format_spec)})")
                     elif spec:
                         parts.append(f"rt::Format({c}, {cpp_str(spec)})")
@@ -1951,7 +1948,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"(+{self.as_int(x, t)})"
         if isinstance(e.op, ast.Invert):
             return f"(~{self.as_int(x, t)})"
-        raise CompileError("未対応の単項演算です", e.lineno)
+        raise CompileError("unsupported unary operation", e.lineno)
 
     def int_bounds(self, e: ast.expr) -> tuple[int, int] | None:
         constant = self.const_int_of(e)
@@ -1967,7 +1964,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_BinOp(self, e: ast.BinOp, expected) -> str:
         if id(e) in self.inf.percent_plans:
             return self.percent_code(e)
-        if id(e) in self.inf.none_binops:  # None を被演算子に持つ演算: 両辺を評価してから、TypeError
+        if id(e) in self.inf.none_binops:  # operation with None: evaluate both sides, then TypeError
             return f"rt::OperandError({self.cg(e.left)}, {self.cg(e.right)}, {cpp_str(self.inf.none_binops[id(e)])})"
         if self.int_overflow == "promote" and isinstance(e.op, ast.Mod):
             product = e.left
@@ -1986,11 +1983,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if self.int_overflow == "promote" and isinstance(e.op, (ast.FloorDiv, ast.Mod)):
             k = self.const_int_of(e.right)
             if k is not None and k != 0 and self.type_of(e.left) == INT and self.type_of(e.right) == INT:
-                # 定数での // と % は、定数の除数の版（コンパイラが、除算を乗算に置き換えられる）
+                # // and % by a constant use the constant-divisor form (the compiler can turn division into multiplication)
                 fn = "rt::FloorDivK" if isinstance(e.op, ast.FloorDiv) else "rt::ModK"
                 return self.ordered([e.left], [self.cg(e.left)], lambda c: f"{fn}({c[0]}, INT64_C({k}))")
         if self.int_overflow == "promote" and isinstance(e.op, ast.BitAnd):
-            # (x >> k) & 1 は、シフトの結果（巨大な整数）を作らずに、ビットを調べる
+            # (x >> k) & 1 tests a bit without building the shifted huge integer
             for sh, one in ((e.left, e.right), (e.right, e.left)):
                 if (isinstance(one, ast.Constant) and type(one.value) is int and one.value == 1
                         and isinstance(sh, ast.BinOp) and isinstance(sh.op, ast.RShift)
@@ -2010,13 +2007,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         lt, rt = unopt(lt0), unopt(rt0)
         res = self.inf.expr_types.get(id(e))
         if isinstance(expected, (TList, TSet)) and is_complete(expected):
-            exp_side = expected  # [None] * n のように、期待される型へ広げられるときは、期待に合わせる
+            exp_side = expected  # when it can widen to the expected type ([None] * n), use the expected type
         else:
             exp_side = res if isinstance(res, (TList, TSet)) else None
         def convert(code: str, t: Type) -> tuple[str, Type]:
-            # list[int] + list[float] のように要素の型が違うときは、結果の型に合わせて要素を変換する
+            # When element types differ (list[int] + list[float]), convert elements to the result type
             if isinstance(e.op, ast.Add) and isinstance(res, TList) and isinstance(t, TList) and t != res:
-                return f"rt::ConvertList<{self.ct(res.elem, e, ': リストの要素型')}>({code})", res
+                return f"rt::ConvertList<{self.ct(res.elem, e, ': list element type')}>({code})", res
             return code, t
 
         def build(c: list[str]) -> str:
@@ -2033,7 +2030,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             [e.left, e.right], [self.cg(e.left, exp_side), self.cg(e.right, exp_side)], build)
 
     def binop(self, op: ast.operator, l: str, lt: Type, r: str, rt: Type) -> str:
-        if LIBS.involves(lt, rt):  # ライブラリの型の演算（libs の登録表）
+        if LIBS.involves(lt, rt):  # library-type operation (libs registry)
             return LIBS.emit_binop(self, SYMBOLS[type(op)], l, lt, r, rt)
         if isinstance(lt, TClass) or isinstance(rt, TClass):
             return self.class_binop_code(op, l, lt, r, rt)
@@ -2073,9 +2070,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::IMul({self.as_int(l, lt)}, {self.as_int(r, rt)})"
             return f"({self.mixed_num(l, lt, rt)} * {self.mixed_num(r, rt, lt)})"
         if isinstance(op, ast.Div):
-            if both_int and self.int_overflow == "promote":  # 整数どうしは、正しく丸めた結果にする
+            if both_int and self.int_overflow == "promote":  # integers use correctly rounded results
                 return f"rt::TrueDiv({self.as_int(l, lt)}, {self.as_int(r, rt)})"
-            fn = "rt::Div" if both_int else "rt::FloatDiv"  # ZeroDivisionError のメッセージが異なる
+            fn = "rt::Div" if both_int else "rt::FloatDiv"  # different ZeroDivisionError messages
             return f"{fn}({self.as_double(l)}, {self.as_double(r)})"
         if isinstance(op, (ast.FloorDiv, ast.Mod)):
             fn = "rt::FloorDiv" if isinstance(op, ast.FloorDiv) else "rt::Mod"
@@ -2094,10 +2091,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(op, (ast.LShift, ast.RShift)):
             fn = "rt::IShl" if isinstance(op, ast.LShift) else "rt::IShr"
             return f"{fn}((rt::Int)({l}), (rt::Int)({r}))"
-        raise CompileError("未対応の二項演算です")
+        raise CompileError("unsupported binary operation")
 
     def raw_type_of(self, e: ast.expr) -> Type:
-        """式自身が作る値の型。使う側が型を決めた式（ユニオン型の値を int として使う添字など）は、取り出す前の（ユニオン型の）型。"""
+        """The type of the value the expression builds. For expressions whose use decides the type (e.g. indexing a union as int), the type before unwrapping (the union type)."""
         n = self.inf.union_narrow.get(id(e)) if id(e) in self.inf.union_applied else None
         return n[0] if n is not None else self.type_of(e)
 
@@ -2146,7 +2143,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if isinstance(bt, TOpt) and isinstance(op, (ast.In, ast.NotIn)):
                     return one(op, a, at, self.unwrap(b, "TypeError", "argument of type 'NoneType' is not iterable"),
                                unopt(bt))
-                at, bt = unopt(at), unopt(bt)  # Eq など: C++ の std::optional の比較に任せる
+                at, bt = unopt(at), unopt(bt)  # Eq etc.: leave it to C++ std::optional comparison
             if isinstance(at, TClass) or isinstance(bt, TClass) or isinstance(op, (ast.In, ast.NotIn)):
                 code = self.class_compare_code(op, a, at, b, bt)
                 if code is not None:
@@ -2170,7 +2167,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 res = (at == NONE)
                 if isinstance(op, ast.IsNot):
                     res = not res
-                return f"(static_cast<void>({a}), static_cast<void>({b}), {'true' if res else 'false'})"  # オペランドの評価は残す
+                return f"(static_cast<void>({a}), static_cast<void>({b}), {'true' if res else 'false'})"  # keep evaluating operands
             if isinstance(op, (ast.In, ast.NotIn)) and bt == BYTES and at in (INT, BOOL):
                 has = f"rt::BytesHasByte({b}, {a})"
                 return has if isinstance(op, ast.In) else f"(!{has})"
@@ -2184,19 +2181,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.Eq, ast.NotEq)):
                 fa, fb = eq_family(at), eq_family(bt)
                 if fa is not None and fb is not None and fa != fb:
-                    # 別の家族の値は、常に等しくない（オペランドの評価は残す）
+                    # Values of different families are never equal (keep evaluating operands)
                     return f"(static_cast<void>({a}), static_cast<void>({b}), {'false' if isinstance(op, ast.Eq) else 'true'})"
             if isinstance(at, TTuple) and isinstance(bt, TTuple) and len(at.elems) != len(bt.elems):
-                # 長さの違う tuple は std::tuple では比較できないので、辞書式の比較関数を使う
+                # Tuples of different lengths cannot be compared with std::tuple, so use a lexicographic comparison function
                 return f"(rt::TupleCmp({a}, {b}) {sym[type(op)]} 0)"
             return f"({a} {sym[type(op)]} {b})"
 
         def exp_of(other: ast.expr, op: ast.cmpop, x_is_left: bool) -> Type | None:
-            # 相手が list / set / dict / deque なら、空のリテラルの型をそれに合わせる
+            # When the other side is list/set/dict/deque, match the empty literal type to it
             t = unopt(self.type_of(other))
             if not (isinstance(t, (TList, TSet, TDict, TDeque)) and is_complete(t)):
                 return None
-            if isinstance(op, (ast.In, ast.NotIn)):  # `x in c`: x の型の目安は c の要素の型（c の型の目安はない）
+            if isinstance(op, (ast.In, ast.NotIn)):  # `x in c`: x's type hint is c's element type (no hint for c)
                 return (t.key if isinstance(t, TDict) else t.elem) if x_is_left else None
             return t
 
@@ -2219,18 +2216,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_IfExp(self, e: ast.IfExp, expected) -> str:
         live = self.static_cond(e)
-        if live is not None:  # 条件が、型から決まる: 通らない側は、出力しない
+        if live is not None:  # condition statically decided: do not emit the untaken side
             return self.cg(e.body if live else e.orelse, expected)
         t = self.raw_type_of(e)
         ct = self.ct(t, e)
         return f"({self.cond(e.test)} ? ({ct})({self.cg(e.body, t)}) : ({ct})({self.cg(e.orelse, t)}))"
 
     def resolve_type(self, own: Type, expected: Type | None, node: ast.AST | None = None) -> Type:
-        """式自身の型が未確定（空リテラル）のとき、期待される型で補う。それもなければ int と仮定する。"""
+        """When the expression type is undecided (empty literal), fill it with the expected type, or int."""
         if isinstance(expected, TOpt):
-            expected = expected.inner  # Optional の中身の型に合わせる（None は、cg_Constant が扱う）
+            expected = expected.inner  # match the Optional inner type (None is handled by cg_Constant)
         if is_complete(own):
-            # [None] * n のように、自身の型が、期待される型へ広げられる（None -> クラス、int -> float）ときは、期待に合わせる
+            # When the type can widen to expected ([None] * n, None -> class, int -> float), use expected
             if expected is not None and own != expected and is_complete(expected) and not isinstance(expected, TUnion):
                 try:
                     if join(own, expected, elem_union=True) == expected:
@@ -2238,13 +2235,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 except JoinError:
                     pass
             return own
-        if isinstance(expected, TUnion):  # ユニオン型の変数への代入: 未確定の空リテラルは、その型を補える arm の型にする
+        if isinstance(expected, TUnion):  # assign to a union: an empty literal takes an arm type that can fill it
             fits = [a for a in expected.arms if is_complete(fill_holes(own, a)) and fill_holes(own, a) == a]
             if len(fits) == 1:
                 return fits[0]
         if expected is not None and is_complete(expected):
             return expected
-        if isinstance(expected, (TList, TSet, TDeque, TDict)) and type(expected) is type(own):  # 期待される型も未確定: 補ってから合わせる
+        if isinstance(expected, (TList, TSet, TDeque, TDict)) and type(expected) is type(own):  # expected is also undecided: fill, then match
             fe = fill_default(expected)
             if fe is not None and fill_holes(own, fe) == fe:
                 return fe
@@ -2253,15 +2250,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_List(self, e: ast.List, expected) -> str:
         t = self.resolve_type(self.type_of(e), expected, e)
         if not isinstance(t, TList):
-            raise CompileError("内部エラー: リスト式の型", e.lineno)
-        et = self.ct(t.elem, e, ": リストの要素型")
+            raise CompileError("internal error: list expression type", e.lineno)
+        et = self.ct(t.elem, e, ": list element type")
         if any(isinstance(x, ast.Starred) for x in e.elts):
-            # 左から右に評価するため、文の並びで組み立てる
+            # Build with a sequence of statements to evaluate left to right
             parts = []
             for x in e.elts:
                 if isinstance(x, ast.Starred):
                     src = self.as_list_code(self.cg(x.value), self.type_of(x.value))
-                    push = f"rt::UnionAdopt<{et}>(v_)" if isinstance(t.elem, TUnion) else "v_"  # 要素の型が、ユニオン型へ広がるとき: 要素ごとに、ユニオン型へ入れる
+                    push = f"rt::UnionAdopt<{et}>(v_)" if isinstance(t.elem, TUnion) else "v_"  # when elements widen to a union: wrap each element
                     parts.append(f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back({push}); }}")
                 else:
                     parts.append(f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));")
@@ -2271,11 +2268,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_Tuple(self, e: ast.Tuple, expected) -> str:
         t = self.resolve_type(self.type_of(e), expected, e)
-        if isinstance(t, TVTuple):  # 渡す先が tuple[T, ...] のとき: 自身の型で作る（cg が、tuple[T, ...] へ作り直す）
+        if isinstance(t, TVTuple):  # destination is tuple[T, ...]: build with its own type (cg rebuilds it)
             t = self.type_of(e)
         if isinstance(t, TVTuple):
             # A starred element makes the length dynamic: build a list first.
-            et = self.ct(t.elem, e, ": タプルの要素型")
+            et = self.ct(t.elem, e, ": tuple element type")
             parts = []
             for x in e.elts:
                 if isinstance(x, ast.Starred):
@@ -2285,16 +2282,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     parts.append(f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));")
             return "([&]() { rt::List<" + et + "> r_; " + " ".join(parts) + f" return rt::VTupleOf<{et}>(r_); }})()"
         if not isinstance(t, TTuple):
-            raise CompileError("内部エラー: タプル式の型", e.lineno)
+            raise CompileError("internal error: tuple expression type", e.lineno)
         ctn = self.ct(t, e)
         items = ", ".join(self.cg(x, et) for x, et in zip(e.elts, t.elems))
-        return f"{ctn}{{{items}}}"  # 波括弧の初期化は、左から右への評価順が保証される
+        return f"{ctn}{{{items}}}"  # brace initialization guarantees left-to-right evaluation
 
     def cg_Set(self, e: ast.Set, expected) -> str:
         t = self.resolve_type(self.type_of(e), expected, e)
         if not isinstance(t, TSet):
-            raise CompileError("内部エラー: set 式の型", e.lineno)
-        et = self.ct(t.elem, e, ": set の要素型")
+            raise CompileError("internal error: set expression type", e.lineno)
+        et = self.ct(t.elem, e, ": set element type")
         if any(isinstance(x, ast.Starred) for x in e.elts):
             parts = []
             for x in e.elts:
@@ -2310,9 +2307,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_Dict(self, e: ast.Dict, expected) -> str:
         t = self.resolve_type(self.type_of(e), expected, e)
         if not isinstance(t, TDict):
-            raise CompileError("内部エラー: dict 式の型", e.lineno)
-        kt = self.ct(t.key, e, ": dict のキーの型")
-        vt = self.ct(t.val, e, ": dict の値の型")
+            raise CompileError("internal error: dict expression type", e.lineno)
+        kt = self.ct(t.key, e, ": dict key type")
+        vt = self.ct(t.val, e, ": dict value type")
         items = ", ".join(
             f"{{({kt})({self.cg(k, t.key)}), ({vt})({self.cg(v, t.val)})}}" for k, v in zip(e.keys, e.values))
         return f"rt::MakeDict<{kt}, {vt}>({{{items}}})"
@@ -2327,11 +2324,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return self.cg_comp(e, expected, TDict)
 
     def cg_comp(self, e, expected, kind) -> str:
-        """list / set / dict の内包表記。結果を作る即時実行のラムダとして出力する。"""
-        t = self.resolve_type(self.raw_type_of(e), expected, e)  # 使う側が型を決めた式（ユニオン型の要素の list を、list[str] として読む join など）は、取り出す前の型で作る
+        """List/set/dict comprehension, emitted as an immediately invoked lambda that builds the result."""
+        t = self.resolve_type(self.raw_type_of(e), expected, e)  # for use-site-typed expressions (e.g. join reading a union list as list[str]), build with the pre-unwrap type
         if not isinstance(t, kind):
-            raise CompileError("内部エラー: 内包表記の型", e.lineno)
-        lt = self.ct(t, e, ": 内包表記")
+            raise CompileError("internal error: comprehension type", e.lineno)
+        lt = self.ct(t, e, ": comprehension")
         cs = self.inf.comp_scopes[id(e)]
         r = self.new_tmp("r")
         outer = self.scope
@@ -2345,7 +2342,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     et = self.ct(t.elem, e)
                     return f"rt::SetAdd({r}, ({et})({self.cg(e.elt, t.elem)}));"
                 kt, vt = self.ct(t.key, e), self.ct(t.val, e)
-                # キー、値の順に評価する（Python と同じ）
+                # Evaluate keys before values (as in Python)
                 return self.ordered(
                     [e.key, e.value],
                     [f"({kt})({self.cg(e.key, t.key)})", f"({vt})({self.cg(e.value, t.val)})"],
@@ -2356,7 +2353,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def build() -> None:
             self.em.emit(f"{lt} {r};")
             for v in cs.vars.values():
-                self.em.emit(f"{self.ct(v.ty, e, f': 内包表記の変数 {v.name}')} {self.cname(v)}{{}};")
+                self.em.emit(f"{self.ct(v.ty, e, f': comprehension variable {v.name}')} {self.cname(v)}{{}};")
             self.gen_generators(e, 0, cs, outer, leaf)
             self.em.emit(f"return {r};")
 
@@ -2364,31 +2361,31 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"([&]() -> {lt} {{\n{body}\n}})()"
 
     def first_of_generator(self, e: ast.Call) -> str:
-        """next(ジェネレータ式[, 既定値]): 最初の要素で止まる（それ以降の要素の式は評価しない）。要素がなければ、既定値か StopIteration。"""
+        """next(generator[, default]): stop at the first element (later element expressions are not evaluated); without elements, use the default or StopIteration."""
         g = e.args[0]
         lc = g._lc  # type: ignore[attr-defined]
         cs = self.inf.comp_scopes[id(lc)]
         outer = self.scope
         t = self.type_of(e)
-        ct = self.ct(t, e, ": next の値")
+        ct = self.ct(t, e, ": next value")
 
         def leaf() -> None:
             self.em.emit(f"return ({ct})({self.with_scope(cs, lambda: self.cg(g.elt, t))});")
 
         def build() -> None:
-            if len(e.args) == 2:  # 既定値は、ジェネレータの本体が動く前に評価される
+            if len(e.args) == 2:  # the default is evaluated before the generator body starts
                 self.em.emit(f"auto dflt_ = ({ct})({self.cg(e.args[1], t)});")
             for v in cs.vars.values():
-                self.em.emit(f"{self.ct(v.ty, g, f': 内包表記の変数 {v.name}')} {self.cname(v)}{{}};")
+                self.em.emit(f"{self.ct(v.ty, g, f': comprehension variable {v.name}')} {self.cname(v)}{{}};")
             self.gen_generators(lc, 0, cs, outer, leaf)
             self.em.emit("return dflt_;" if len(e.args) == 2 else 'rt::Fatal("StopIteration", "");')
 
         return f"([&]() -> {ct} {{\n{self.capture(build)}\n}})()"
 
     def short_circuit(self, g: ast.GeneratorExp, is_any: bool) -> str:
-        """any(式 for ...) と all(式 for ...) を、要素を作りながら判定するラムダにする。
+        """Turn any(expr for ...) and all(expr for ...) into a lambda that evaluates elements lazily.
 
-        結果が決まった時点で止める（Python のジェネレータと同じく、それ以降の要素の式は評価しない）。"""
+        Stop when the result is decided (later element expressions are not evaluated, as in a Python generator)."""
         lc = g._lc  # type: ignore[attr-defined]
         cs = self.inf.comp_scopes[id(lc)]
         outer = self.scope
@@ -2399,7 +2396,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
         def build() -> None:
             for v in cs.vars.values():
-                self.em.emit(f"{self.ct(v.ty, g, f': 内包表記の変数 {v.name}')} {self.cname(v)}{{}};")
+                self.em.emit(f"{self.ct(v.ty, g, f': comprehension variable {v.name}')} {self.cname(v)}{{}};")
             self.gen_generators(lc, 0, cs, outer, leaf)
             self.em.emit("return false;" if is_any else "return true;")
 
@@ -2440,7 +2437,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return self.cg_ListComp(e._lc, expected)  # type: ignore[attr-defined]
 
     def opt_bound(self, code: str) -> str:
-        """std::optional<Int> を、ランタイムの std::optional<int64_t> の引数にする（範囲を超える値は、端に丸める）"""
+        """Pass std::optional<Int> to the runtime std::optional<int64_t> (out-of-range values clamp to the ends)."""
         return f"rt::BoundOf({code})" if self.int_overflow == "promote" else code
 
     def opt(self, x: ast.expr | None) -> str:
@@ -2466,7 +2463,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return self.ordered([e.value, sl], [base, self.cg(sl)],
                                     lambda c: f"rt::MemoryViewSlice({c[0]}, {c[1]}.start, {c[1]}.stop, {c[1]}.step)")
             return self.ordered([e.value, sl], [base, self.index_code(sl, bt)], lambda c: f"rt::MemoryViewAt({c[0]}, {c[1]})")
-        if LIBS.is_opaque(bt) and not isinstance(e.slice, ast.Slice):  # ライブラリの型の添字
+        if LIBS.is_opaque(bt) and not isinstance(e.slice, ast.Slice):  # subscript of a library type
             return LIBS.emit_call(self, LIBS.methods[(bt, "__getitem__")], LIBS.getitem_call(e), receiver=e.value)
         base = self.sub_base(e.value)
         sl = e.slice
@@ -2529,8 +2526,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 [e.value, sl], [self.obj_code(e.value, "__getitem__"), self.cg(sl, fi.params[1].ty)],
                 lambda c: self.mcall(fi, [c[0], c[1]]))
         if isinstance(bt, TTuple) and self.inf.const_index(sl) is None:
-            rt_ = self.ct(self.type_of(e), e, ": タプルの要素")
-            fn = "TupleAtUnion" if isinstance(self.type_of(e), TUnion) else "TupleAt"  # 要素の型がそろわない tuple は、ユニオン型の要素
+            rt_ = self.ct(self.type_of(e), e, ": tuple element")
+            fn = "TupleAtUnion" if isinstance(self.type_of(e), TUnion) else "TupleAt"  # non-uniform tuple uses union elements
             return self.ordered([e.value, sl], [base, self.index_code(sl, bt)],
                                 lambda c: f"rt::{fn}<{rt_}>({c[0]}, {c[1]})")
         if isinstance(bt, TTuple):
@@ -2543,12 +2540,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             [e.value, sl], [base, self.index_code(sl, bt)],
             lambda c: f"rt::At({c[0]}, {c[1]})")
 
-    # ------------------------------------------------------------ 呼び出し
+    # ------------------------------------------------------------ calls
     def cg_Call(self, e: ast.Call, as_stmt: bool = False, expected: Type | None = None) -> str:
         return self.cg_call(e, as_stmt, expected)
 
     def cg_dispatch(self, ud, expected: Type | None, as_stmt: bool) -> str:
-        """ユニオン型の被演算子を持つ操作: 値のタグ（arm）を調べて、arm ごとのコード（UnionDispatch の複製）へ振り分ける。"""
+        """Operation with a union operand: inspect the runtime tag (arm) and dispatch to per-arm code (UnionDispatch clones)."""
         r = ud.rtype
         if not as_stmt and not is_complete(r) and isinstance(ud.orig, ast.Subscript):
             # The element type of a nested empty list can stay undetermined;
@@ -2568,7 +2565,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             # list); the surrounding expression tells us the result type.
             r = expected
         void = r in (NONE, BOTTOM)
-        ret = "void" if void else self.ct(r, ud.orig, ": ユニオン型の操作の値")
+        ret = "void" if void else self.ct(r, ud.orig, ": value of a union operation")
         u = self.new_tmp("u")
         code = self.cg(ud.child)
         if isinstance(self.type_of(ud.child), TOpt):
@@ -2658,10 +2655,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if target.kind == NATIVE:
             code = self.cg_native(target.ref, e, expected)
             if not as_stmt and self.inf.expr_types.get(id(e)) == NONE:
-                return f"({code}, rt::NoneType())"  # None を返す呼び出し（s.add(x)、l.append(x) など）の値を使う
+                return f"({code}, rt::NoneType())"  # use the value of a call returning None (s.add(x), l.append(x), etc.)
             return code
         if target.kind == OPEN_STDIN:
-            if isinstance(e.args[0], ast.NamedExpr):  # open(x := 0): x に 0 を代入してから、標準入力を読む
+            if isinstance(e.args[0], ast.NamedExpr):  # open(x := 0): assign 0 to x, then read stdin
                 return f"(static_cast<void>({self.cg(e.args[0])}), rt::OpenFile(int64_t(0), rt::Str(\"r\")))"
             return 'rt::OpenFile(int64_t(0), rt::Str("r"))'
         if target.kind == USER:
@@ -2677,38 +2674,38 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         code = self.cg_method(e, as_stmt)
         if (not as_stmt and self.inf.expr_types.get(id(e)) == NONE and isinstance(e.func, ast.Attribute)
                 and isinstance(self.type_v(e.func.value), (TList, TSet, TDict, TDeque))):
-            return f"({code}, rt::NoneType())"  # None を返す組み込みのメソッド（s.add(x)、l.append(x)）の値を使う
+            return f"({code}, rt::NoneType())"  # use the value of a built-in method returning None (s.add(x), l.append(x))
         return code
 
     def cg_super_call(self, e: ast.Call, name: str, as_stmt: bool) -> str:
-        """super().method(...): 基底クラスの定義を、直接呼ぶ（self をそのまま渡す）。"""
+        """super().method(...): call the base-class definition directly (pass self as-is)."""
         ci = self.cur_func.cls  # type: ignore[union-attr]
         fi = ci.base.methods.get(name) if ci.base is not None else None
         if fi is None:
-            if ci.is_exc and name == "__init__":  # 組み込みの例外の __init__: 引数が args になる
+            if ci.is_exc and name == "__init__":  # built-in exception __init__: arguments become args
                 me = self.cname(self.cur_func.params[0])  # type: ignore[union-attr]
                 items = ", ".join(f"rt::MakeExcArg({self.cg(a)})" for a in self.inf.bound[id(e)])
                 return f"({me}->args = rt::VTuple<rt::ExcArg>(std::vector<rt::ExcArg>{{{items}}}), (void)0)"
-            return "((void)0)"  # 基底クラスに __init__ がない
+            return "((void)0)"  # the base has no __init__
         if fi.ret == NONE and not as_stmt:
-            raise CompileError(f"None を返すメソッド {name} の値は使えません", e.lineno)
+            raise CompileError(f"the value of method {name}, which returns None, cannot be used", e.lineno)
         bound = self.inf.bound[id(e)]
         codes = [self.cg(a, p.ty) for a, p in zip(bound, fi.params[1:])]
         me = self.cname(self.cur_func.params[0])  # type: ignore[union-attr]
         return self.ordered(list(bound), codes, lambda c: f"{fi.cname}({', '.join([me] + c)})")
 
     def exception_code(self, name: str, args: list[ast.expr]) -> str:
-        """組み込みの例外の値（rt::PyException）を作る式。"""
+        """An expression creating a built-in exception value (rt::PyException)."""
         codes = [f"rt::ArgV({self.cg(a)})" for a in args]
         return f'rt::PyException("{name}", std::vector<rt::PolyValue>{{{", ".join(codes)}}})'
 
     def st_Try(self, s: ast.Try) -> None:
         em = self.em
         if self.exits_block(s.finalbody):
-            raise CompileError("finally の中の return、break、continue、yield は未対応です", s.lineno)
+            raise CompileError("return, break, continue, and yield inside finally are not supported", s.lineno)
         em.emit("{")
         em.level += 1
-        if s.finalbody:  # finally は、ブロックを出るとき（return、break、continue、例外も含む）に実行する
+        if s.finalbody:  # finally runs when leaving the block (including return, break, continue, and exceptions)
             guard = self.new_tmp("fin")
             em.emit(f"rt::Finally {guard}([&]() {{")
             em.level += 1
@@ -2741,7 +2738,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 em.level += 1
                 if h.name:
                     v = self.scope.lookup(h.name)
-                    if isinstance(v.ty, TClass):  # ユーザー定義の例外: 投げられたオブジェクトを取り出す
+                    if isinstance(v.ty, TClass):  # user-defined exception: extract the thrown object
                         em.emit(f"{self.cname(v)} = std::static_pointer_cast<{v.ty.name}>({ex}.object);")
                     else:
                         em.emit(f"{self.cname(v)} = {ex};")
@@ -2750,7 +2747,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 self.in_handler -= 1
                 em.level -= 1
             em.emit("} else {")
-            em.emit("    throw;  // どの except にも合わない例外は、外側へ")
+            em.emit("    throw;  // an exception matching no except propagates outward")
             em.emit("}")
             em.level -= 1
             em.emit("}")
@@ -2764,7 +2761,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         em.emit("}")
 
     def exits_block(self, stmts: list[ast.stmt]) -> bool:
-        """文の並びが、外側へ抜ける文（return、yield、ループの外へ出る break / continue）を含むか。"""
+        """Whether a statement list contains a statement that exits outward (return, yield, break/continue leaving the loop)."""
         def walk(n: ast.AST, in_loop: bool) -> bool:
             if isinstance(n, (ast.FunctionDef, ast.Lambda, ast.ClassDef)):
                 return False
@@ -2779,7 +2776,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def st_Raise(self, s: ast.Raise) -> None:
         if s.exc is None:
             if self.in_handler == 0:
-                raise CompileError("引数のない raise は、except の中でのみ使えます", s.lineno)
+                raise CompileError("a bare raise is only allowed inside except", s.lineno)
             self.em.emit("throw;")
             return
         name = self.inf.exc_name(s.exc, self.scope)
@@ -2789,14 +2786,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"throw {self.cg(s.exc)};")
         else:
             t = self.type_of(s.exc)
-            if isinstance(t, TClass):  # ユーザー定義の例外のオブジェクト
+            if isinstance(t, TClass):  # user-defined exception object
                 ci = self.inf.classes[t.name]
                 tmp = self.new_tmp("obj")
                 self.em.emit(f"auto {tmp} = {self.cg(s.exc)};")
                 name = f"{tmp}->PyClassName()" if (ci.base or ci.children) else f'"{t.name}"'
                 self.em.emit(f"throw rt::ExcFromObject({name}, {tmp});")
             else:
-                self.em.emit(f"throw {self.cg(s.exc)};")  # 例外のインスタンスの変数
+                self.em.emit(f"throw {self.cg(s.exc)};")  # an exception instance variable
 
     def cg_bytes_method(self, e: ast.Call) -> str:
         f = e.func
@@ -2837,28 +2834,28 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::{ {'isdigit': 'IsDigit', 'isalpha': 'IsAlpha', 'isalnum': 'IsAlnum', 'isspace': 'IsSpaceStr'}[n] }({r})"
             if n == "join":
                 return f"rt::BytesJoin({r}, {c[1]})"
-            raise CompileError(f"bytes のメソッド {n} は未対応です", e.lineno)
+            raise CompileError(f"bytes method {n} is not supported", e.lineno)
 
         codes = [self.as_list_code(self.cg(a[0]), self.type_of(a[0]))] if n == "join" else [self.cg(x) for x in a]
         return self.ordered([f.value] + a, [self.cg(f.value)] + codes, build)
 
     def cg_value_call(self, e: ast.Call, as_stmt: bool) -> str:
-        """変数、引数、属性に入っている関数（std::function）の呼び出し。"""
+        """Call of a function (std::function) held in a variable, argument, or attribute."""
         ft = unopt(self.type_of(e.func))
         if not isinstance(ft, TFunc):
-            raise CompileError("内部エラー: 関数の値の型", e.lineno)
-        ft = self.fill(ft, e, ": 関数の値")
+            raise CompileError("internal error: function value type", e.lineno)
+        ft = self.fill(ft, e, ": function value")
         if ft.ret == NONE and not as_stmt:  # type: ignore[union-attr]
-            raise CompileError("None を返す関数の値は使えません", e.lineno)
+            raise CompileError("the value of a function that returns None cannot be used", e.lineno)
         codes = [self.cg(a, p) for a, p in zip(e.args, ft.params)]  # type: ignore[union-attr]
         return self.ordered([e.func] + list(e.args), [self.cg(e.func)] + codes,
                             lambda c: f"{c[0]}({', '.join(c[1:])})")
 
     def func_value_code(self, e: ast.expr, expected: Type | None) -> str:
-        """関数（def で定義したもの、lambda、組み込み関数）を、値（std::function）として使う式。"""
+        """An expression using a function (def, lambda, or builtin) as a value (std::function)."""
         want = unopt(expected) if expected is not None else None
         ft = want if isinstance(want, TFunc) and want.params is not None else self.type_of(e)
-        ft = self.fill(ft, e, ": 関数の値")
+        ft = self.fill(ft, e, ": function value")
         ret = None if ft.ret == NONE else ft.ret  # type: ignore[union-attr]
         unary = {"abs", "len", "ord", "chr", "repr", "bin", "oct", "hex"}
         if (isinstance(e, ast.Name) and e.id in unary and len(ft.params) != 1
@@ -2873,12 +2870,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_user_call(self, fi: FuncInfo, e: ast.Call, as_stmt: bool) -> str:
         bound = self.inf.bound[id(e)]
-        if e.keywords:  # 評価は書いた順（位置引数、キーワード引数の順）。仮引数の順と違うと入れ替わる
+        if e.keywords:  # evaluation follows source order (positional, then keywords); reordering changes behavior
             names = [p.name for p in fi.params]
             order = [names.index(k.arg) for k in e.keywords if k.arg in names]  # type: ignore[arg-type]
             if order != sorted(order) and need_order([k.value for k in e.keywords], self.inf.expr_types):
                 raise CompileError(
-                    "キーワード引数を仮引数と違う順で渡す呼び出しは、評価順序が変わるため未対応です", e.lineno)
+                    "passing keyword arguments in a different order than the parameters is not supported because it changes evaluation order", e.lineno)
         codes = []
         for index, (arg, param) in enumerate(zip(bound, fi.params)):
             code = self.cg(arg, param.ty)
@@ -2889,7 +2886,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             codes.append(code)
         call = self.ordered(list(bound), codes,
                             lambda c: f"{self.fcname(fi)}({', '.join(c)})")
-        # None を返す関数（C++ では void）の値は、呼び出したあとの None
+        # The value of a None-returning function (void in C++) is None after the call
         return f"({call}, rt::NoneType())" if fi.ret == NONE and not as_stmt else call
 
     def cg_itertools(self, path: str, e: ast.Call) -> str:
@@ -2957,7 +2954,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::ChainFrom<{self.ct(t, e, ': chain.from_iterable')}>({self.cg(a[0])})"
         if name == "pairwise":
             return f"rt::Pairwise({src(a[0])})"
-        raise CompileError(f"{path} は未対応です", e.lineno)
+        raise CompileError(f"{path} is not supported", e.lineno)
 
     def cg_exit_callback(self, e: ast.Call) -> str:
         callback = e.args[0]
@@ -2993,7 +2990,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def cg_native(self, path: str, e: ast.Call, expected: Type | None = None) -> str:
         if path == "atexit.register":
             return self.cg_exit_callback(e)
-        if path in SORTED_SLICE_FUNCS:  # heapq.nsmallest、nlargest: sorted(...)[:n] として出力する
+        if path in SORTED_SLICE_FUNCS:  # heapq.nsmallest/nlargest: emit as sorted(...)[:n]
             return self.cg(self.inf.dunder_calls[id(e)])
         if path == "sys.exit":
             if not e.args:
@@ -3004,20 +3001,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if t == STR:
                 return f"rt::ExitMessage({code})"
             if t == NONE:
-                return f"({code}, rt::Exit(0))"  # main() のように、値を返さない呼び出しを評価してから、0 で終了する
+                return f"({code}, rt::Exit(0))"  # evaluate a void-like call (e.g. main()) and exit with 0
             return f"rt::Exit({self.as_int(code, t)})"
         if path == OS_GETENV:
             if len(e.args) == 1:
                 return f"rt::GetEnv({self.cg(e.args[0])})"
-            rt_ = self.ct(self.type_of(e), e, ": os.getenv の値")
+            rt_ = self.ct(self.type_of(e), e, ": os.getenv value")
             return self.ordered(list(e.args), [self.cg(e.args[0]), self.cg(e.args[1], self.type_of(e))],
                                 lambda c: f"rt::GetEnvOr<{rt_}>({c[0]}, {c[1]})")
-        if path in LIBS.unary_names and e.args and (path, self.type_v(e.args[0])) in LIBS.unaries:  # math.floor(Fraction) など（ライブラリの型）
+        if path in LIBS.unary_names and e.args and (path, self.type_v(e.args[0])) in LIBS.unaries:  # e.g. math.floor(Fraction) (library type)
             return LIBS.emit_unary(path, self.cg(e.args[0]), self.type_v(e.args[0]))
         if path in COPYFUNCS:
             fn = "ShallowCopy" if path == "copy.copy" else "DeepCopy"
             return f"rt::{fn}({self.cg(e.args[0])})"
-        if path in self.OP_FUNCS:  # operator.add(a, b) などの、直接の呼び出し
+        if path in self.OP_FUNCS:  # direct calls such as operator.add(a, b)
             lt, rt_ = self.type_of(e.args[0]), self.type_of(e.args[1])
             op = {"operator.add": ast.Add, "operator.sub": ast.Sub, "operator.mul": ast.Mult,
                   "operator.truediv": ast.Div, "operator.floordiv": ast.FloorDiv, "operator.mod": ast.Mod,
@@ -3034,12 +3031,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.cg_collection(path, e, expected)
         if path == "functools.reduce":
             src = self.as_list_code(self.cg(e.args[1]), self.type_of(e.args[1]))
-            acc = self.ct(self.type_of(e), e, ": reduce の累積値")
+            acc = self.ct(self.type_of(e), e, ": reduce accumulator")
             fn = self.callable_code(e.args[0], 2)
             init = [self.cg(e.args[2])] if len(e.args) == 3 else []
             return self.ordered(list(e.args[1:]), [src] + init,
                                 lambda c: f"rt::Reduce<{acc}>({c[0]}, {fn}" + "".join(", " + x for x in c[1:]) + ")")
-        if path in LIBS.funcs:  # ライブラリの関数とコンストラクタ（libs の登録表）
+        if path in LIBS.funcs:  # library functions and constructors (libs registry)
             return LIBS.emit_call(self, LIBS.funcs[path], e, expected=expected)
         if path == "builtins.zip_star":
             elem = self.type_of(e).elem.elem  # type: ignore[attr-defined]
@@ -3048,7 +3045,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             codes = [self.cg(e.args[0])] + [self.cg(a) for a in e.args[1:]]
             return self.ordered(
                 list(e.args), codes, lambda c: f"rt::{GENERIC[path]}({', '.join(c)})")
-        raise CompileError(f"{path} は未対応です（関数ではない、または未実装です）", e.lineno)
+        raise CompileError(f"{path} is not supported (not a function or not implemented)", e.lineno)
 
     BUILTIN_FN_CODE = {
         "int": "rt::ToInt(v_)", "float": "rt::ToFloat(v_)", "str": "rt::Str(rt::ToStr(v_))", "bool": "rt::Truth(v_)",
@@ -3061,31 +3058,31 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     }
 
     def callable_code(self, f: ast.expr, nargs: int, capture: str = "&", ret_type: Type | None = None) -> str:
-        """関数 f（lambda、組み込み関数、def で定義した関数）を呼び出せる C++ の式。"""
-        f = self.inf.eta_nodes.get(id(f), f)  # 名前で渡された関数を、lambda に直したもの
+        """A C++ expression that can call function f (lambda, builtin, or def)."""
+        f = self.inf.eta_nodes.get(id(f), f)  # a function passed by name, rewritten to a lambda
         if isinstance(f, ast.Attribute) and self.inf.native_path(f.value, self.scope) is None:
             ci = self.class_of(f.value) or self.inf.class_ref(f.value, self.scope)
             if ci is not None and f.attr in ci.class_vars and isinstance(unopt(self.type_of(f)), TFunc):
-                return self.cg(f)  # クラス属性の関数（インスタンスに束縛する場合は、その式）
+                return self.cg(f)  # a function in a class attribute (or the bound expression)
         if isinstance(f, ast.Lambda):
             cs = self.inf.comp_scopes[id(f)]
             params = [cs.vars[a.arg] for a in f.args.args]
-            decl = ", ".join(f"const {self.ct(p.ty, f, ': lambda の引数 ' + p.name)}& {self.cname(p)}" for p in params)
-            # 戻り値の型は、受け取る側（defaultdict の値の型など）が決まっていればそれに合わせる
+            decl = ", ".join(f"const {self.ct(p.ty, f, ': lambda argument ' + p.name)}& {self.cname(p)}" for p in params)
+            # Match the return type to the receiving side (e.g. defaultdict value type) when decided
             rtype = ret_type if ret_type is not None else self.type_of(f.body)
-            ret = self.ct(rtype, f, ": lambda の戻り値")
-            # 本体の中で使う変数（ユニオン型の arm の変数など。引数以外）は、本体の中で宣言する
+            ret = self.ct(rtype, f, ": lambda return value")
+            # Declare variables used in the body (union arm variables, etc.; excluding parameters) inside the body
             param_ids = {id(p) for p in params}
-            locals_decl = "".join(f"{self.ct(v.ty, f, f': lambda の変数 {v.name}')} {self.cname(v)}{{}}; "
+            locals_decl = "".join(f"{self.ct(v.ty, f, f': lambda variable {v.name}')} {self.cname(v)}{{}}; "
                                   for v in cs.vars.values() if id(v) not in param_ids)
-            if rtype == NONE and isinstance(f.body, ast.Call):  # lambda: print(x) など、None を返す呼び出し
+            if rtype == NONE and isinstance(f.body, ast.Call):  # e.g. lambda: print(x), a call returning None
                 call = self.with_scope(cs, lambda: self.cg_call(f.body, as_stmt=True))
                 return f"[{capture}]({decl}) -> {ret} {{ {locals_decl}{call}; return {{}}; }}" if ret != "void" else f"[{capture}]({decl}) -> void {{ {locals_decl}{call}; }}"
             body = self.with_scope(cs, lambda: self.cg(f.body, ret_type))
             return f"[{capture}]({decl}) -> {ret} {{ {locals_decl}return {body}; }}"
         if isinstance(f, (ast.Attribute, ast.Call)) or (
                 isinstance(f, ast.Name) and (self.inf.native_path(f, self.scope) or "").startswith("operator.")):
-            return self.method_callable_code(f, nargs)  # operator.add、from operator import add の add
+            return self.method_callable_code(f, nargs)  # operator.add, add from `from operator import add`
         assert isinstance(f, ast.Name)
         if self.inf.var_of(f, self.scope) is not None:
             return self.cg(f)
@@ -3113,9 +3110,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(rt, TTuple):
                 return "[](const auto& v_) { return v_; }"
             if isinstance(rt, TVTuple):
-                et = self.ct(rt.elem, f, ": tuple の要素型")
+                et = self.ct(rt.elem, f, ": tuple element type")
                 return f"[](const auto& v_) {{ return rt::VTupleOf<{et}>(rt::IterList(v_)); }}"
-            raise CompileError("tuple を関数値として使うときの戻り値の型が決まりません", f.lineno)
+            raise CompileError("cannot determine the return type when a tuple is used as a function value", f.lineno)
         fi = self.inf.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -3136,7 +3133,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                   "operator.eq": "==", "operator.ne": "!="}
 
     def method_callable_code(self, f: ast.expr, nargs: int) -> str:
-        """d.get、operator.add、operator.itemgetter(1) を、呼び出せる C++ の式にする。"""
+        """Turn d.get, operator.add, or operator.itemgetter(1) into a callable C++ expression."""
         if isinstance(f, ast.Call):  # operator.itemgetter(i)
             t = self.inf.fn_arg_types.get(id(f))
             idx = self.cg(f.args[0])
@@ -3172,20 +3169,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 elif nargs == 3:
                     call = f"rt::{fn}({recv}, {names[0]}, {names[1]}, {names[2]})"
                 else:
-                    raise CompileError(f"str.{f.attr} を関数値として使うときの引数は 1〜3 個です", f.lineno)
+                    raise CompileError(f"str.{f.attr} used as a function value takes 1 to 3 arguments", f.lineno)
                 return f"[&]({decl}) {{ return {call}; }}"
         assert isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
         base = self.cg(f.value)
         bt = self.type_of(f.value)
         if f.attr == "get" and isinstance(bt, TDict):
-            return f"[&](const auto& k_) {{ return rt::Get({base}, k_, {self.ct(bt.val, f, ': dict の値')}()); }}"
+            return f"[&](const auto& k_) {{ return rt::Get({base}, k_, {self.ct(bt.val, f, ': dict value')}()); }}"
         return f"[&](const auto& k_) {{ return rt::At({base}, k_); }}"
 
     def cg_collection(self, path: str, e: ast.Call, expected: Type | None) -> str:
         t = self.resolve_type(self.type_of(e), expected, e)
         name = path.split(".")[1]
         if name == "deque":
-            et = self.ct(t.elem, e, ": deque の要素型") if isinstance(t, TDeque) else ""
+            et = self.ct(t.elem, e, ": deque element type") if isinstance(t, TDeque) else ""
             maxlen = next((k.value for k in e.keywords if k.arg == "maxlen"), e.args[1] if len(e.args) == 2 else None)
             ml = "-1"
             if maxlen is not None and not (isinstance(maxlen, ast.Constant) and maxlen.value is None):
@@ -3193,14 +3190,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if e.args:
                 src = e.args[0]
                 if isinstance(t, TDeque) and isinstance(src, (ast.List, ast.ListComp)) and t.elem != BOTTOM:
-                    return f"rt::DequeFrom<{et}>({self.cg(src, TList(t.elem))}, {ml})"  # リテラルは、deque の要素の型（広がった型、空のリテラルの型）で、最初から作る
+                    return f"rt::DequeFrom<{et}>({self.cg(src, TList(t.elem))}, {ml})"  # build the literal as the deque element type from the start
                 return f"rt::DequeFrom<{et}>({self.as_list_code(self.cg(src), self.type_of(src))}, {ml})"
             return f"rt::Deque<{et}>({ml})"
         if name == "defaultdict":
             if not e.args:
                 return f"{self.ct(t, e, ': defaultdict')}()"  # no factory: a plain dict
             if isinstance(e.args[0], ast.Lambda):
-                # 値の初期値を作る関数は、コピーで捕捉する（辞書が、作った関数の外へ渡されても安全にするため）
+                # Capture the value-initializer function by copy (safe if the dict outlives the created function)
                 return f"rt::WithFactory({self.ct(t, e, ': defaultdict')}(1), {self.callable_code(e.args[0], 0, '=', t.val)})"
             return f"{self.ct(t, e, ': defaultdict')}(1)"
         if name == "Counter":
@@ -3210,7 +3207,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     return f"rt::CounterFromDict({self.cg(src)})"
                 return f"rt::CounterOf({self.as_list_code(self.cg(src), self.type_of(src))})"
             return f"{self.ct(t, e, ': Counter')}(2)"
-        raise CompileError(f"collections.{name} は未対応です", e.lineno)
+        raise CompileError(f"collections.{name} is not supported", e.lineno)
 
     def kw(self, e: ast.Call, name: str, default: str) -> str:
         for k in e.keywords:
@@ -3219,7 +3216,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return default
 
     def as_list_code(self, code: str, t: Type) -> str:
-        """反復できる値を list の式にする（list ならそのまま、set / dict / str は変換）。"""
+        """Turn an iterable value into a list expression (keep lists; convert set/dict/str)."""
         t = unopt(t)
         if isinstance(t, TClass):
             return self.class_iter_code(code, t)
@@ -3230,7 +3227,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return code if isinstance(t, TList) else f"rt::AsList({code})"
 
     def type_is_code(self, e: ast.Call) -> str:
-        """type(x) is T: 静的に決まる型は、変換時に答えを決める。同じクラス名で、派生クラスがあるときと、ユニオン型は、実行時に調べる。"""
+        """type(x) is T: decide statically known types at transpile time; check subclasses and unions at runtime."""
         raw = self.type_of(e.args[0])
         st = unopt(raw)
         kind, ref = self.inf.isinstance_specs(e.args[1], self.scope, e)[0]
@@ -3258,7 +3255,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"([&](const auto& x_) {{ (void)x_; return {body}; }})({self.cg(e.args[0])})"
 
     def union_arm_test(self, st: TUnion, specs, exact: bool, opt: bool = False) -> str:
-        """ユニオン型の値 x_ が、型の指定 specs に当たる arm にあるかの、C++ の式（arm の添字で調べる）。"""
+        """A C++ expression testing whether union value x_ is in the arms selected by specs (by arm index)."""
         tests = self.inf.union_type_tests(st, specs, exact)
         if any(r is None for r in tests):
             value = "(*x_)" if opt else "x_"
@@ -3293,7 +3290,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"rt::UnionIsArm<{', '.join(hits)}>({'*x_' if opt else 'x_'})"
 
     def isinstance_code(self, e: ast.Call) -> str:
-        """isinstance(x, 型): 静的に決まる型は、変換時に答えを決める。クラスの継承と、ユニオン型は、実行時に調べる。"""
+        """isinstance(x, type): decide statically known types at transpile time; check class inheritance and unions at runtime."""
         raw = self.type_of(e.args[0])
         st = unopt(raw)
         checks: list[str] = []
@@ -3308,9 +3305,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 c = ref  # type: ignore[assignment]
                 if not isinstance(st, TClass):
                     continue
-                if is_subclass(st.name, c.name):  # 基底クラスへの isinstance は、値があれば（null でなければ）真
+                if is_subclass(st.name, c.name):  # isinstance against a base is true when the value is non-null
                     checks.append("(x_ != nullptr)")
-                elif is_subclass(c.name, st.name):  # 派生クラスかどうかは、実行時の型で決まる
+                elif is_subclass(c.name, st.name):  # whether it is a derived class is decided by the runtime type
                     checks.append(f"(std::dynamic_pointer_cast<{c.name}>(x_) != nullptr)")
                 continue
             name = ref
@@ -3327,7 +3324,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if match:
                 checks.append("true")
         body = " || ".join(checks) if checks else "false"
-        if isinstance(raw, TOpt):  # Optional は、値があるときだけ
+        if isinstance(raw, TOpt):  # Optional counts only when it has a value
             body = f"(x_.has_value() && ({body}))" if checks else "false"
         code = self.cg(e.args[0])
         return f"([&](const auto& x_) {{ (void)x_; return {body}; }})({code})"
@@ -3336,9 +3333,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         a = e.args
         cgv = lambda x, exp=None: self.cgv(x, exp, name)  # noqa: E731
         conv = self.inf.dunder_calls.get(id(e))
-        if conv is not None and name in ("max", "min"):  # ユニオン型の値を含む 3 個以上の引数: 2 引数の入れ子として出力する
+        if conv is not None and name in ("max", "min"):  # 3+ arguments including a union: emit as nested 2-argument calls
             return self.cg(conv)
-        if conv is not None and name in ("int", "float"):  # クラスの __int__、__float__
+        if conv is not None and name in ("int", "float"):  # class __int__/__float__
             call = self.cg(conv)
             return f"static_cast<double>({call})" if name == "float" else call
         if name == "callable":
@@ -3351,7 +3348,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "next" and isinstance(a[0], ast.GeneratorExp):
             return self.first_of_generator(e)
         if name == "dict" and a and isinstance(self.type_v(a[0]), TList) and not isinstance(self.type_v(a[0]), TDict):
-            d = self.ct(self.type_of(e), e, ": dict(ペアの並び)")
+            d = self.ct(self.type_of(e), e, ": dict(pair sequence)")
             return f"rt::DictFromPairs<{d}>({cgv(a[0])})"
         if name == "isinstance":
             return self.isinstance_code(e)
@@ -3362,24 +3359,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "set":
             if not a:
                 t = self.resolve_type(self.type_of(e), expected, e)
-                return f"{self.ct(t, e, ': 空の set()')}()"
+                return f"{self.ct(t, e, ': empty set()')}()"
             return f"rt::SetOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "frozenset":
             if not a:
                 t = self.resolve_type(self.type_of(e), expected, e)
-                return f"{self.ct(t, e, ': 空の frozenset()')}()"
+                return f"{self.ct(t, e, ': empty frozenset()')}()"
             return f"rt::FrozenSetOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "dict":
             if a:
                 return f"rt::PlainCopy({cgv(a[0])})"
             t = self.resolve_type(self.type_of(e), expected, e)
-            return f"{self.ct(t, e, ': 空の dict()')}()"
+            return f"{self.ct(t, e, ': empty dict()')}()"
         if name == "print":
             sep = self.kw(e, "sep", 'rt::Str(" ")')
             end = self.kw(e, "end", 'rt::Str("\\n")')
             stderr = any(k.arg == "file" and self.inf.native_path(k.value, self.scope) == "sys.stderr"
                          for k in e.keywords)
-            # file=ファイルオブジェクトは、キーワード引数の順に評価する（sys.stdout、sys.stderr は、型も値も持たない）
+            # file= is evaluated in keyword order (sys.stdout and sys.stderr have no type or value)
             kws = [k for k in e.keywords if k.arg != "file" or self.inf.native_path(k.value, self.scope) is None]
             exprs = [x.value if isinstance(x, ast.Starred) else x for x in a] + [k.value for k in kws]
             starred = [isinstance(x, ast.Starred) for x in a]
@@ -3393,7 +3390,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     codes.append(f"rt::Spread({self.as_list_code(spread, self.type_of(inner))})")
                 else:
                     codes.append(self.cg(x))
-            # sep / end は引数のあとに評価される（Python と同じ）
+            # sep/end are evaluated after the arguments (as in Python)
             kwcodes = [self.cg(k.value) for k in kws]
 
             def build(cs: list[str]) -> str:
@@ -3416,7 +3413,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
             return self.ordered(exprs, codes + kwcodes, build)
         if name == "input":
-            if a:  # プロンプトを、標準出力へ書いてから、1 行読む
+            if a:  # write the prompt to stdout, then read one line
                 return f"rt::Input(rt::ToStr({self.cg(a[0])}))"
             return "rt::Input()"
         if name == "pow":
@@ -3433,7 +3430,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::FloatPow({self.as_double(c[0])}, {self.as_double(c[1])})"
 
             return self.ordered(list(a), [cgv(x) for x in a], build_pow)
-        if name in ("int", "float") and len(a) == 1 and (name, self.type_v(a[0])) in LIBS.unaries:  # int(Decimal) など
+        if name in ("int", "float") and len(a) == 1 and (name, self.type_v(a[0])) in LIBS.unaries:  # e.g. int(Decimal)
             return LIBS.emit_unary(name, cgv(a[0]), self.type_v(a[0]))
         if name == "int":
             base = self.inf.int_base_arg(e)
@@ -3477,7 +3474,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             r = a[0]
             if isinstance(r, ast.Call) and isinstance(r.func, ast.Name) and r.func.id == "range" and 1 <= len(r.args) <= 3 \
                     and not r.keywords and not any(isinstance(x, ast.Starred) for x in r.args):
-                # len(range(...)): 要素を並べずに、個数を計算する
+                # len(range(...)): compute the count without materializing elements
                 def full(c):
                     c = ["0", c[0], "1"] if len(c) == 1 else (c + ["1"] if len(c) == 2 else c)
                     return f"rt::RangeLen({', '.join(c)})"
@@ -3488,7 +3485,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "abs":
             if ("abs", self.type_v(a[0])) in LIBS.unaries:
                 return LIBS.emit_unary("abs", cgv(a[0]), self.type_v(a[0]))
-            return f"rt::Abs({self.as_int(cgv(a[0]), self.type_v(a[0]))})"  # Fraction は、そのままのオーバーロード
+            return f"rt::Abs({self.as_int(cgv(a[0]), self.type_v(a[0]))})"  # Fraction keeps its own overload
         if name == "round":
             if len(a) == 2:
                 digits = self.as_int(cgv(a[1]), self.type_v(a[1]))
@@ -3505,7 +3502,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name in ("min", "max"):
             if e.keywords and e.keywords[0].arg == "default":
                 src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
-                et = self.ct(self.type_of(e), e, f": {name} の値")
+                et = self.ct(self.type_of(e), e, f": {name} value")
                 return f"rt::{name.capitalize()}Default<{et}>({src}, ({et})({cgv(e.keywords[0].value)}))"
             if e.keywords:
                 src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
@@ -3513,7 +3510,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if len(a) == 2:
                 t = unopt(self.type_of(e))
                 if isinstance(t, TUnion):
-                    u = self.ct(t, e, f": {name} の値")
+                    u = self.ct(t, e, f": {name} value")
                     fn = "MinUnion" if name == "min" else "MaxUnion"
                     return self.ordered(
                         list(a), [self.cg(x) for x in a],
@@ -3524,12 +3521,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "sum":
             start = a[1] if len(a) == 2 else next((k.value for k in e.keywords if k.arg == "start"), None)
             lv = self.inf.as_list_type(self.type_v(a[0]))
-            if lv is not None and isinstance(lv.elem, TUnion):  # list[ユニオン型] の合計
-                R = self.ct(self.type_of(e), e, ": sum の値")
+            if lv is not None and isinstance(lv.elem, TUnion):  # sum of list[union]
+                R = self.ct(self.type_of(e), e, ": sum value")
                 s0 = cgv(start, self.type_of(start)) if start is not None else "rt::Int(INT64_C(0))"
                 return f"rt::SumUnion<{R}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))}, {s0})"
             if start is not None:
-                acc = self.ct(self.type_of(e), e, ": sum の値")
+                acc = self.ct(self.type_of(e), e, ": sum value")
                 return (f"rt::SumStart<{acc}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))}, "
                         f"({acc})({cgv(start, self.type_of(e))}))")
             return f"rt::Sum<{ctype(self.type_of(e))}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
@@ -3561,20 +3558,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "next":
             if len(a) == 1:
                 return f"rt::Next({self.cg(a[0])})"
-            et = self.ct(self.type_of(e), e, ": next の値")
+            et = self.ct(self.type_of(e), e, ": next value")
             return self.ordered(list(a), [self.cg(a[0]), self.cg(a[1], self.type_of(e))],
                                 lambda c: f"rt::NextOrAs<{et}>({c[0]}, {c[1]})")
         if name == "tuple":
             t = self.resolve_type(self.type_of(e), expected, e)
             if not a:
-                return f"{self.ct(t, e, ': 空の tuple()')}()"
+                return f"{self.ct(t, e, ': empty tuple()')}()"
             if isinstance(self.type_v(a[0]), TVTuple):
                 return cgv(a[0])
             src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
             lv = self.inf.as_list_type(unopt(self.type_v(a[0])))
             if isinstance(t.elem, TUnion) and lv is not None and not isinstance(lv.elem, TUnion) and lv.elem != t.elem:  # type: ignore[attr-defined]
-                src = f"rt::ToUnionList<{self.ct(t.elem, e, ': tuple の要素型')}>({src})"  # 要素が、ユニオン型の arm の list: 要素ごとに、ユニオン型にする  # type: ignore[attr-defined]
-            return f"rt::VTupleOf<{self.ct(t.elem, e, ': tuple の要素型')}>({src})"  # type: ignore[attr-defined]
+                src = f"rt::ToUnionList<{self.ct(t.elem, e, ': tuple element type')}>({src})"  # list of union arms: wrap each element  # type: ignore[attr-defined]
+            return f"rt::VTupleOf<{self.ct(t.elem, e, ': tuple element type')}>({src})"  # type: ignore[attr-defined]
         if name == "bytes":
             if len(a) == 1 and self.type_v(a[0]) == MEMORYVIEW:
                 return f"rt::MemoryViewBytes({cgv(a[0])})"
@@ -3601,7 +3598,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered(list(a), [ba_arg(x) for x in a], lambda c: f"rt::ByteArrayOf({', '.join(c)})")
         if name == "list":
             if isinstance(self.type_v(a[0]), TList):
-                # 新しく作る式（ジェネレータ式、内包表記）には、代入先の型を渡す（要素の list の要素の型が、代入先で広がるとき、最初から、その型で作る）
+                # Pass the destination type to newly built expressions (generators, comprehensions) so widened element types are built from the start
                 exp = expected if isinstance(expected, TList) and isinstance(a[0], (ast.GeneratorExp, ast.ListComp)) else None
                 fresh_range = (isinstance(a[0], ast.Call) and isinstance(a[0].func, ast.Name)
                                and a[0].func.id == "range" and 1 <= len(a[0].args) <= 3
@@ -3611,7 +3608,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 src_elem = self.inf.as_list_type(unopt(self.type_v(a[0]))).elem  # type: ignore[union-attr]
                 if exp is None and isinstance(expected, TList) and is_complete(expected) and expected.elem != src_elem and (
                         isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
-                    code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list の要素型')}>({code})"  # list(...) は、新しい list（コピー）なので、期待される要素の型へ、変換して返せる
+                    code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list element type')}>({code})"  # list(...) builds a new list, so its elements can be converted
                 return code
             if isinstance(self.type_v(a[0]), TUnion):
                 return self.as_list_code(cgv(a[0]), self.type_v(a[0]))
@@ -3620,7 +3617,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 src_elem = self.inf.as_list_type(unopt(self.type_v(a[0]))).elem  # type: ignore[union-attr]
                 if isinstance(expected, TList) and is_complete(expected) and expected.elem != src_elem and (
                         isinstance(expected.elem, TOpt) and expected.elem.inner == src_elem or (expected.elem, src_elem) == (FLOAT, INT)):
-                    code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list の要素型')}>({code})"  # list(...) builds a new list, so its elements can be converted to the expected element type
+                    code = f"rt::ConvertList<{self.ct(expected.elem, e, ': list element type')}>({code})"  # list(...) builds a new list, so its elements can be converted to the expected element type
                 return code
             return f"rt::AsList({cgv(a[0])})"
         if name == "range":
@@ -3631,7 +3628,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 args.append("1")
             return f"rt::RangeList({', '.join(args)})"
         if name in ("zip", "enumerate") and isinstance(self.type_of(e), TIter):
-            # イテレータを含むときは、逐次に取り出すイテレータにする（無限のジェネレータでも終わる）
+            # With iterators, use a lazy iterator (so infinite generators also terminate)
             def as_iter(x: ast.expr) -> str:
                 t = self.type_v(x)
                 return cgv(x) if isinstance(t, TIter) else f"rt::IterOf({self.as_list_code(cgv(x), t)})"
@@ -3672,11 +3669,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(a[0], ast.Constant):
                 return f"rt::FilterTruthyIter({src})"
             return f"rt::FilterIter({src}, {self.callable_code(a[0], 1)})"
-        raise CompileError(f"組み込み関数 {name} は未対応です", e.lineno)
+        raise CompileError(f"builtin function {name} is not supported", e.lineno)
 
     @staticmethod
     def method_arg_expected(rt: Type, n: str, i: int) -> Type | None:
-        """メソッドの i 番目の引数に期待される型（空リテラルの型の補完に使う）。"""
+        """The expected type of a method's i-th argument (used to fill empty-literal types)."""
         if isinstance(rt, TList):
             if n in ("append", "index", "count", "remove") and i == 0:
                 return rt.elem
@@ -3709,7 +3706,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         f = e.func
         assert isinstance(f, ast.Attribute)
         if self.inf.is_dict_fromkeys(e, self.scope):  # dict.fromkeys(keys, value)
-            d = self.ct(self.type_of(e), e, ": dict.fromkeys の結果")
+            d = self.ct(self.type_of(e), e, ": dict.fromkeys result")
             return self.ordered(list(e.args), [self.as_list_code(self.cg(e.args[0]), self.type_of(e.args[0])),
                                                self.cg(e.args[1], self.type_of(e).val)],  # type: ignore[attr-defined]
                                 lambda c: f"rt::DictFromKeys<{d}>({c[0]}, {c[1]})")
@@ -3722,7 +3719,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if code is not None:
             return code
         dunder = self.inf.dunder_calls.get(id(e))
-        if dunder is not None:  # x.__repr__()、x.__add__(y) など: repr(x)、x + y などとして出力する
+        if dunder is not None:  # x.__repr__(), x.__add__(y), etc.: emit repr(x), x + y, etc.
             return self.cg_call(dunder, as_stmt) if isinstance(dunder, ast.Call) else self.cg(dunder)
         rt = self.type_v(f.value)
         if isinstance(rt, TIter) and f.attr == "__next__":
@@ -3731,22 +3728,22 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.cg_str_method(e)
         if rt == BYTES:
             return self.cg_bytes_method(e)
-        mspec = LIBS.methods.get((rt, f.attr))  # ライブラリの型のメソッド
+        mspec = LIBS.methods.get((rt, f.attr))  # method of a library type
         if mspec is not None:
             return LIBS.emit_call(self, mspec, e, receiver=f.value)
         n = f.attr
         a = e.args
         recv = self.recv_code(f, mutable=f.attr in STORING_METHODS)
         if not is_complete(rt):
-            # 受け手の要素の型が未決定のまま（式の型は、変数と違い、あとから決まらない）なので、int と仮定される。
-            # 値を保存するメソッドが、別の型の値を渡すと、C++ の型が食い違う
+            # The receiver element type stays undecided (unlike variables, expression types are not decided later), so int is assumed.
+            # Passing a value of another type to a value-storing method causes a C++ type mismatch
             for i, x in enumerate(a):
                 want = self.method_arg_expected(rt, n, i)
                 have = self.inf.expr_types.get(id(x))
                 if want is not None and have is not None and is_complete(have) and not compatible(have, emitted(want)):
                     raise CompileError(
-                        f"型が食い違っています: {n} の受け手の要素の型が決まらず（{emitted(want)} と仮定）、"
-                        f"{have} の値を渡しています（受け手の変数に、先に要素を入れるか、型注釈を付けてください）", e.lineno)
+                        f"type mismatch: the receiver element type for {n} is unknown (assuming {emitted(want)}), "
+                        f"but a value of {have} is passed (insert elements into the receiver first or add a type annotation)", e.lineno)
         codes = [self.cg(x, self.method_arg_expected(rt, n, i)) for i, x in enumerate(a)]
         if n not in STORING_METHODS:
             codes = [self.unwrap(c, "TypeError", "'NoneType' object is not iterable")
@@ -3847,12 +3844,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(rt, TDict):
             default_none = len(a) == 2 and isinstance(a[1], ast.Constant) and a[1].value is None and isinstance(self.type_of(e), TOpt)
             if n == "get":
-                if len(a) == 1 or default_none:  # 既定値が None（結果が Optional）: キーがなければ、None
-                    return f"rt::GetOpt<{self.ct(self.type_of(e), e, ': dict.get の値')}>({recv}, {args[0]})"
+                if len(a) == 1 or default_none:  # default is None (result Optional): missing keys yield None
+                    return f"rt::GetOpt<{self.ct(self.type_of(e), e, ': dict.get value')}>({recv}, {args[0]})"
                 return f"rt::Get({recv}, {args[0]}, {args[1]})"
             if n == "pop":
                 if default_none:
-                    return f"rt::PopOpt<{self.ct(self.type_of(e), e, ': dict.pop の値')}>({recv}, {args[0]})"
+                    return f"rt::PopOpt<{self.ct(self.type_of(e), e, ': dict.pop value')}>({recv}, {args[0]})"
                 return (f"rt::DictPop({recv}, {args[0]}, {args[1]})" if len(a) == 2
                         else f"rt::DictPop({recv}, {args[0]})")
             if n == "setdefault":
@@ -3872,7 +3869,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if n in ("pop", "clear", "copy"):
                 fn = {"pop": "SetPop", "clear": "SetClear", "copy": "SetCopy"}[n]
                 return f"rt::{fn}({recv})"
-            def as_set(i: int) -> str:  # set 以外の反復できる値は、set にして渡す
+            def as_set(i: int) -> str:  # convert non-set iterables to sets before passing
                 t = self.type_of(a[i])
                 return args[i] if isinstance(t, TSet) else f"rt::SetOf({self.as_list_code(args[i], t)})"
 
@@ -3896,4 +3893,4 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::IsSubset({as_set(0)}, {recv})"
             if n == "isdisjoint":
                 return f"rt::IsDisjoint({recv}, {as_set(0)})"
-        raise CompileError(f"{rt} のメソッド {n} は未対応です", e.lineno)
+        raise CompileError(f"method {n} of {rt} is not supported", e.lineno)

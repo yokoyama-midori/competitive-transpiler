@@ -131,7 +131,7 @@ inline Str ByteArrayDecode(const List<Int>& a, const Str& encoding = "utf-8") {
   Str out;
   const bool ascii = encoding == "ascii" || encoding == "us-ascii";
   for (const Int& v_ : a.vec()) {
-    const int64_t v = IdxOf(v_);  // バイトの値（0..255）
+    const int64_t v = IdxOf(v_);  // byte value (0..255)
     if (ascii && v >= 0x80)
       Fatal("UnicodeDecodeError",
             "'ascii' codec can't decode a byte: ordinal not in range(128)");
@@ -144,7 +144,7 @@ inline Str ByteArrayHex(const List<Int>& a) {
   static const char kHex[] = "0123456789abcdef";
   Str out;
   for (const Int& v_ : a.vec()) {
-    const int64_t v = IdxOf(v_);  // バイトの値（0..255）
+    const int64_t v = IdxOf(v_);  // byte value (0..255)
     out.push_back(kHex[(v >> 4) & 15]);
     out.push_back(kHex[v & 15]);
   }

@@ -20,7 +20,7 @@ def rebinds_standard_stream(tree: ast.Module) -> bool:
 class SetStdin(ast.NodeTransformer):
     def visit_Assign(self, node: ast.Assign) -> ast.AST:
         if len(node.targets) == 1 and is_stdin(node.targets[0]) and isinstance(node.value, ast.IfExp):
-            # `sys.stdin = X if C else sys.stdin`（`sys.stdin = sys.stdin if C else X`）は、`if C: sys.stdin = X`（`if not C: ...`）と同じ
+            # `sys.stdin = X if C else sys.stdin` (or `sys.stdin = sys.stdin if C else X`) is the same as `if C: sys.stdin = X` (`if not C: ...`)
             v = node.value
             for keep, new, test in ((v.orelse, v.body, v.test), (v.body, v.orelse, ast.UnaryOp(op=ast.Not(), operand=v.test))):
                 if is_stdin(keep):

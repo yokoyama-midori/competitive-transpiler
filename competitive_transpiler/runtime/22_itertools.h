@@ -394,8 +394,8 @@ auto OpFloorDiv(const A& a, const B& b) {
     return FloorDiv(static_cast<double>(a), static_cast<double>(b));
   }
 }
-// operator.and_、or_、xor、lshift、rshift（関数として渡すとき）。bool どうしは
-// bool、整数は int64_t、set どうしは set の演算
+// operator.and_, or_, xor, lshift, rshift (when passed as functions). bool with
+// bool gives bool; integers give int64_t; sets give set operations.
 template <typename A, typename B>
 auto OpAnd(const A& a, const B& b) {
   if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>)

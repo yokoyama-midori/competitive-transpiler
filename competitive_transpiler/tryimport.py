@@ -1,8 +1,8 @@
-"""`try: import X ... except ImportError: ...` を、インポートできるかどうかで決まる側だけにする（AST の書き換え）。
+"""Reduce `try: import X ... except ImportError: ...` to the branch determined by importability (an AST rewrite).
 
-CPython の標準ライブラリのモジュールは、インポートできる（変換器が未対応なら、そのあと変換エラーになる）。
-それ以外（pypyjit、tqdm、numpy など）は、入っていない前提で、インポートできないものとして扱う。
-try の本体の import がすべてできるなら、本体（と else）だけを残し、できないものがあれば、except の本体を残す。
+CPython standard-library modules are importable (if the transpiler does not support one, it becomes a compile error
+later). Others (pypyjit, tqdm, numpy, etc.) are assumed not to be installed and are treated as unimportable.
+If all imports in the try body succeed, keep only the body (and else); if any fails, keep the except body.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ IMPORT_ERRORS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseExcepti
 
 
 def stdlib_has(module: str, names: list[str]) -> bool:
-    """CPython の標準ライブラリに、そのモジュール（と、from で取り出す名前）があるか。"""
+    """Whether CPython's standard library has the module (and the name imported from it)."""
     if module.split(".")[0] not in sys.stdlib_module_names:
         return False
     if not names:
@@ -26,7 +26,7 @@ def stdlib_has(module: str, names: list[str]) -> bool:
     try:
         mod = importlib.import_module(module)
     except Exception:
-        return True  # 標準のモジュールだが、この環境では読み込めない（tkinter など）。あるものとして扱う
+        return True  # a standard module that cannot be loaded here (e.g. tkinter); treat it as present
     return all(n == "*" or hasattr(mod, n) or _is_submodule(module, n) for n in names)
 
 
@@ -39,8 +39,8 @@ def _is_submodule(module: str, name: str) -> bool:
 
 
 def importable(s: ast.stmt) -> bool:
-    """CPython で、その import が成功するか。標準ライブラリは成功する（変換器が未対応なら、そのあと変換エラーになる）。
-    標準でないモジュール（numpy、tqdm、pypyjit など）は、入っていない前提で、成功しないものとして扱う。"""
+    """Whether the import succeeds in CPython. Standard libraries succeed (unsupported ones become compile errors later).
+    Non-standard modules (numpy, tqdm, pypyjit, etc.) are assumed not to be installed and are treated as failing."""
     if isinstance(s, ast.Import):
         return all(stdlib_has(a.name, []) for a in s.names)
     assert isinstance(s, ast.ImportFrom)
@@ -83,16 +83,15 @@ def resolve_try_imports(tree: ast.Module) -> ast.Module:
 
 
 def rename_handler_vars(tree: ast.Module, gen: NameGen | None = None) -> ast.Module:
-    """`except E as e:` の e を、except ごとに別の名前にする。
+    """Give the e in `except E as e:` a distinct name per except clause.
 
-    Python は、except の本体を出ると e を消すので、同じ名前を、別の型の例外に何度も使える（`except A as e` と
-    `except B as e`）。型を決める変数は、名前ごとに 1 つなので、except ごとに名前を分ける。
-    """
+    Python deletes e when leaving the except body, so the same name can be reused for different exception types (`except A as e` and
+    `except B as e`). Each name has a single type variable, so split the name per except clause."""
     gen = gen or NameGen(tree)
 
     def visit(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
-            visit(child)  # 内側の except を先に（外側の本体の中の、内側の except の e は、すでに別の名前になっている）
+            visit(child)  # inner excepts first (e in an inner except inside an outer body is already renamed)
         if isinstance(node, ast.ExceptHandler) and node.name:
             old, new = node.name, gen.fresh(f"{node.name}_exc")
             node.name = new

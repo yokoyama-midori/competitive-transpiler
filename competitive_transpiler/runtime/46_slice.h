@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// slice オブジェクト: slice(stop)、slice(start, stop[,
-// step])。start、stop、step は、int か None。
+// slice object: slice(stop), slice(start, stop[,
+// step]). start, stop, and step are int or None.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_46_SLICE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_46_SLICE_H_
 #include "00_prelude.h"

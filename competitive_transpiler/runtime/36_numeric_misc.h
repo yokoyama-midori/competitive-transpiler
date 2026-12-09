@@ -87,8 +87,8 @@ Acc SumStart(const List<T>& list, const S& start) {
   return acc;
 }
 
-// dict.fromkeys(keys, value): どのキーにも、同じ値（list
-// などは、同じオブジェクト）を入れる
+// dict.fromkeys(keys, value): every key gets the same value (list
+// and similar use the same object)
 template <typename D, typename L, typename V>
 D DictFromKeys(const L& keys, const V& value) {
   D d;
@@ -96,8 +96,8 @@ D DictFromKeys(const L& keys, const V& value) {
   return d;
 }
 
-// dict((キー, 値) のペアの list):
-// 後のキーは、先のキーの値を上書きする（位置は、最初のまま）
+// dict(list of (key, value) pairs):
+// later keys overwrite earlier values (the position stays the first)
 template <typename D, typename K, typename V>
 D DictFromPairs(const List<std::tuple<K, V>>& pairs) {
   D d;
@@ -112,8 +112,8 @@ inline std::tuple<Int, Int> DivMod(const Int& a, const Int& b) {
 #endif
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// round(x, n) の、整数 x と、n < 0（10
-// の累乗に、丸める。同じ距離のときは、偶数へ）
+// round(x, n) for integer x and n < 0 (round to a power of 10;
+// round to a power of 10; ties go to even)
 inline Int RoundIntDigits(const Int& x, const Int& n) {
   if (n.sign() >= 0) return x;
   Int p = Int::pow(Int(10), -n);

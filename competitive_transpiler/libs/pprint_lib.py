@@ -1,4 +1,4 @@
-"""pprint: pprint、pformat、pp。C++ の実装は runtime/40_pprint.h。"""
+"""pprint: pprint, pformat, pp. C++ implementation: runtime/40_pprint.h."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ LIBS.module("pprint", runtime=("40_pprint",))
 
 
 def pprint_ok(t: Type) -> bool:
-    """対象にできる型（list、tuple、set、dict、str、bytes、数値、None の組み合わせ）。"""
+    """Supported types (combinations of list, tuple, set, dict, str, bytes, numbers, and None)."""
     t = unopt(t)
     if t in (BOTTOM, INT, FLOAT, BOOL, STR, BYTES, NONE):
         return True
@@ -26,7 +26,7 @@ def pprint_ok(t: Type) -> bool:
     return False
 
 
-OBJECT_KIND = Kind("list、tuple、set、dict、str、bytes、数値、None の組み合わせ", pprint_ok, _plain)
+OBJECT_KIND = Kind("combinations of list, tuple, set, dict, str, bytes, numbers, and None", pprint_ok, _plain)
 BOOL_KIND = Kind("bool", lambda t: t == BOOL, _plain)
 
 
@@ -34,7 +34,7 @@ def _stream_emit(gen, e: ast.expr, code: str, t: Type) -> str:
     return "sys.stdout" if t == NONE else code
 
 
-# stream: sys.stdout、sys.stderr、None（標準出力）、io.StringIO
+# stream: sys.stdout, sys.stderr, None (stdout), io.StringIO
 STREAM_KIND = Kind("sys.stdout、sys.stderr、StringIO", lambda t: t in (NONE, STRINGIO), _stream_emit,
                    natives=("sys.stdout", "sys.stderr"))
 
@@ -42,7 +42,7 @@ STREAM_KIND = Kind("sys.stdout、sys.stderr、StringIO", lambda t: t in (NONE, S
 def check(infer, args: dict[str, ast.expr], types: dict[str, Type], e: ast.Call, scope) -> None:
     un = args.get("underscore_numbers")
     if un is not None and not (isinstance(un, ast.Constant) and un.value is False):
-        raise CompileError("pprint の underscore_numbers は、False のみ対応しています", e.lineno)
+        raise CompileError("pprint supports underscore_numbers=False only", e.lineno)
 
 
 def params(stream: bool) -> list[P]:
@@ -69,6 +69,6 @@ def make(name: str):
 
 for fname in ("pprint", "pformat", "pp"):
     ps = params(fname != "pformat")
-    if fname == "pp":  # pp は、sort_dicts の既定が False
+    if fname == "pp":  # pp defaults sort_dicts to False
         ps = [P(p.name, p.kind, "false", True) if p.name == "sort_dicts" else p for p in ps]
     LIBS.func(f"pprint.{fname}", ps, STR if fname == "pformat" else NONE, "", check, make(fname))
