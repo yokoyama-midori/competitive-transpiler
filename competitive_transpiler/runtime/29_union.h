@@ -321,6 +321,34 @@ std::optional<U> UnionOptionalAdopt(const std::optional<X>& x) {
   return UnionAdopt<U>(*x);
 }
 
+// min/max of a union value and a scalar: compare each arm and keep the chosen
+// operand's type in the result union.
+template <typename U, typename A, typename B>
+U MinUnion(const A& a, const B& b) {
+  if constexpr (IsUnionValue<std::decay_t<A>>::value) {
+    return std::visit([&](const auto& x) -> U { return x <= b ? U(x) : U(b); },
+                      a.v);
+  } else if constexpr (IsUnionValue<std::decay_t<B>>::value) {
+    return std::visit([&](const auto& y) -> U { return a <= y ? U(a) : U(y); },
+                      b.v);
+  } else {
+    return a <= b ? U(a) : U(b);
+  }
+}
+
+template <typename U, typename A, typename B>
+U MaxUnion(const A& a, const B& b) {
+  if constexpr (IsUnionValue<std::decay_t<A>>::value) {
+    return std::visit([&](const auto& x) -> U { return x >= b ? U(x) : U(b); },
+                      a.v);
+  } else if constexpr (IsUnionValue<std::decay_t<B>>::value) {
+    return std::visit([&](const auto& y) -> U { return a >= y ? U(a) : U(y); },
+                      b.v);
+  } else {
+    return a >= b ? U(a) : U(b);
+  }
+}
+
 // An element of one arm's list, as an element of the list of the union of the
 // arms' element types.
 template <typename E, typename X>

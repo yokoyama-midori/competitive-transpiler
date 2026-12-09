@@ -1695,13 +1695,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if isinstance(lt, TArray) or isinstance(rt, TArray):
                 if any(isinstance(x, TArray) and x.code == "range" for x in (lt, rt)):
                     if isinstance(node, ast.AugAssign) and isinstance(lt, TList) and not isinstance(lt, TArray):
-                        return TList(join(lt.elem, rt.elem, self.lossy_cb(node, "リストの連結")))  # list += range は、extend
+                        return TList(self.concat_elem(lt.elem, rt.elem, node, "リストの連結"))  # list += range は、extend
                     raise CompileError("range は連結できません（Python では TypeError です）", ln)
                 if isinstance(lt, TArray) and isinstance(rt, TArray) and lt.code == rt.code:
                     return TArray(join(lt.elem, rt.elem, self.lossy_cb(node, "array の連結")), lt.code)
                 raise CompileError(f"{lt} と {rt} は連結できません（array は、同じ型コードの array とだけ連結できます）", ln)
             if isinstance(lt, TList) and isinstance(rt, TList):
-                return TList(join(lt.elem, rt.elem, self.lossy_cb(node, "リストの連結")))
+                return TList(self.concat_elem(lt.elem, rt.elem, node, "リストの連結"))
             if isinstance(lt, TTuple) and isinstance(rt, TTuple):
                 return TTuple(lt.elems + rt.elems)
             if lt == STR and rt == STR:
@@ -1831,6 +1831,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             self.union_seen = True
             return union_of(INT, FLOAT)
         return self.join_expr(a, b, on_lossy)
+
+    def concat_elem(self, a: Type, b: Type, node: ast.AST, label: str) -> Type:
+        """Element type after list concatenation; keep int and float as a union."""
+        if {unopt(a), unopt(b)} == {INT, FLOAT}:
+            self.union_seen = True
+            return union_of(INT, FLOAT)
+        return join(a, b, self.lossy_cb(node, label))
 
     def join_expr(self, a: Type, b: Type, on_lossy=None) -> Type:
         """式の中（条件式、and/or、リストの要素）の、2 つの値の型の合成。
@@ -3574,7 +3581,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             raise CompileError(f"{name}({t}) は未対応です", e.lineno)
         if len(e.args) < 2:
             raise CompileError(f"{name} の引数が足りません", e.lineno)
-        if len(e.args) >= 3 and any(self.has_union(self.ty(a, scope)) for a in e.args):
+        nary_mixed = False
+        if len(e.args) >= 3:
+            arg_types = [unopt(self.tyv(a, scope)) for a in e.args]
+            nary_mixed = len(set(arg_types)) > 1 and all(t in (INT, FLOAT) for t in arg_types)
+        if len(e.args) >= 3 and (nary_mixed or any(self.has_union(self.ty(a, scope)) for a in e.args)):
             # ユニオン型の値を含む 3 個以上の引数は、2 引数の入れ子に書き換える（max(a, b, c) は max(max(a, b), c)。同点のとき先の値が残るのも同じ）
             node = getattr(e, "_nary", None)
             if node is None:
