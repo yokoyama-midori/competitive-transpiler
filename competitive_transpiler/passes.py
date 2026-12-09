@@ -38,7 +38,6 @@ from .unused_imports import drop_unused_imports
 from .unused_lambdas import drop_unused_lambdas
 from .memo import memoize_decorators
 from .modhoist import hoist_local_classes, hoist_module_defs
-from .module_fields import lower_module_fields
 from .local_class_closure import lift_local_class_closures
 from .names import NameGen
 from .nested_classes import hoist_nested_classes
@@ -130,10 +129,6 @@ PASSES: list[Pass] = [
          "none. Imports inside functions or if statements are hoisted only when the same name is not bound elsewhere",
          "Imports that can be hoisted are at the top of the module",
          after=("resolve_try_imports",)),
-    Pass("lower_module_fields", lambda t, g, f: lower_module_fields(t),
-         "none. A field assigned only an imported module and used only as `self.field.attr`",
-         "`self.field = module` is removed and `self.field.attr` becomes `module.attr`",
-         after=("hoist_imports",)),
     Pass("hoist_aliases", lambda t, g, f: hoist_aliases(t),
          "Imports are at the top of the module (after hoist_imports)",
          "Aliases of standard-library functions such as `input = sys.stdin.readline` inside functions are hoisted to the top of the module",

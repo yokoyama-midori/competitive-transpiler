@@ -214,6 +214,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.bound_class_attributes: set[int] = set()  # expressions (ids) reading a class-attribute function bound to an instance in the final iteration
         self.user_stream = False  # a user-defined IOBase stream is assigned to sys.stdin or sys.stdout
         self.kwargs_pops: dict[int, Type] = {}  # kwargs.pop(key, default) call -> default type
+        self.module_fields: dict[tuple[str, str], str] = {}  # (class, field) -> module path
+        self.scope_class: dict[int, str] = {}  # id(method scope) -> class name
         self.union_seen = False  # whether a union was created (if not, skip dispatch checks)
         self.union_memo: dict[int, tuple[tuple[Type, ...], object]] = {}  # operation id -> (union arms, UnionDispatch)
         self.union_keep: list[object] = []  # discarded UnionDispatch objects kept so their ids are not reused
@@ -507,6 +509,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 return None  # a user variable with the same name exists
             return self.native[e.id]
         if isinstance(e, ast.Attribute):
+            if isinstance(e.value, ast.Name) and e.value.id == "self":
+                cls = self.class_of_scope(scope)
+                path = self.module_fields.get((cls, e.attr)) if cls is not None else None
+                if path is not None:
+                    return path
             if isinstance(e.value, ast.Call) and self.is_open_stdin(e.value, scope):
                 base: str | None = "sys.__stdin__"
             else:
@@ -514,6 +521,18 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if base is not None and base in MODULE_PATHS:
                 return f"{base}.{e.attr}"
         return None
+
+    def class_of_scope(self, scope: Scope | None) -> str | None:
+        while scope is not None:
+            name = self.scope_class.get(id(scope))
+            if name is not None:
+                return name
+            scope = scope.parent
+        return None
+
+    def is_module_field(self, e: ast.Attribute, scope: Scope | None) -> bool:
+        return (isinstance(e.value, ast.Name) and e.value.id == "self"
+                and (self.class_of_scope(scope), e.attr) in self.module_fields)
 
     def setup_func(self, fi: FuncInfo) -> None:
         node = fi.node
@@ -676,6 +695,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     done.add(id(fi))
                     progress = True
                     self.cur_func = fi
+                    if fi.cls is not None:
+                        self.scope_class[id(fi.scope)] = fi.cls.name
                     self.stmts(fi.node.body, fi.scope)
                     if fi.has_value_return and not self.final and self.can_fall_through(fi.node.body, fi.scope):
                         self.join_none_ret(fi, fi.node)
@@ -1001,6 +1022,17 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         pass
 
     def st_Assign(self, s: ast.Assign, scope: Scope) -> None:
+        if len(s.targets) == 1 and isinstance(s.targets[0], ast.Attribute):
+            target = s.targets[0]
+            cls = self.class_of_scope(scope)
+            path = self.native_path(s.value, scope)
+            if (cls is not None and isinstance(target.value, ast.Name) and target.value.id == "self"
+                    and (cls, target.attr) in self.module_fields and path not in MODULE_PATHS):
+                raise CompileError(f"module alias field {target.attr} is reassigned", target.lineno)
+            if (cls is not None and isinstance(target.value, ast.Name) and target.value.id == "self"
+                    and path in MODULE_PATHS):
+                self.module_fields[(cls, target.attr)] = path
+                return
         hint = self.facts.generic_container_hints.get(id(s))
         if hint is not None:
             for target in s.targets:

@@ -16,6 +16,7 @@ import ast
 
 from .errors import CompileError
 from .inference_model import FuncInfo, Scope, Var
+from .stdlib import MODULE_PATHS
 from .types import (
     BOOL, BOTTOM, CLASS_BASE, EXC_ARG, FLOAT, INT, NONE, STR, TVTuple, scalar_arms, JoinError, TClass, TClassObj, TFunc, TList, TTuple, TUnion, Type, class_chain, is_complete, join,
 )
@@ -270,6 +271,8 @@ class ClassInfer:
                         stack.append(t.value)
                     elif (isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == me
                           and t.attr not in ci.props and t.attr not in ci.fields):
+                        if isinstance(n, ast.Assign) and self.native_path(n.value, None) in MODULE_PATHS:
+                            continue
                         ci.fields[t.attr] = Var(t.attr, "field")
                         ci.own_fields.add(t.attr)
         for name in ci.fields:

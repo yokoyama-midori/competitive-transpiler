@@ -824,6 +824,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return None
 
     def st_Assign(self, s: ast.Assign) -> None:
+        if len(s.targets) == 1 and isinstance(s.targets[0], ast.Attribute) and self.inf.is_module_field(s.targets[0], self.scope):
+            return
         if len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
             v = self.lookup(s.targets[0], store=True)
             if self.const_ref_vars.get(id(v)) == id(s):
@@ -1094,6 +1096,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': list element type')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
+            if self.inf.is_module_field(target, self.scope):
+                return
             slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
             if slot is not None:
                 if isinstance(vt, TClass) and self.inf.is_user_text_stream(vt, slot):
