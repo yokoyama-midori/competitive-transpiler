@@ -77,6 +77,30 @@ V& At(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
   RaiseKeyError(key);
 }
 
+#ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
+// dict[float] against an integer-keyed dict: Python matches an integral float
+// to the equal integer key, and treats a non-integral one as a different key.
+template <typename K, typename V,
+          typename = std::enable_if_t<std::is_integral_v<K>>>
+V& At(const Dict<K, V>& dict, double key) {
+  const double lo = static_cast<double>(std::numeric_limits<K>::lowest());
+  const double hi = static_cast<double>(std::numeric_limits<K>::max());
+  if (std::isfinite(key) && std::floor(key) == key && key >= lo && key <= hi) {
+    return At(dict, static_cast<K>(key));
+  }
+  if (dict.Mode() == 2) {
+    static V zero;
+    zero = V();
+    return zero;
+  }
+  if (dict.Mode() == 1) {
+    // A defaultdict would insert a float key; an integer-keyed dict cannot.
+    Fatal("TypeError", "float key for an integer-keyed defaultdict");
+  }
+  RaiseKeyError(key);
+}
+#endif
+
 struct SliceBounds {
   int64_t start;
   int64_t step;
@@ -151,6 +175,26 @@ inline Str Slice(const Str& s, const std::optional<Int>& lo,
 #endif
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
+// キーが整数（多倍長）の dict を、float で引く
+template <typename K, typename V,
+          typename = std::enable_if_t<std::is_same_v<K, Int>>>
+V& At(const Dict<K, V>& dict, double key) {
+  if (std::isfinite(key) && std::floor(key) == key &&
+      key >= static_cast<double>(std::numeric_limits<int64_t>::min()) &&
+      key <= static_cast<double>(std::numeric_limits<int64_t>::max())) {
+    return At(dict, Int(static_cast<int64_t>(key)));
+  }
+  if (dict.Mode() == 2) {
+    static V zero;
+    zero = V();
+    return zero;
+  }
+  if (dict.Mode() == 1) {
+    Fatal("TypeError", "float key for an integer-keyed defaultdict");
+  }
+  RaiseKeyError(key);
+}
+
 // キーが float の dict を、整数で引く（Python では、1 と 1.0 は同じキー）
 template <typename K, typename V,
           typename = std::enable_if_t<std::is_floating_point_v<K>>>
