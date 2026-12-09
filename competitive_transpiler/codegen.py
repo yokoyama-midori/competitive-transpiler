@@ -3787,10 +3787,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if not is_complete(rt):
             # The receiver element type stays undecided (unlike variables, expression types are not decided later), so int is assumed.
             # Passing a value of another type to a value-storing method causes a C++ type mismatch
+            check_rt = self.type_of(f.value)
+            if is_complete(check_rt):
+                check_rt = rt
             for i, x in enumerate(a):
-                want = self.method_arg_expected(rt, n, i)
+                want = self.method_arg_expected(check_rt, n, i)
                 have = self.inf.expr_types.get(id(x))
-                if want is not None and want != BOTTOM and have is not None and is_complete(have) and not compatible(have, emitted(want)):
+                if want is not None and have is not None and is_complete(have) and not compatible(have, emitted(want)):
                     raise CompileError(
                         f"type mismatch: the receiver element type for {n} is unknown (assuming {emitted(want)}), "
                         f"but a value of {have} is passed (insert elements into the receiver first or add a type annotation)", e.lineno)

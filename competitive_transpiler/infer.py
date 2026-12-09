@@ -3345,6 +3345,18 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         for a, p in zip(bound, fi.params[skip:]):
             at = self.ty(a, scope)
             if fi.kwarg is not None and p is fi.kwarg:
+                if isinstance(p.raw, TDict) and isinstance(at, TDict):
+                    try:
+                        val = join(p.raw.val, at.val, self.lossy_cb(e, "**kwargs"))
+                    except JoinError:
+                        val = union_of(p.raw.val, at.val)
+                    new = TDict(p.raw.key if p.raw.key != BOTTOM else at.key, val)
+                    if new != p.raw:
+                        p.raw = new
+                        self.mark_changed()
+                elif p.raw == BOTTOM:
+                    p.raw = at
+                    self.mark_changed()
                 continue  # the call-site dict is converted to the parameter's value union when emitted
             if not self.final:
                 p.raw = self.widen(p.raw, at, e, f"argument {p.name} of {fi.name}",
