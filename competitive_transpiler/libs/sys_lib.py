@@ -95,3 +95,4 @@ LIBS.func("sys.setrecursionlimit", [P("limit", INT_KIND)], NONE, "rt::SetRecursi
 LIBS.func("sys.set_int_max_str_digits", [P("maxdigits", INT_KIND)], NONE, "rt::Nop({maxdigits})")
 LIBS.const("sys.maxsize", INT, "INT64_C(9223372036854775807)")
 LIBS.const("sys.argv", TList(STR), "rt::Argv()")  # argv[0] は、スクリプトではなく、実行ファイルの名前
+LIBS.func("sys.gettrace", [], NONE, "rt::NoneType{{}}", callable_params=())

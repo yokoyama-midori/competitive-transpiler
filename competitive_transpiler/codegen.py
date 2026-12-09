@@ -2162,6 +2162,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.Is, ast.IsNot)) and unopt(at) == unopt(bt) == BOOL:
                 symbol = "==" if isinstance(op, ast.Is) else "!="
                 return f"({a} {symbol} {b})"
+            if isinstance(op, (ast.Is, ast.IsNot)) and unopt(at) == unopt(bt) == INT:
+                # CPython shares some equal ints; compare values as for str.
+                symbol = "==" if isinstance(op, ast.Is) else "!="
+                return f"({a} {symbol} {b})"
             if isinstance(op, (ast.Is, ast.IsNot)):
                 res = (at == NONE)
                 if isinstance(op, ast.IsNot):
@@ -3104,6 +3108,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             decl = ", ".join(f"const auto& {n}" for n in names)
             arg = f"rt::ToInt({names[0]})" if names else ""
             return f"[]({decl}) {{ rt::Exit({arg}); }}"
+        if f.id == "tuple" and self.inf.func_of(f.id, self.scope) is None:
+            rt = unopt(ret_type) if ret_type is not None else None
+            if isinstance(rt, TTuple):
+                return "[](const auto& v_) { return v_; }"
+            if isinstance(rt, TVTuple):
+                et = self.ct(rt.elem, f, ": tuple の要素型")
+                return f"[](const auto& v_) {{ return rt::VTupleOf<{et}>(rt::IterList(v_)); }}"
+            raise CompileError("tuple を関数値として使うときの戻り値の型が決まりません", f.lineno)
         fi = self.inf.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -3635,7 +3647,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             has_iter = any(isinstance(unopt(self.type_v(x)), TIter) for x in a[1:])
             srcs = [cgv(x) if isinstance(unopt(self.type_v(x)), TIter)
                     else self.as_list_code(cgv(x), self.type_v(x)) for x in a[1:]]
-            fn = self.callable_code(a[0], len(srcs))
+            rt = self.inf.as_list_type(unopt(self.type_v(e)))
+            fn = self.callable_code(a[0], len(srcs), ret_type=rt.elem if rt is not None else None)
             def build_map(c: list[str]) -> str:
                 if len(srcs) == 1:
                     return f"rt::MapIter({c[1]}, {c[0]})"

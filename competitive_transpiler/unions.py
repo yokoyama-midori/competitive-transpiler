@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import re
 from dataclasses import dataclass, field
 
 from .errors import CompileError
@@ -27,6 +28,7 @@ LEN_LIKE = {"len"}
 CONVERTERS = {"int", "float", "abs", "ord", "chr", "round"}  # 引数 1 個の、型で決まる組み込み関数
 OP_SYMBOLS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "** or pow()",
               ast.BitAnd: "&", ast.BitOr: "|", ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>", ast.MatMult: "@"}
+NUMERIC_PERCENT = re.compile(r"%(?!%)(?:[-+ #0]*)(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgG]")
 
 
 def py_type_name(t: Type) -> str:
@@ -289,6 +291,12 @@ class UnionInfer:
             if isinstance(ot, TUnion):
                 return None
             lt, rt = (a, ot) if e.left is child else (ot, a)
+            if isinstance(e.op, ast.Mod) and isinstance(other, ast.Constant) and isinstance(other.value, str):
+                # A literal format string: numeric conversions reject non-number arms at runtime.
+                if (NUMERIC_PERCENT.search(other.value) and a not in NUMBERS
+                        and not isinstance(unopt(a), (TTuple, TVTuple))):
+                    return self.binop_error(e.op, lt, rt)
+                return None
             return self.binop_error(e.op, lt, rt)
         return None
 

@@ -1472,7 +1472,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     # 値として渡せる組み込み関数（fn_ret が、呼び出しの戻り値の型を決められるもの）
     FUNC_BUILTINS = {"int", "float", "str", "bool", "len", "ord", "chr", "round", "bin", "oct", "hex", "repr",
-                     "abs", "max", "min", "sum", "any", "all", "list", "input", "print", "exit"}
+                     "abs", "max", "min", "sum", "any", "all", "list", "tuple", "input", "print", "exit"}
 
     def ty_Lambda(self, e: ast.Lambda, scope: Scope) -> Type:
         """lambda を値として使う。引数の型は、呼び出される場所から決まる。"""
@@ -1772,8 +1772,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                                   and all(unopt(t) in (CLASS_REF, NONE, BOTTOM) for t in (prev, ct)))
                 text_identity = unopt(prev) == unopt(ct) == STR
                 bool_identity = unopt(prev) == unopt(ct) == BOOL
+                int_identity = unopt(prev) == unopt(ct) == INT
                 unresolved = not self.final and BOTTOM in (prev, ct)
-                if not (containers or stream_identity or class_identity or text_identity or bool_identity or unresolved or
+                if not (containers or stream_identity or class_identity or text_identity or bool_identity
+                        or int_identity or unresolved or
                         (isinstance(c, ast.Constant) and c.value is None)):
                     raise CompileError("is は None との比較、または list / dict / set 同士の比較のみ対応しています", e.lineno)
             if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and (
@@ -2682,6 +2684,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         """関数 f（lambda、組み込み関数、def で定義した関数）を、arg_types の引数で呼んだときの戻り値の型。"""
         if isinstance(f, ast.Lambda):
             return self.lambda_ty(f, arg_types, scope)
+        if (isinstance(f, ast.Attribute) and self.native_path(f.value, scope) is None
+                and f.attr in ("index", "find", "rindex", "rfind", "count")
+                and unopt(self.ty(f.value, scope)) == STR):
+            if not 1 <= len(arg_types) <= 3:
+                raise CompileError(f"str.{f.attr} の引数は 1〜3 個です", node.lineno)  # type: ignore[attr-defined]
+            return INT
         if isinstance(f, ast.Name) and self.var_of(f, scope) is not None:
             return self.callable_value_ret(f, self.ty(f, scope), arg_types, scope, node)
         if qualified_builtin(self.native_path(f, scope)) is not None:
@@ -2748,6 +2756,16 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 if t != BOTTOM and lv is None:
                     raise CompileError(f"list({t}) は未対応です", node.lineno)  # type: ignore[attr-defined]
                 return TList(BOTTOM if lv is None else lv.elem)
+            if f.id == "tuple" and len(arg_types) == 1:  # map(tuple, rows) など
+                t = arg_types[0]
+                if t == BOTTOM:
+                    return TVTuple(BOTTOM)
+                if isinstance(t, (TTuple, TVTuple)):
+                    return t
+                lv = self.as_list_type(t)
+                if lv is None:
+                    raise CompileError(f"tuple({t}) は未対応です", node.lineno)  # type: ignore[attr-defined]
+                return TVTuple(lv.elem)
             if f.id == "abs" and len(arg_types) == 1:
                 t = arg_types[0]
                 return t if t in (BOTTOM, FLOAT) else INT
