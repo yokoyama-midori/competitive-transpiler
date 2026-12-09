@@ -297,6 +297,29 @@ class WebAnalysis:
             exit_state = merge(exit_state, b)
         return exit_state
 
+    def w_Try(self, s: ast.Try, state: dict):
+        """Reaching definitions through try/except/finally.
+
+        A handler may run after any prefix of the try body, so it starts from the
+        merge of the entry state and the normal body exit. Break/continue/return
+        inside a handler are recorded through the enclosing loop as usual.
+        """
+        body_out = self.stmts(s.body, dict(state))
+        if body_out is not None and s.orelse:
+            body_out = self.stmts(s.orelse, body_out)
+        exits = [] if body_out is None else [body_out]
+        for handler in s.handlers:
+            start = merge(dict(state), body_out) if body_out is not None else dict(state)
+            h_out = self.stmts(handler.body, start)
+            if h_out is not None:
+                exits.append(h_out)
+        out = None
+        for e in exits:
+            out = merge(out, e)
+        if s.finalbody:
+            out = self.stmts(s.finalbody, out if out is not None else dict(state))
+        return out
+
     def w_For(self, s: ast.For, state: dict):
         self.loads(s.iter, state)
 
