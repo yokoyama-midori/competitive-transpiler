@@ -1,5 +1,3 @@
-# 期待する失敗: 変換エラー
-# 変換器の現在のエラー: class FastIO(IOBase) など（IOBase、BytesIO、os.read、sys.stdin の差し替えが未対応）
 import os
 import sys
 from io import BytesIO, IOBase
