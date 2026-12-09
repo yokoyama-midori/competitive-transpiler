@@ -260,6 +260,14 @@ const std::shared_ptr<T>& NotNone(const std::shared_ptr<T>& p,
   return p;
 }
 
+template <typename T>
+T NotNone(const std::optional<T>& p, const char* attr) {
+  if (!p)
+    Fatal("AttributeError",
+          std::string("'NoneType' object has no attribute '") + attr + "'");
+  return *p;
+}
+
 // A binary operation whose operand is always None: both operands are evaluated,
 // then a TypeError is raised.
 template <typename A, typename B>

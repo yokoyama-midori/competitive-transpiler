@@ -94,7 +94,7 @@ EXC_NAMES = {
 EXC_ALIASES = {"IOError": "OSError", "EnvironmentError": "OSError"}
 
 # Bases that are ignored when written as base classes (only type annotations or abstract-class markers)
-IGNORED_BASES = {"object", "ABC", "Generic", "Protocol"}
+IGNORED_BASES = {"object", "ABC", "Generic", "Protocol", "IOBase"}
 
 
 def base_class_name(b: ast.expr) -> str | None:

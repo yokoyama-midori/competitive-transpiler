@@ -24,6 +24,7 @@ struct TextStreamOps {
   std::function<void()> close = {};
   std::function<bool()> closed = {};
   bool standard = false;
+  Str mode = "r";
 };
 
 using TextStream = std::shared_ptr<const TextStreamOps>;
@@ -81,7 +82,7 @@ inline const TextStream& OriginalStdin() {
 
 inline TextStream OriginalOutput(FILE* file) {
   auto closed = std::make_shared<bool>(false);
-  return std::make_shared<TextStreamOps>(
+  auto ops = std::make_shared<TextStreamOps>(
       TextStreamOps{{},
                     {},
                     [file](const Str& text) {
@@ -102,6 +103,8 @@ inline TextStream OriginalOutput(FILE* file) {
                     },
                     [closed] { return *closed; },
                     true});
+  ops->mode = "w";
+  return ops;
 }
 
 inline const TextStream& OriginalStdout() {
@@ -138,6 +141,21 @@ const void* TextStreamIdentity(const std::optional<T>& stream) {
 inline TextStream TextStreamOf(const TextStream& stream) { return stream; }
 inline TextStream TextStreamOf(NoneType) { return nullptr; }
 
+inline TextStream MakeTextStream(std::function<Str(StreamSize)> read,
+                                 std::function<Str(StreamSize)> readline,
+                                 std::function<int64_t(const Str&)> write,
+                                 std::function<void()> flush,
+                                 const void* identity = nullptr) {
+  auto ops = std::make_shared<TextStreamOps>();
+  ops->read = std::move(read);
+  ops->readline = std::move(readline);
+  ops->write = std::move(write);
+  ops->flush = std::move(flush);
+  ops->identity = identity;
+  ops->mode = ops->write ? "w" : "r";
+  return TextStream(ops);
+}
+
 inline TextStream PrintStream(TextStream stream) {
   return stream ? stream : Stdout();
 }
@@ -159,6 +177,11 @@ inline const TextStreamOps& RequireTextStream(const TextStream& stream,
 inline bool StreamClosed(const TextStream& stream) {
   const auto& ops = RequireTextStream(stream, "closed");
   return ops.closed && ops.closed();
+}
+
+inline Str StreamMode(const TextStream& stream) {
+  const auto& ops = RequireTextStream(stream, "mode");
+  return ops.mode;
 }
 
 inline void StreamClose(const TextStream& stream) {
@@ -240,6 +263,12 @@ inline void StreamWritelines(const TextStream& stream, const List<Str>& lines) {
 
 inline void StreamFlush(const TextStream& stream) {
   RequireOpenTextStream(stream, "flush").flush();
+}
+
+inline void FlushStdio() {
+  if (Stdout() && !StreamClosed(Stdout())) StreamFlush(Stdout());
+  if (OriginalStderr() && !StreamClosed(OriginalStderr()))
+    StreamFlush(OriginalStderr());
 }
 
 inline Str StreamGetvalue(const TextStream& stream) {

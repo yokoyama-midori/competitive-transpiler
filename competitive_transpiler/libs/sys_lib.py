@@ -62,6 +62,7 @@ for name, cpp, params, returns, tail, callable_params in (
         STDIO_METHOD_RECEIVERS[method] = receiver
         LIBS.func(method, params, returns, f"rt::{cpp}({receiver}{tail})", callable_params=callable_params)
 LIBS.attr(TEXT_STREAM, "closed", BOOL, "rt::StreamClosed({self})")
+LIBS.attr(TEXT_STREAM, "mode", STR, "rt::StreamMode({self})")
 for path, accessor in STREAM_ACCESSORS.items():
     LIBS.const(f"{path}.closed", BOOL, f"rt::StreamClosed(rt::{accessor}())")
 for name, cpp, _, _ in STREAM_METHODS:

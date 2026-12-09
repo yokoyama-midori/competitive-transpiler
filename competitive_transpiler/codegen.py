@@ -601,7 +601,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("    try {")
         out.append("        rt::RunWithLargeStack(user::py_module_main);" if uses_limit
                    else "        user::py_module_main();")
+        out.append("        rt::FlushStdio();")
         out.append("    } catch (const rt::PyException& e) {")
+        out.append("        rt::FlushStdio();")
         out.append("        rt::ReportUncaught(e);  // uncaught exception")
         out.append("    }")
         # Flush output and exit without running destructors (avoid stack overflow while freeing long chains at exit)
@@ -1042,6 +1044,35 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def binop_result_type(self, s: ast.AugAssign, lt: Type, rt: Type) -> Type:
         return self.inf.binop_ty(s.op, lt, rt, s)
 
+    def user_text_stream(self, t: TClass, value: str) -> str:
+        """Build a TextStreamOps adapter for a user-defined text stream object."""
+        ci = self.inf.classes[t.name]
+        tmp = self.new_tmp("stream")
+        self.em.emit(f"auto {tmp} = {value};")
+        obj = tmp
+
+        def member(name: str, args: list[str]) -> str | None:
+            if name in ci.methods:
+                fi = ci.methods[name]
+                n = max(fi.n_pos - 1, 0)
+                return f"{fi.cname}({obj}{', ' if n and args else ''}{', '.join(args[:n])})"
+            if name in ci.fields:
+                var = ci.fields[name]
+                params = var.ty.params if isinstance(var.ty, TFunc) else None
+                n = len(args) if params is None else min(len(params), len(args))
+                return f"{obj}->{name}({', '.join(args[:n])})"
+            return None
+
+        read = member("read", ["n.value_or(-1)"])
+        readline = member("readline", ["n.value_or(-1)"])
+        write = member("write", ["s"])
+        flush = member("flush", [])
+        read_expr = f"[{obj}](rt::StreamSize n) -> rt::Str {{ return {read}; }}" if read else "{}"
+        readline_expr = f"[{obj}](rt::StreamSize n) -> rt::Str {{ return {readline}; }}" if readline else "{}"
+        write_expr = f"[{obj}](const rt::Str& s) -> int64_t {{ return {write}; }}" if write else "{}"
+        flush_expr = f"[{obj}] {{ {flush}; }}" if flush else "[] {}"
+        return f"rt::MakeTextStream({read_expr}, {readline_expr}, {write_expr}, {flush_expr}, {obj}.get())"
+
     def assign_value(self, target: ast.expr, value: str, vt: Type, node: ast.AST, raw: bool = False) -> None:
         """raw: value has not yet been converted to the target type (for variables, unpacked tuple elements)."""
         if isinstance(target, ast.Name):
@@ -1065,7 +1096,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         elif isinstance(target, ast.Attribute):
             slot = STREAM_SLOTS.get(self.inf.native_path(target, self.scope) or "")
             if slot is not None:
-                self.em.emit(f"rt::{slot}() = rt::TextStreamOf({value});")
+                if isinstance(vt, TClass) and self.inf.is_user_text_stream(vt, slot):
+                    self.em.emit(f"rt::{slot}() = {self.user_text_stream(vt, value)};")
+                else:
+                    self.em.emit(f"rt::{slot}() = rt::TextStreamOf({value});")
                 return
             if not self.assign_class_attr(target, value):
                 raise CompileError("unsupported assignment target", getattr(node, "lineno", None))
@@ -2841,14 +2875,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_value_call(self, e: ast.Call, as_stmt: bool) -> str:
         """Call of a function (std::function) held in a variable, argument, or attribute."""
+        optional = isinstance(self.type_of(e.func), TOpt)
         ft = unopt(self.type_of(e.func))
         if not isinstance(ft, TFunc):
             raise CompileError("internal error: function value type", e.lineno)
         ft = self.fill(ft, e, ": function value")
         if ft.ret == NONE and not as_stmt:  # type: ignore[union-attr]
             raise CompileError("the value of a function that returns None cannot be used", e.lineno)
+        func = self.cg(e.func)
+        if optional:
+            func = f"rt::NotNone({func}, \"{getattr(e.func, 'attr', '')}\")"
         codes = [self.cg(a, p) for a, p in zip(e.args, ft.params)]  # type: ignore[union-attr]
-        return self.ordered([e.func] + list(e.args), [self.cg(e.func)] + codes,
+        return self.ordered([e.func] + list(e.args), [func] + codes,
                             lambda c: f"{c[0]}({', '.join(c[1:])})")
 
     def func_value_code(self, e: ast.expr, expected: Type | None) -> str:
@@ -2863,7 +2901,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             result = "void" if ft.ret == NONE else self.ct(ft.ret, e)
             return (f"{ctype(ft)}([](const auto&...) -> {result} {{ "
                     f"rt::Fatal(\"TypeError\", \"{e.id}() called with wrong number of arguments\"); }})")
-        return f"{ctype(ft)}({self.callable_code(e, len(ft.params), ret_type=ret)})"  # type: ignore[union-attr]
+        capture = "=" if getattr(e, "_py_escape", False) else "&"
+        return f"{ctype(ft)}({self.callable_code(e, len(ft.params), capture=capture, ret_type=ret)})"  # type: ignore[union-attr]
 
     def cg_Lambda(self, e: ast.Lambda, expected) -> str:
         return self.func_value_code(e, expected)

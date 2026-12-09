@@ -212,6 +212,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.union_applied: set[int] = set()  # expressions (ids) needing extraction in the final iteration
         self.recv_ty: tuple[ast.expr, Type] | None = None  # receiver expression and type decided by class_call (used by call_method)
         self.bound_class_attributes: set[int] = set()  # expressions (ids) reading a class-attribute function bound to an instance in the final iteration
+        self.user_stream = False  # a user-defined IOBase stream is assigned to sys.stdin or sys.stdout
         self.union_seen = False  # whether a union was created (if not, skip dispatch checks)
         self.union_memo: dict[int, tuple[tuple[Type, ...], object]] = {}  # operation id -> (union arms, UnionDispatch)
         self.union_keep: list[object] = []  # discarded UnionDispatch objects kept so their ids are not reused
@@ -793,6 +794,39 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         like = unopt(like)
         return TArray(elem, like.code) if isinstance(like, TArray) else TList(elem)
 
+    def is_user_text_stream(self, t: Type, slot: str, node: ast.AST | None = None) -> bool:
+        """Whether a user-defined class provides the text-stream methods a stdio slot needs."""
+        if not isinstance(t, TClass):
+            return False
+        ci = self.classes.get(t.name)
+        if ci is None:
+            return False
+
+        names = ("read", "readline") if slot == "Stdin" else ("write", "flush")
+        found = False
+        for name in names:
+            if name not in ci.methods:
+                if name in ci.fields:
+                    f = ci.fields[name]
+                    if isinstance(f.ty, TFunc):
+                        refs = f.ty.refs
+                        lam = next((r.node for r in refs if isinstance(r, FuncRef) and isinstance(r.node, ast.Lambda)), None)
+                        if lam is not None:
+                            n = len(f.ty.params) if f.ty.params is not None else 0
+                            args = ([STR] if name == "write" else [INT])[:n] if n else []
+                            ret = self.lambda_ty(lam, args, node)
+                            ref = next(iter(refs))
+                            f.raw = TFunc(frozenset({ref}), tuple(args), ret)
+                    found = True
+                continue
+            fi = ci.methods[name]
+            args = [] if name == "flush" else [STR if name == "write" else INT][:max(fi.n_pos - 1, 0)]
+            self.use_method(fi, args, node)
+            found = True
+        if found:
+            self.user_stream = True
+        return found
+
     def assign_target(self, target: ast.expr, t: Type, scope: Scope, node: ast.AST) -> None:
         if isinstance(target, ast.Name):
             v = self.var_of(target, scope, store=True)
@@ -847,7 +881,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError(f"{t} cannot be unpacked", target.lineno)
         elif isinstance(target, ast.Attribute):
             if self.native_path(target, scope) in STREAM_SLOTS:
-                if not is_text_stream_type(t):
+                slot = STREAM_SLOTS[self.native_path(target, scope)]
+                if not is_text_stream_type(t) and not self.is_user_text_stream(t, slot, node):
                     raise CompileError("Standard streams must be text streams or None", target.lineno)
                 return
             self.assign_attr(target, t, scope, node)
@@ -972,10 +1007,62 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                     v = self.var_of(target, scope, store=True)
                     if v is not None and v.ann is None:
                         v.ann = self.ann_to_type(hint)
+        if len(s.targets) == 1 and isinstance(s.targets[0], ast.Attribute):
+            s.value = self.rewrite_bound_method(s.value, scope)
+            for node in ast.walk(s.value):
+                if isinstance(node, ast.Lambda):
+                    node._py_escape = True  # type: ignore[attr-defined]
         t = self.ty(s.value, scope)
         for target in s.targets:
             self.assign_target(target, t, scope, s)
             self.alias_back(s.value, target, t, scope)
+
+    def rewrite_bound_method(self, e: ast.expr, scope: Scope) -> ast.expr:
+        """Turn a method bound to an instance into an equivalent lambda."""
+        if isinstance(e, ast.IfExp):
+            e.body = self.rewrite_bound_method(e.body, scope)
+            e.orelse = self.rewrite_bound_method(e.orelse, scope)
+            return e
+        if not isinstance(e, ast.Attribute):
+            return e
+        if self.native_path(e, scope) is not None:
+            return e
+        recv = self.ty(e.value, scope)
+        params: list[str] | None = None
+        anns: list[ast.expr | None] = []
+        arg_types: list[Type | None] = []
+        if isinstance(recv, TClass):
+            ci = self.classes.get(recv.name)
+            fi = ci.methods.get(e.attr) if ci is not None else None
+            if fi is not None:
+                params = [p.name for p in fi.params[1:]]
+                anns = [a.annotation for a in fi.node.args.args[1:]]
+                arg_types = [None] * len(params)
+        elif isinstance(recv, TOpaque):
+            spec = LIBS.methods.get((recv, e.attr))
+            if spec is not None:
+                params = [p.name for p in spec.params]
+                anns = [None] * len(params)
+                arg_types = [self.kind_type(p.kind) for p in spec.params]
+        if params is None:
+            return e
+        args = []
+        for name, ann, at in zip(params, anns, arg_types):
+            arg = ast.arg(arg=name, annotation=ann)
+            if at is not None:
+                arg._py_type = at  # type: ignore[attr-defined]
+            args.append(arg)
+        call = ast.Call(func=ast.copy_location(ast.Attribute(value=e.value, attr=e.attr, ctx=ast.Load()), e),
+                        args=[ast.Name(id=name, ctx=ast.Load()) for name in params], keywords=[])
+        lam = ast.Lambda(args=ast.arguments(posonlyargs=[], args=args, vararg=None, kwonlyargs=[],
+                                            kw_defaults=[], kwarg=None, defaults=[]),
+                         body=ast.copy_location(call, e))
+        lam._py_escape = True  # type: ignore[attr-defined]
+        return ast.copy_location(lam, e)
+
+    @staticmethod
+    def kind_type(kind) -> Type | None:
+        return {"int": INT, "str": STR, "bytes": BYTES, "bool": BOOL, "float": FLOAT}.get(kind.name)
 
     def st_AnnAssign(self, s: ast.AnnAssign, scope: Scope) -> None:
         at = self.ann_to_type(s.annotation)
@@ -1479,6 +1566,14 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def ty_Lambda(self, e: ast.Lambda, scope: Scope) -> Type:
         """Use a lambda as a value. Argument types are decided at call sites."""
         cs = self.lambda_scope(e, scope)
+        for a in e.args.args:
+            at = getattr(a, "_py_type", None)
+            if at is None and a.annotation is not None:
+                at = self.ann_to_type(a.annotation)
+            if at is not None and a.arg in cs.vars:
+                cs.vars[a.arg].raw = at
+        if all(cs.vars[a.arg].ty != BOTTOM for a in e.args.args):
+            self.ty(e.body, cs)
         return TFunc(frozenset({FuncRef(e, scope)}), tuple(cs.vars[a.arg].ty for a in e.args.args))
 
     def ty(self, e: ast.expr, scope: Scope, as_stmt: bool = False) -> Type:
@@ -2298,6 +2393,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         is decided by buffer sizes (implementation detail), not by the Python specification.
         A descriptor that is constant 0/1/2 or unknown is treated as possibly stdio
         (other constants and variables from `r, w = os.pipe()` are not stdio)."""
+        if self.user_stream:
+            return  # a user-defined stream implements stdio itself (including its os.read/os.write calls)
         piped = self.pipe_names()
 
         def may_be(a: ast.expr, std: set[int]) -> bool:
@@ -2486,6 +2583,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if ft == BOTTOM:  # the function value is not decided yet
             self.refine(func, TFunc(frozenset(), tuple(arg_types)), scope)
             return BOTTOM
+        if isinstance(ft, TOpt) and isinstance(ft.inner, TFunc):
+            ft = ft.inner  # checked at the call: None raises AttributeError
         if not isinstance(ft, TFunc):
             raise CompileError(f"a non-function value ({ft}) cannot be called", getattr(node, "lineno", None))
         if ft.params is not None and len(ft.params) != len(arg_types):
