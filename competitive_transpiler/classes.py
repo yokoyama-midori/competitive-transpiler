@@ -135,6 +135,12 @@ class ClassInfer:
         exc_bases: list[str] = []
         for b in s.bases:
             name = base_class_name(b)
+            if isinstance(b, ast.Name) and b.id in self.native:
+                name = self.native[b.id].rsplit(".", 1)[-1]
+            elif isinstance(b, ast.Attribute) and isinstance(b.value, ast.Name):
+                module = self.native.get(b.value.id)
+                if module is not None:
+                    name = b.attr
             if name in IGNORED_BASES and name not in self.classes:
                 continue
             if name in self.classes:
