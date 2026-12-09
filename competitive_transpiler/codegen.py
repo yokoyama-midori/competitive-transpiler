@@ -2339,7 +2339,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"rt::MakeSet<{et}>({{{items}}})"
 
     def cg_Dict(self, e: ast.Dict, expected) -> str:
-        t = self.resolve_type(self.type_of(e), expected, e)
+        forced = getattr(e, "_py_expected", None)
+        t = forced if isinstance(forced, TDict) else self.resolve_type(self.type_of(e), expected, e)
         if not isinstance(t, TDict):
             raise CompileError("internal error: dict expression type", e.lineno)
         kt = self.ct(t.key, e, ": dict key type")
@@ -2917,7 +2918,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     "passing keyword arguments in a different order than the parameters is not supported because it changes evaluation order", e.lineno)
         codes = []
         for index, (arg, param) in enumerate(zip(bound, fi.params)):
-            code = self.cg(arg, param.ty)
+            if fi.kwarg is not None and param is fi.kwarg and isinstance(arg, ast.Dict):
+                arg._py_expected = param.ty  # type: ignore[attr-defined]
+            code = self.cg(arg, None if fi.kwarg is not None and param is fi.kwarg else param.ty)
             if self.borrows_parameter(fi, param) and not self.keeps_binding(arg, list(bound[index + 1:])):
                 # Pin a handle before invoking a function that could replace
                 # the variable or invalidate a reference to a container slot.
@@ -3761,6 +3764,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if dunder is not None:  # x.__repr__(), x.__add__(y), etc.: emit repr(x), x + y, etc.
             return self.cg_call(dunder, as_stmt) if isinstance(dunder, ast.Call) else self.cg(dunder)
         rt = self.type_v(f.value)
+        kwargs_pop = self.inf.kwargs_pops.get(id(e))
+        if kwargs_pop is not None and len(e.args) == 2:
+            if isinstance(rt, TDict) and isinstance(rt.val, TUnion):
+                recv = self.recv_code(f, mutable=True)
+                key = self.cg(e.args[0])
+                default = self.cg(e.args[1])
+                result = self.ct(kwargs_pop, e, ": kwargs.pop value")
+                return f"rt::UnionGet<{result}>(rt::DictPop({recv}, {key}, {default}))"
         if isinstance(rt, TIter) and f.attr == "__next__":
             return f"rt::Next({self.recv_code(f)})"
         if rt == STR:
@@ -3779,7 +3790,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             for i, x in enumerate(a):
                 want = self.method_arg_expected(rt, n, i)
                 have = self.inf.expr_types.get(id(x))
-                if want is not None and have is not None and is_complete(have) and not compatible(have, emitted(want)):
+                if want is not None and want != BOTTOM and have is not None and is_complete(have) and not compatible(have, emitted(want)):
                     raise CompileError(
                         f"type mismatch: the receiver element type for {n} is unknown (assuming {emitted(want)}), "
                         f"but a value of {have} is passed (insert elements into the receiver first or add a type annotation)", e.lineno)

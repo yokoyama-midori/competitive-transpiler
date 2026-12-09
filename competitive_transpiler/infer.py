@@ -213,6 +213,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.recv_ty: tuple[ast.expr, Type] | None = None  # receiver expression and type decided by class_call (used by call_method)
         self.bound_class_attributes: set[int] = set()  # expressions (ids) reading a class-attribute function bound to an instance in the final iteration
         self.user_stream = False  # a user-defined IOBase stream is assigned to sys.stdin or sys.stdout
+        self.kwargs_pops: dict[int, Type] = {}  # kwargs.pop(key, default) call -> default type
         self.union_seen = False  # whether a union was created (if not, skip dispatch checks)
         self.union_memo: dict[int, tuple[tuple[Type, ...], object]] = {}  # operation id -> (union arms, UnionDispatch)
         self.union_keep: list[object] = []  # discarded UnionDispatch objects kept so their ids are not reused
@@ -3343,6 +3344,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.bound[id(e)] = bound
         for a, p in zip(bound, fi.params[skip:]):
             at = self.ty(a, scope)
+            if fi.kwarg is not None and p is fi.kwarg:
+                continue  # the call-site dict is converted to the parameter's value union when emitted
             if not self.final:
                 p.raw = self.widen(p.raw, at, e, f"argument {p.name} of {fi.name}",
                                    f"type of argument {p.name} of {fi.name} differs between calls", " (calls with different types are not supported)")
@@ -4504,11 +4507,30 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 raise CompileError("pop takes 1 or 2 arguments", e.lineno)
             ts = [self.ty(x, scope) for x in a]
             if len(a) == 2:  # return the default for a missing key (Optional result if the default is None)
+                if self.is_kwargs_receiver(f.value, scope) and isinstance(a[0], ast.Constant) and isinstance(a[0].value, str):
+                    default = ts[1]
+                    self.kwargs_pops[id(e)] = default
+                    if default != BOTTOM:
+                        current = rt.val if rt.val != BOTTOM else default
+                        try:
+                            newval = join(current, default, self.lossy_cb(e, "kwargs.pop"))
+                        except JoinError:
+                            newval = union_of(current, default)
+                        v = self.var_of(f.value, scope)
+                        if v is not None:
+                            v.raw = TDict(rt.key, newval)
+                    return default
+                if rt.val == BOTTOM:
+                    self.refine(f.value, TDict(rt.key, ts[1]), scope)
+                    return ts[1]
                 try:
-                    return join(rt.val, ts[1], self.lossy_cb(e, "dict.pop"))
+                    result = join(rt.val, ts[1], self.lossy_cb(e, "dict.pop"))
                 except JoinError:
-                    raise CompileError(f"dict.pop default type differs from the value type: {rt.val} and {ts[1]}", e.lineno)
+                    result = union_of(rt.val, ts[1])
+                self.refine(f.value, TDict(rt.key, result), scope)
+                return result
             return rt.val
+
         if name == "setdefault":
             self.args_exact(e, 2, name)
             kt = self.ty(a[0], scope)
@@ -4533,6 +4555,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             self.args_exact(e, 0, name)
             return TTuple((rt.key, rt.val))
         raise CompileError(f"dict method {name} is not supported", e.lineno)
+
+    def is_kwargs_receiver(self, e: ast.expr, scope: Scope) -> bool:
+        """Whether e is the **kwargs parameter of the current function."""
+        if not isinstance(e, ast.Name) or self.cur_func is None or self.cur_func.kwarg is None:
+            return False
+        return self.var_of(e, scope) is self.cur_func.kwarg
 
     def set_method(self, e: ast.Call, scope: Scope, rt: TSet, name: str) -> Type:
         f = e.func

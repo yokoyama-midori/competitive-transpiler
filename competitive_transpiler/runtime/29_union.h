@@ -40,6 +40,11 @@ class UnionValue {
   size_t index() const { return v.index(); }
 };
 
+template <typename T, typename... Ts>
+T UnionGet(const UnionValue<Ts...>& u) {
+  return std::get<T>(u.v);
+}
+
 template <typename... Ts>
 TextStream TextStreamOf(const UnionValue<Ts...>& u) {
   return std::visit([](const auto& x) -> TextStream { return TextStreamOf(x); },
