@@ -3510,6 +3510,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if e.keywords:
                 src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
                 return f"rt::{name.capitalize()}By({src}, {self.callable_code(e.keywords[0].value, 1)})"
+            if len(a) == 2:
+                at, bt = unopt(self.type_v(a[0])), unopt(self.type_v(a[1]))
+                if {at, bt} == {INT, FLOAT}:
+                    u = self.ct(self.type_of(e), e, f": {name} の値")
+                    op = "<=" if name == "min" else ">="
+                    return self.ordered(
+                        list(a), [self.cg(x) for x in a],
+                        lambda c: f"([&](const auto& x_, const auto& y_) {{ "
+                                  f"return x_ {op} y_ ? {u}(x_) : {u}(y_); }})({c[0]}, {c[1]})")
             if len(a) == 1:
                 return f"rt::{name.capitalize()}({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
             return self.ordered(list(a), [cgv(x) for x in a], lambda c: f"rt::{name.capitalize()}({', '.join(c)})")

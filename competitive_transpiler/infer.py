@@ -721,16 +721,23 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         """
         if self.final:
             return old
-        try:
-            t = join(old, new, self.lossy_cb(node, label))
-        except JoinError:
-            try:  # コンテナの要素の型の食い違いは、要素をユニオン型に広げる（list[int] と list[str] は list[union[int | str]]）
-                t = join(old, new, self.lossy_cb(node, label), elem_union=True)
+        if {old, new} == {INT, FLOAT}:
+            # A variable (or parameter/return) that holds both int and float
+            # values keeps them as separate arms so that printing preserves
+            # the Python type.  Expression results still follow Python's
+            # int/float promotion (see join).
+            t = union_of(INT, FLOAT)
+        else:
+            try:
+                t = join(old, new, self.lossy_cb(node, label))
             except JoinError:
-                if not (self.union_ok(old) and self.union_ok(new)):
-                    raise CompileError(f"{error}: {old} と {new}{note}", getattr(node, "lineno", None))
-                t = join(old, new, self.lossy_cb(node, label), union=True)  # 型の違う値のどれかを取り得る（ユニオン型）
-                self.union_seen = True
+                try:  # コンテナの要素の型の食い違いは、要素をユニオン型に広げる（list[int] と list[str] は list[union[int | str]]）
+                    t = join(old, new, self.lossy_cb(node, label), elem_union=True)
+                except JoinError:
+                    if not (self.union_ok(old) and self.union_ok(new)):
+                        raise CompileError(f"{error}: {old} と {new}{note}", getattr(node, "lineno", None))
+                    t = join(old, new, self.lossy_cb(node, label), union=True)  # 型の違う値のどれかを取り得る（ユニオン型）
+                    self.union_seen = True
         if t != old:
             self.mark_changed()
             if type_depth(t) > MAX_TYPE_DEPTH:  # 反復のたびに、型が 1 段ずつ深くなる（D = [f(x) for x in D] で、要素の型が変わり続けるなど）形は、収束しない
@@ -1851,6 +1858,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return self.ty(e.orelse, scope)
         a = self.ty(e.body, scope)
         b = self.ty(e.orelse, scope)
+        if {unopt(a), unopt(b)} == {INT, FLOAT}:
+            self.union_seen = True
+            return union_of(INT, FLOAT)  # the result is one of the branches, so preserve its type
         try:
             return self.join_expr(a, b, self.lossy_cb(e, "条件式"))
         except JoinError:
@@ -2770,6 +2780,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 t = arg_types[0]
                 return t if t in (BOTTOM, FLOAT) else INT
             if f.id in ("max", "min") and len(arg_types) == 2:
+                if {unopt(arg_types[0]), unopt(arg_types[1])} == {INT, FLOAT}:
+                    return union_of(INT, FLOAT)  # Python returns one of the operands
                 try:
                     return join(arg_types[0], arg_types[1], self.lossy_cb(node, f.id))
                 except JoinError:
@@ -3573,6 +3585,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 e._nary = node  # type: ignore[attr-defined]  # 反復のたびに作り直さない（ノードの id で型を記録するため）
             self.dunder_calls[id(e)] = node
             return self.ty(node, scope)
+        if len(e.args) == 2:
+            a0, a1 = unopt(self.tyv(e.args[0], scope)), unopt(self.tyv(e.args[1], scope))
+            if {a0, a1} == {INT, FLOAT}:
+                return union_of(INT, FLOAT)  # Python returns one of the operands
         t = BOTTOM
         for a in e.args:
             at = self.tyv(a, scope)

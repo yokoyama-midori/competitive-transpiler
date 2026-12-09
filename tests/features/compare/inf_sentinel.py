@@ -1,0 +1,6 @@
+best = float("inf")
+best = min(best, 0)
+print(best)
+best = min(best, 2.5)
+print(best)
+print(best == float("inf"))

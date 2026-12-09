@@ -1,4 +1,3 @@
-# 期待する失敗: 出力の差
 class MathUtil:
     calls = 0
 
