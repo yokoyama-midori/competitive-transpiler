@@ -4219,9 +4219,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         t = value_type(self.ty(e.args[0], scope))
         if isinstance(e.args[0], ast.GeneratorExp) and isinstance(t, TList):
             t = TIter(t.elem)  # next(generator): the first element (codegen stops after it)
-        if t != BOTTOM and not isinstance(t, TIter):
+        if is_text_stream_type(t):
+            elem = STR  # next(text stream): the next line, including its trailing newline
+        elif t != BOTTOM and not isinstance(t, TIter):
             raise CompileError(f"next takes an iterator from iter(...) or a generator expression ({t})", e.lineno)
-        elem = BOTTOM if t == BOTTOM else t.elem  # type: ignore[union-attr]
+        else:
+            elem = BOTTOM if t == BOTTOM else t.elem  # type: ignore[union-attr]
         if len(e.args) == 1:
             return elem
         dt = self.ty(e.args[1], scope)

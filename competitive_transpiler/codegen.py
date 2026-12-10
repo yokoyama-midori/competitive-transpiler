@@ -18,7 +18,7 @@ from .optional import OptGen
 from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
 from .strings import StrGen, is_none
 from .infer import Infer, expand_const_star_args
-from .stream_types import supports_text_stream_identity
+from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
     TRange, TRangeFunc, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
@@ -3735,11 +3735,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 code = self.cg(a[0])
                 if isinstance(self.type_of(a[0]), TOpt):
                     code = self.unwrap(code, "TypeError", "'NoneType' object is not an iterator")
+                if is_text_stream_type(self.type_v(a[0])):
+                    code = f"rt::StreamLineIter({code})"
                 return f"rt::Next({code})"
             et = self.ct(self.type_of(e), e, ": next value")
             code0 = self.cg(a[0])
             if isinstance(self.type_of(a[0]), TOpt):
                 code0 = self.unwrap(code0, "TypeError", "'NoneType' object is not an iterator")
+            if is_text_stream_type(self.type_v(a[0])):
+                code0 = f"rt::StreamLineIter({code0})"
             return self.ordered(list(a), [code0, self.cg(a[1], self.type_of(e))],
                                 lambda c: f"rt::NextOrAs<{et}>({c[0]}, {c[1]})")
         if name == "tuple":

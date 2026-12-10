@@ -4,6 +4,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_19_ITERATORS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_19_ITERATORS_H_
 #include "00_prelude.h"
+#include "07_io.h"
 #include "18_generator.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "00b_bigint.h"
@@ -356,6 +357,16 @@ bool In(const U& x, const Iter<T>& it) {
 template <typename T>
 typename Iter<T>::Slot Next(const Iter<T>& it) {
   return it.Next();
+}
+
+// Iterating a text stream yields its lines, each ending in "\n" except possibly
+// the last.
+inline Iter<Str> StreamLineIter(const TextStream& stream) {
+  return Iter<Str>::FromPull([stream]() -> std::optional<Str> {
+    Str line = RequireOpenTextStream(stream, "readline").readline(std::nullopt);
+    if (line.empty()) return std::nullopt;
+    return line;
+  });
 }
 
 template <typename T>
