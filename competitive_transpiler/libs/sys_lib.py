@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-import sys as _py_sys
-
-from ..types import BOOL, BOTTOM, BYTES, INT, NONE, STR, TDeque, TIter, TList, TSet, TVTuple
+from ..types import BOOL, BOTTOM, BYTES, INT, NONE, STR, TDeque, TIter, TList, TSet, TTuple, TVTuple
 from .registry import BYTES_KIND, INT_KIND, Kind, LIBS, OPT_INT_KIND, P, STR_KIND
 
 LIBS.module("sys")
-LIBS.const("sys.hexversion", INT, str(_py_sys.hexversion))
+# The supported Python version is CPython 3.12.2 (as on Codeforces).
+_VERSION = (3, 12, 2, "final", 0)
+_LEVEL_CODES = {"alpha": 0xA, "beta": 0xB, "candidate": 0xC, "final": 0xF}
+_HEXVERSION = ((_VERSION[0] << 24) | (_VERSION[1] << 16) | (_VERSION[2] << 8)
+               | (_LEVEL_CODES[_VERSION[3]] << 4) | _VERSION[4])
+LIBS.const("sys.version_info", TTuple((INT, INT, INT, STR, INT)),
+           f'std::make_tuple(rt::Int({_VERSION[0]}), rt::Int({_VERSION[1]}), '
+           f'rt::Int({_VERSION[2]}), rt::Str("{_VERSION[3]}"), rt::Int({_VERSION[4]}))')
+LIBS.const("sys.hexversion", INT, f"INT64_C({_HEXVERSION})")
+LIBS.const("sys.version", STR,
+           f'rt::Str("{_VERSION[0]}.{_VERSION[1]}.{_VERSION[2]} (main, Feb  6 2024, 20:11:03) [GCC 12.3.0]")')
 
 TEXT_STREAM = LIBS.opaque_type("text stream", "rt::TextStream", unionable=True)
 

@@ -1204,6 +1204,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if stars:
                 k = stars[0]
                 after = n - k - 1
+                if isinstance(vt, TTuple):
+                    # A fixed tuple: take elements by index and build the starred rest as a list.
+                    if len(vt.elems) < n - 1:
+                        self.em.emit('rt::Fatal("ValueError", "not enough values to unpack");')
+                    for i, el in enumerate(target.elts):
+                        if i < k:
+                            self.assign_value(el, f"std::get<{i}>({tmp})", vt.elems[i], node, raw=True)
+                        elif i == k:
+                            rest_ty = self.lookup(el.value, store=True).ty
+                            elem = rest_ty.elem if isinstance(rest_ty, TList) else BOTTOM
+                            items = ", ".join(f"std::get<{j}>({tmp})" for j in range(k, len(vt.elems) - after))
+                            code = f"rt::MakeList<{self.ct(elem, node, ': unpacked element')}>({{{items}}})"
+                            self.assign_value(el.value, code, rest_ty, node, raw=True)
+                        else:
+                            j = len(vt.elems) - (n - i)
+                            self.assign_value(el, f"std::get<{j}>({tmp})", vt.elems[j], node, raw=True)
+                    return
                 self.em.emit(f"rt::CheckUnpackStar({tmp}, {n - 1});")
                 et = vt.elem if isinstance(vt, TList) else BOTTOM
                 for i, el in enumerate(target.elts):
