@@ -3,6 +3,8 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_DICT_ITEMS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_DICT_ITEMS_H_
 #include "prelude.h"
+#include "list.h"
+#include "dict.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

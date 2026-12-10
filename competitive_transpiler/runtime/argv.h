@@ -3,6 +3,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_ARGV_H_
 
 #include "containers.h"
+#include "list.h"
 
 namespace pyrt {
 

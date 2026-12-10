@@ -4,6 +4,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS_H_
 #include "prelude.h"
 #include "conversion.h"
+#include "list.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

@@ -7,6 +7,7 @@
 #include "prelude.h"
 #include "conversion.h"
 #include "dict.h"
+#include "list.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

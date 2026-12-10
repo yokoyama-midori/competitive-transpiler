@@ -3,6 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_CHARORD_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_CHARORD_H_
 #include "prelude.h"
+#include "int_arith.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

@@ -6,6 +6,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_ITER_HELPERS_H_
 #include "prelude.h"
 #include "comparison.h"
+#include "list.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

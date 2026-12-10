@@ -4,6 +4,8 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_HEAPQ_BISECT_H_
 #include <array>
 #include "prelude.h"
+#include "list.h"
+#include "int_arith.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"
