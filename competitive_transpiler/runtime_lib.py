@@ -216,30 +216,15 @@ def evaluate_conditionals(lines: list[str], known: dict[str, bool]) -> list[str]
     return out
 
 
-def _strip_full_line_comments(lines: list[str]) -> list[str]:
-    """Remove full-line comments. A comment line that ends with a backslash
-    is kept: line splicing happens before comment removal in C++, so dropping it would change the meaning
-    of the following line (and dropping a comment inside a backslash continuation would too)."""
-    out: list[str] = []
-    continues = False
-    for line in lines:
-        if line.lstrip().startswith("//") and not continues and not line.rstrip().endswith("\\"):
-            continue
-        out.append(line)
-        continues = line.rstrip().endswith("\\")
-    return out
-
-
 def bundled_text(m: Module, known_macros: dict[str, bool]) -> str:
     """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
     (the selected files are ordered by ORDER, so the includes are already present earlier), the file's
-    include guard, branches of conditionals on known macros, and full-line comments (the bundled
-    output is size-sensitive)."""
+    include guard, and branches of conditionals on known macros. Comments are kept; removing them is
+    part of the opt-in compact output."""
     text = LOCAL_INCLUDE_RE.sub("", m.text)
     lines = text.splitlines(keepends=True)
     lines = _drop_guard(lines, m.name)
     lines = evaluate_conditionals(lines, known_macros)
-    lines = _strip_full_line_comments(lines)
     return "".join(lines)
 
 
