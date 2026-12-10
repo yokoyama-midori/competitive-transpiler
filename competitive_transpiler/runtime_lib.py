@@ -174,8 +174,10 @@ LOCAL_INCLUDE_RE = re.compile(r'^#include "[^"]+\.h"[ \t]*\n', re.M)
 
 def bundled_text(m: Module) -> str:
     """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
-    (the selected files are ordered by ORDER, so the includes are already present earlier)."""
-    return LOCAL_INCLUDE_RE.sub("", m.text)
+    (the selected files are ordered by ORDER, so the includes are already present earlier), and
+    full-line comments (the bundled output is size-sensitive)."""
+    text = LOCAL_INCLUDE_RE.sub("", m.text)
+    return "".join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith("//"))
 
 
 @functools.cache
