@@ -164,35 +164,100 @@ def select(code: str, required: Iterable[str] = ()) -> list[str]:
     return [m.name for m in modules() if not m.optional or m.name in chosen]
 
 
-def runtime_text(names: list[str] | None = None) -> str:
-    """The runtime concatenating files in names, or all files when None."""
-    return joined(None if names is None else tuple(names))
+def runtime_text(names: list[str] | None = None, known_macros: dict[str, bool] | None = None) -> str:
+    """The runtime concatenating files in names, or all files when None. Branches of preprocessor
+    conditionals on the known macros are evaluated away (see evaluate_conditionals)."""
+    return joined(None if names is None else tuple(names), frozenset((known_macros or {}).items()))
 
 
 LOCAL_INCLUDE_RE = re.compile(r'^#include "[^"]+\.h"[ \t]*\n', re.M)
 
 
-def bundled_text(m: Module) -> str:
-    """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
-    (the selected files are ordered by ORDER, so the includes are already present earlier), and
-    full-line comments (the bundled output is size-sensitive). A comment line that ends with a backslash
+def _drop_guard(lines: list[str], stem: str) -> list[str]:
+    """Remove the include guard of one file (useless once bundled into a single translation unit)."""
+    guard = f"COMPETITIVE_TRANSPILER_RUNTIME_{stem.upper()}_H_"
+    return [line for line in lines
+            if line.strip() not in (f"#ifndef {guard}", f"#define {guard}")
+            and not (line.strip().startswith("#endif") and guard in line)]
+
+
+def evaluate_conditionals(lines: list[str], known: dict[str, bool]) -> list[str]:
+    """Emit only the taken branch of `#ifdef`/`#ifndef` on macros in known (name -> defined).
+    Conditions on unknown macros (compiler/architecture switches) pass through verbatim."""
+    out: list[str] = []
+    stack: list[tuple[bool, bool]] = []  # (known frame?, branch taken); unknown frames never suppress output
+
+    def emitting() -> bool:
+        return all(taken for is_known, taken in stack if is_known)
+
+    for line in lines:
+        t = line.strip()
+        if t.startswith("#ifdef ") or t.startswith("#ifndef "):
+            name = t.split()[1]
+            if name in known:
+                stack.append((True, known[name] if t.startswith("#ifdef") else not known[name]))
+                continue
+            stack.append((False, True))
+            out.append(line)
+        elif t.startswith("#else"):
+            if stack and stack[-1][0]:
+                stack[-1] = (True, not stack[-1][1])
+            else:
+                out.append(line)
+        elif t.startswith("#endif"):
+            if stack and stack[-1][0]:
+                stack.pop()
+            else:
+                if stack:
+                    stack.pop()
+                out.append(line)
+        elif emitting():
+            out.append(line)
+    return out
+
+
+def _strip_full_line_comments(lines: list[str]) -> list[str]:
+    """Remove full-line comments. A comment line that ends with a backslash
     is kept: line splicing happens before comment removal in C++, so dropping it would change the meaning
     of the following line (and dropping a comment inside a backslash continuation would too)."""
-    text = LOCAL_INCLUDE_RE.sub("", m.text)
     out: list[str] = []
     continues = False
-    for line in text.splitlines(keepends=True):
+    for line in lines:
         if line.lstrip().startswith("//") and not continues and not line.rstrip().endswith("\\"):
             continue
         out.append(line)
         continues = line.rstrip().endswith("\\")
-    return "".join(out)
+    return out
+
+
+def bundled_text(m: Module, known_macros: dict[str, bool]) -> str:
+    """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
+    (the selected files are ordered by ORDER, so the includes are already present earlier), the file's
+    include guard, branches of conditionals on known macros, and full-line comments (the bundled
+    output is size-sensitive)."""
+    text = LOCAL_INCLUDE_RE.sub("", m.text)
+    lines = text.splitlines(keepends=True)
+    lines = _drop_guard(lines, m.name)
+    lines = evaluate_conditionals(lines, known_macros)
+    lines = _strip_full_line_comments(lines)
+    return "".join(lines)
 
 
 @functools.cache
-def joined(names: tuple[str, ...] | None) -> str:
-    mods = modules() if names is None else [m for m in modules() if m.name in set(names)]
-    return "".join(bundled_text(m) for m in mods)
+def joined(names: tuple[str, ...] | None, known: frozenset[tuple[str, bool]] = frozenset()) -> str:
+    all_mods = modules()
+    mods = all_mods if names is None else [m for m in all_mods if m.name in set(names)]
+    selected = {m.name for m in mods}
+    position = {m.name: i for i, m in enumerate(all_mods)}
+    base = dict(known)
+    parts = []
+    for m in mods:
+        # A file's include guard counts as defined exactly when that file precedes this one in the bundle
+        # (some headers use another file's guard macro as a feature test).
+        guards = {f"COMPETITIVE_TRANSPILER_RUNTIME_{o.name.upper()}_H_":
+                  o.name in selected and position[o.name] < position[m.name] for o in all_mods}
+        parts.append(bundled_text(m, {**base, **guards}))
+    return "".join(parts)
 
 
 def include_name(names: list[str]) -> str:

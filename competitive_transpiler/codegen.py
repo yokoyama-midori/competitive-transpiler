@@ -622,7 +622,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             # Preserve dependency metadata for consumers of generated C++ (such as PCH builds).
             code += f"{RUNTIME_MARK} {' '.join(files)}\n"
         # embed_runtime=False speeds up test builds (uses a precompiled header)
-        rt = runtime_text(names) if self.embed_runtime else f'#include "{include_name(names)}"'
+        known_macros = {"COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow == "promote",
+                        "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
+                        "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off"}
+        rt = runtime_text(names, known_macros) if self.embed_runtime else f'#include "{include_name(names)}"'
         return code.replace(RUNTIME_PLACEHOLDER, rt, 1)
 
     def fcname(self, fi: FuncInfo) -> str:
