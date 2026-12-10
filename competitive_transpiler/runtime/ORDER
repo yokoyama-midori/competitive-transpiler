@@ -33,7 +33,8 @@ to_int optional triggers=ToInt,ToIntBase
 to_float optional triggers=ToFloat
 str_methods optional triggers=Find,Count
 generator optional
-iterators optional triggers=In
+iterators optional
+iter_ops optional triggers=ZipIter,EnumerateIter,YieldFromIter,YieldFromList,IterUntil,MapIter,MapInput,MapIterN,UnpackMap,FilterIter,FilterTruthyIter,In,JoinIter
 range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue,SliceRange,RangeLen,RangeNext,RangeContinues,CheckRangeStep
 copy optional
 vtuple optional triggers=VTuple

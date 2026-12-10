@@ -4,6 +4,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_SET_METHODS_H_
 #include "prelude.h"
 #include "iter_helpers.h"
+#include "set.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

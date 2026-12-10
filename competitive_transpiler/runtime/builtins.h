@@ -8,6 +8,7 @@
 #include "prelude.h"
 #include "truth.h"
 #include "iter_helpers.h"
+#include "aggregate.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

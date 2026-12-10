@@ -6,6 +6,7 @@
 #include "prelude.h"
 #include "index_slice.h"
 #include "tuplecmp.h"
+#include "dict.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

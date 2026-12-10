@@ -6,6 +6,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_BYTES_H_
 #include "prelude.h"
 #include "conversion.h"
+#include "dict.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"

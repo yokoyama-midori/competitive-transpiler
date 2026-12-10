@@ -12,6 +12,7 @@
 #include "prelude.h"
 #include "exceptions.h"
 #include "format.h"
+#include "dict.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"
