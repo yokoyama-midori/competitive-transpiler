@@ -28,7 +28,8 @@ unsigned using virtual void volatile wchar_t while xor xor_eq
 """.split())
 
 # Typedef names from system headers; shortened through macros like keywords.
-MACRO_TYPES = ("int64_t", "uint64_t", "int32_t", "uint32_t", "size_t", "ssize_t")
+MACRO_TYPES = ("int64_t", "uint64_t", "int32_t", "uint32_t", "int16_t", "uint16_t",
+               "int8_t", "uint8_t", "size_t", "ssize_t", "ptrdiff_t")
 
 # Identifier spellings that must never be renamed by the spelling map
 # (INT64_C is rewritten by pattern instead; main is the entry point).
@@ -232,7 +233,7 @@ def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
         if kind == "preproc":
             spellings.update(_IDENT_RE.findall(text))
     std_members = _std_members(toks)
-    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES
+    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES)
     declared = _declared(toks)
     # Spellings qualified by anything other than our own namespaces or a type
     # declared in this TU (global ::close, std::char_traits<...>::eof, ...)
