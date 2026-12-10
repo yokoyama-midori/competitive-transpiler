@@ -30,6 +30,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -205,28 +206,57 @@ def build_solution(problem: str, dest: Path, transpiler_root: Path, timeout: flo
 
 
 def run_once(binary: Path, case_input: Path, timeout: float) -> float:
-    """Run the binary on one input and return the wall time in seconds."""
+    """Run the binary on one input and return the wall time in seconds.
+
+    Do not use subprocess.run(timeout=...): CPython polls for exit with a
+    delay that doubles up to 50 ms, which quantizes short measurements to a
+    50 ms grid (31.5, 63.5, 113.5, ... ms). Waiting in a thread avoids that;
+    the timeout is enforced by the caller side of the event.
+    """
     with case_input.open("rb") as f:
-        started = time.perf_counter()
-        proc = subprocess.run([str(binary)], stdin=f, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=timeout)
-        elapsed = time.perf_counter() - started
-    if proc.returncode != 0:
-        raise RuntimeError(f"終了コード {proc.returncode}: {binary.name}")
-    return elapsed
+        return run_timed([str(binary)], stdin=f, timeout=timeout, label=binary.name)
 
 
 def run_pypy(command: str, solution: Path, case_input: Path, timeout: float) -> float:
     """Run the Python solution with PyPy on one input and return the wall time."""
     env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
     with case_input.open("rb") as f:
-        started = time.perf_counter()
-        proc = subprocess.run([command, str(solution)], cwd=ROOT, env=env, stdin=f,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=timeout)
-        elapsed = time.perf_counter() - started
-    if proc.returncode != 0:
-        raise RuntimeError(f"終了コード {proc.returncode}: {command}")
+        return run_timed([command, str(solution)], stdin=f, timeout=timeout,
+                         label=command, cwd=ROOT, env=env)
+
+
+def run_timed(command: list[str], stdin, timeout: float, label: str,
+              cwd: Path | None = None, env: dict | None = None) -> float:
+    """Run command, wait without polling, and return the elapsed seconds.
+
+    Raises subprocess.TimeoutExpired after `timeout` seconds (the child is
+    killed), and RuntimeError on a non-zero exit.
+    """
+    proc = subprocess.Popen(command, stdin=stdin, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, cwd=cwd, env=env)
+    done = threading.Event()
+    result: dict = {}
+
+    def waiter() -> None:
+        try:
+            result["returncode"] = proc.wait()
+        except BaseException as e:  # surfaced below, after the timeout check
+            result["error"] = e
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    started = time.perf_counter()
+    thread.start()
+    if not done.wait(timeout):
+        proc.kill()
+        thread.join()
+        raise subprocess.TimeoutExpired(command, timeout)
+    elapsed = time.perf_counter() - started
+    if "error" in result:
+        raise result["error"]
+    if result.get("returncode") != 0:
+        raise RuntimeError(f"終了コード {result.get('returncode')}: {label}")
     return elapsed
 
 
