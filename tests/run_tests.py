@@ -60,6 +60,7 @@ PCH_POOL: PchPool | None = None  # main が作る（使う機能の組ごとに�
 INT_OVERFLOW = "check"  # --int-overflow: 変換器に渡す、整数の桁あふれの扱い
 BOUNDS_CHECK = "check"  # --bounds-check: 変換器に渡す、添字の範囲の検査
 EMBED_ALL = False  # --embed: すべてのテストを、埋め込み版でビルドする
+COMPACT = False  # --compact: 変換器に渡す、出力 C++ の最小化
 SANITIZE = "address"  # --sanitize: g++ のサニタイザー（perf/ は実行時間を測るので、常に none）
 
 RUN_TIMEOUT = 20
@@ -116,6 +117,7 @@ FAILURE_KINDS = ("変換エラー", "ビルド失敗", "内部エラー", "出�
 
 
 OPTION_RE = re.compile(r"^#\s*変換のオプション:\s*--int-overflow=(check|wrap|promote)", re.M)
+COMPACT_RE = re.compile(r"^#\s*変換のオプション:.*--compact\b", re.M)
 
 
 def int_overflow_of(path: Path) -> str:
@@ -123,6 +125,12 @@ def int_overflow_of(path: Path) -> str:
     head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:10])
     m = OPTION_RE.search(head)
     return m.group(1) if m else INT_OVERFLOW
+
+
+def compact_of(path: Path) -> bool:
+    """テストの先頭のコメントに `--compact` があれば、そのテストだけ、最小化して変換する。"""
+    head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:10])
+    return bool(COMPACT_RE.search(head))
 
 
 def expected_failure(path: Path) -> str | None:
@@ -146,7 +154,9 @@ class Job:
         # perf/ と --embed のときは、提出物と同じ「ランタイムを埋め込んだ単一ファイル」でビルドする。
         # それ以外は、ランタイムをプリコンパイル済みヘッダーで読み込み、ビルドを速くする。
         self.int_overflow = int_overflow_of(path)  # --int-overflow（テストの先頭のコメントで、テストごとに指定できる）
-        self.use_pch = not EMBED_ALL and not self.perf and self.int_overflow != "promote" and self.sanitize == "none"
+        self.compact = compact_of(path) or COMPACT  # --compact（テストごとの指定が優先され、全体の指定にも従う）
+        self.use_pch = (not EMBED_ALL and not self.perf and self.int_overflow != "promote"
+                        and self.sanitize == "none" and not self.compact)
         self.stdin_path = path.with_suffix(".in")
         self.cpp = ""
         self.include: list[str] = []
@@ -199,7 +209,8 @@ def build_errors(stderr: str) -> str:
 def stage_convert(job: Job) -> None:
     t0 = time.perf_counter()
     try:
-        job.cpp = compile_file(job.path, Diagnostics(), embed_runtime=not job.use_pch, int_overflow=job.int_overflow, bounds_check=BOUNDS_CHECK)
+        job.cpp = compile_file(job.path, Diagnostics(), embed_runtime=not job.use_pch, int_overflow=job.int_overflow,
+                               bounds_check=BOUNDS_CHECK, compact=job.compact)
     except CompileError as e:
         job.result = (False, "変換に失敗: " + e.format(job.path.name), "変換エラー")
         return
@@ -372,6 +383,7 @@ def main() -> int:
                     help="変換器の --int-overflow（wrap のとき、桁あふれするテストは CPython と一致しない）")
     ap.add_argument("--bounds-check", choices=("check", "off"), default="check",
                     help="変換器の --bounds-check（off のとき、IndexError を期待するテストは CPython と一致しない）")
+    ap.add_argument("--compact", action="store_true", help="変換器の --compact（出力 C++ を最小化する）")
     ap.add_argument("--no-pending", action="store_true",
                     help="pending/ のテストを除く（pending/ は、check での期待する失敗を持つので、promote などでは、除く）")
     ap.add_argument("--timing", action="store_true", help="段階（変換、g++、実行）ごとの所要時間を表示する")
@@ -390,11 +402,12 @@ def main() -> int:
 
     if args.ref_only:
         return ref_only(files, args.v)
-    global EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
+    global EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, COMPACT, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
     EMBED_ALL = args.embed
     FAIL_FAST = not args.keep_going
     INT_OVERFLOW = args.int_overflow
     BOUNDS_CHECK = args.bounds_check
+    COMPACT = args.compact
     SANITIZE = args.sanitize
     if SANITIZE != "none":
         RUN_TIMEOUT = max(RUN_TIMEOUT, 60)

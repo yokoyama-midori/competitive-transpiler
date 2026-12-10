@@ -8,6 +8,7 @@ from .ast_utils import is_main_guard
 from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
+from .golf import golf_text
 from .stdlib import OS_GETENV, COPYFUNCS, CTORS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .scopes import bound_names
@@ -124,10 +125,11 @@ RUNTIME_PLACEHOLDER = "//@@runtime@@"
 
 class CodeGen(ClassCodegen, StrGen, OptGen):
     def __init__(self, inf: Infer, diag: Diagnostics, embed_runtime: bool = True,
-                 int_overflow: str = "check", bounds_check: str = "check"):
+                 int_overflow: str = "check", bounds_check: str = "check", compact: bool = False):
         self.embed_runtime = embed_runtime
         self.int_overflow = int_overflow
         self.bounds_check = bounds_check
+        self.compact = compact
         self.inf = inf
         self.diag = diag
         self.em = Emitter()
@@ -625,8 +627,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         known_macros = {"COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow == "promote",
                         "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
                         "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off"}
-        rt = runtime_text(names, known_macros) if self.embed_runtime else f'#include "{include_name(names)}"'
-        return code.replace(RUNTIME_PLACEHOLDER, rt, 1)
+        # Compact output is always a single embedded file: renaming must apply to the whole
+        # translation unit at once, which a separately compiled runtime header cannot share.
+        rt = runtime_text(names, known_macros) if (self.embed_runtime or self.compact) else f'#include "{include_name(names)}"'
+        code = code.replace(RUNTIME_PLACEHOLDER, rt, 1)
+        return golf_text(code) if self.compact else code
 
     def fcname(self, fi: FuncInfo) -> str:
         """The C++ name of a function. A nested function is a variable (std::function) in the enclosing function, so use a unique name."""
