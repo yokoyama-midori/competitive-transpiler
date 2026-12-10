@@ -2,7 +2,7 @@ prelude
 bigint optional notriggers=BigInt,KARATSUBA_THRESHOLD,Mag
 int_promote optional notriggers=IAdd,ISub,IMul,INeg,IShl,IShr,FloorDiv,Mod,IntPow,Abs,ToStr,RangeNext,RangeContinues,CheckRangeStep,FloorDivK,ModK,BitAt,TrueDiv
 containers
-list optional triggers=List
+list
 dict optional triggers=Dict,MakeDict
 set optional triggers=Set,MakeSet
 repr_basic
@@ -26,12 +26,13 @@ dict_methods optional triggers=Update
 dict_items optional
 counter optional
 set_methods optional
-builtins optional triggers=CheckRangeStep,RangeContinues,RangeNext
+builtins optional triggers=Map,ListOf,ListCall,ZipList,EnumerateList
+aggregate optional triggers=Sum,Min,Max,Any,All
 conversion optional triggers=ToFloat,ToInt,ToIntBase
 str_methods optional triggers=Find,Count
 generator optional
 iterators optional triggers=In
-range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue
+range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue,SliceRange,RangeLen,RangeNext,RangeContinues,CheckRangeStep
 copy optional
 vtuple optional triggers=VTuple
 itertools optional
