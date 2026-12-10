@@ -19,7 +19,7 @@ DEFAULT_BOUNDS_CHECK = "off"
 
 
 def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | None = None,
-                   embed_runtime: bool = True, int_overflow: str = DEFAULT_INT_OVERFLOW, bounds_check: str = DEFAULT_BOUNDS_CHECK,
+                   int_overflow: str = DEFAULT_INT_OVERFLOW, bounds_check: str = DEFAULT_BOUNDS_CHECK,
                    *, include_source: bool = False, compact: bool = False) -> str:
     """bounds_check: index bounds checking. "check" raises IndexError out of range;
     "off" does not check (negative indices still count from the end).
@@ -47,7 +47,7 @@ def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | Non
     inf.int_overflow = int_overflow
     inf.run()
     try:
-        cpp = CodeGen(inf, diag, embed_runtime, int_overflow, bounds_check, compact=compact).generate()
+        cpp = CodeGen(inf, diag, int_overflow, bounds_check, compact=compact).generate()
     except ValueError as e:  # type inference could not determine the expression type (not convertible to C++)
         raise CompileError(f"an expression has no type: {e}") from e
 
@@ -66,9 +66,9 @@ def source_comment(src: str) -> str:
     return "\n".join(comments) + "\n\n"
 
 
-def compile_file(path: str | Path, diag: Diagnostics | None = None, embed_runtime: bool = True,
+def compile_file(path: str | Path, diag: Diagnostics | None = None,
                  int_overflow: str = DEFAULT_INT_OVERFLOW, bounds_check: str = DEFAULT_BOUNDS_CHECK, *,
                  include_source: bool = False, compact: bool = False) -> str:
     p = Path(path)
-    return compile_source(p.read_text(encoding="utf-8"), str(p), diag, embed_runtime,
+    return compile_source(p.read_text(encoding="utf-8"), str(p), diag,
                           int_overflow, bounds_check, include_source=include_source, compact=compact)

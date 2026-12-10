@@ -44,9 +44,10 @@
 #include <variant>
 #include <vector>
 
-#if defined(COMPETITIVE_TRANSPILER_INT_PROMOTE) && defined(__x86_64__) && \
-    defined(__GNUC__) && !defined(__clang__)
-#include <immintrin.h>  // The big-integer NTT uses AVX2 (00b_bigint)
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#include <immintrin.h>  // The big-integer NTT uses AVX2 (bigint)
+#endif
 #endif
 #include <sys/mman.h>
 #include <sys/stat.h>

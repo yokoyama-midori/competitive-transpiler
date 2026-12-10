@@ -47,7 +47,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from competitive_transpiler import CompileError, compile_file  # noqa: E402
 from competitive_transpiler.errors import Diagnostics  # noqa: E402
-from pch import PchPool  # noqa: E402
 from progress import Progress  # noqa: E402
 
 FEATURES = ROOT / "tests" / "features"
@@ -55,11 +54,8 @@ CXX = ["g++", "-std=c++17", "-w"]
 if shutil.which("mold"):
     CXX.append("-fuse-ld=mold")  # リンクが、GNU ld より速い。なければ、既定のリンカー
 
-# プリコンパイル済みヘッダー（tools/pch.py）。作れなかった組のテストは、ランタイムを各ファイルに埋め込んでビルドする。
-PCH_POOL: PchPool | None = None  # main が作る（使う機能の組ごとに、PCH を作る）
 INT_OVERFLOW = "check"  # --int-overflow: 変換器に渡す、整数の桁あふれの扱い
 BOUNDS_CHECK = "check"  # --bounds-check: 変換器に渡す、添字の範囲の検査
-EMBED_ALL = False  # --embed: すべてのテストを、埋め込み版でビルドする
 COMPACT = False  # --compact: 変換器に渡す、出力 C++ の最小化
 SANITIZE = "address"  # --sanitize: g++ のサニタイザー（perf/ は実行時間を測るので、常に none）
 
@@ -151,12 +147,8 @@ class Job:
         self.sanitize = "none" if self.perf else SANITIZE
         # 性能を測る perf/ だけ最適化する。それ以外はビルド時間を優先して最適化しない。
         self.opt = "-O2" if self.perf else "-O0"
-        # perf/ と --embed のときは、提出物と同じ「ランタイムを埋め込んだ単一ファイル」でビルドする。
-        # それ以外は、ランタイムをプリコンパイル済みヘッダーで読み込み、ビルドを速くする。
         self.int_overflow = int_overflow_of(path)  # --int-overflow（テストの先頭のコメントで、テストごとに指定できる）
         self.compact = compact_of(path) or COMPACT  # --compact（テストごとの指定が優先され、全体の指定にも従う）
-        self.use_pch = (not EMBED_ALL and not self.perf and self.int_overflow != "promote"
-                        and self.sanitize == "none" and not self.compact)
         self.stdin_path = path.with_suffix(".in")
         self.cpp = ""
         self.include: list[str] = []
@@ -209,7 +201,7 @@ def build_errors(stderr: str) -> str:
 def stage_convert(job: Job) -> None:
     t0 = time.perf_counter()
     try:
-        job.cpp = compile_file(job.path, Diagnostics(), embed_runtime=not job.use_pch, int_overflow=job.int_overflow,
+        job.cpp = compile_file(job.path, Diagnostics(), int_overflow=job.int_overflow,
                                bounds_check=BOUNDS_CHECK, compact=job.compact)
     except CompileError as e:
         job.result = (False, "変換に失敗: " + e.format(job.path.name), "変換エラー")
@@ -223,15 +215,9 @@ def stage_convert(job: Job) -> None:
 
 def stage_compile(job: Job) -> None:
     t0 = time.perf_counter()
-    pch = PCH_POOL.get(job.cpp, job.opt) if job.use_pch and PCH_POOL is not None else None
-    job.times["PCH 待ち"] = time.perf_counter() - t0  # PCH を作る（または、別のスレッドが作るのを待つ）時間
-    t0 = time.perf_counter()
-    if job.use_pch and pch is None:  # PCH を作れなかったので、埋め込み版でビルドする
-        job.cpp = compile_file(job.path, Diagnostics(), embed_runtime=True, int_overflow=job.int_overflow, bounds_check=BOUNDS_CHECK)
     cpp_path = job.tmp / f"{job.name}.cpp"
     cpp_path.write_text(job.cpp, encoding="utf-8")
-    include = ["-I", str(pch)] if pch is not None else []
-    r = subprocess.run(CXX + sanitize_flags(job.sanitize) + [job.opt] + include + ["-c", str(cpp_path), "-o", str(job.obj)],
+    r = subprocess.run(CXX + sanitize_flags(job.sanitize) + [job.opt, "-c", str(cpp_path), "-o", str(job.obj)],
                        capture_output=True, text=True)
     job.times["g++"] = time.perf_counter() - t0
     if r.returncode != 0:
@@ -258,7 +244,7 @@ def stage_run(job: Job) -> None:
     job.times["C++ の実行"] = t2 - t1
     job.times["CPython の実行"] = t3 - t2
     with TIMES_LOCK:
-        TIMES[rel_name(job.path)] = {"変換": job.times["変換"], "PCH 待ち": job.times.get("PCH 待ち", 0.0),
+        TIMES[rel_name(job.path)] = {"変換": job.times["変換"],
                                      "g++": job.times["g++"], "リンク": job.times["リンク"], "C++ の実行": job.times["C++ の実行"],
                                      "CPython の実行": job.times["CPython の実行"]}
 
@@ -377,7 +363,6 @@ def main() -> int:
     ap.add_argument("-j", type=int, default=6)
     ap.add_argument("--keep-going", action="store_true", help="失敗しても止めず、全件を実行する（既定は、最初の失敗で止める）")
     ap.add_argument("-v", action="store_true", help="成功したテストも表示する")
-    ap.add_argument("--embed", action="store_true", help="すべてのテストを、ランタイムを埋め込んだ単一ファイルでビルドする（遅い）")
     ap.add_argument("--ref-only", action="store_true", help="CPython だけで実行する（変換器は使わない）")
     ap.add_argument("--int-overflow", choices=("check", "wrap", "promote"), default="check",
                     help="変換器の --int-overflow（wrap のとき、桁あふれするテストは CPython と一致しない）")
@@ -402,8 +387,7 @@ def main() -> int:
 
     if args.ref_only:
         return ref_only(files, args.v)
-    global EMBED_ALL, INT_OVERFLOW, BOUNDS_CHECK, COMPACT, PCH_POOL, FAIL_FAST, SANITIZE, RUN_TIMEOUT
-    EMBED_ALL = args.embed
+    global INT_OVERFLOW, BOUNDS_CHECK, COMPACT, FAIL_FAST, SANITIZE, RUN_TIMEOUT
     FAIL_FAST = not args.keep_going
     INT_OVERFLOW = args.int_overflow
     BOUNDS_CHECK = args.bounds_check
@@ -415,7 +399,6 @@ def main() -> int:
         os.environ["ASAN_OPTIONS"] = "detect_leaks=0"
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        PCH_POOL = PchPool(tmp, CXX)
         wall0 = time.perf_counter()
         # perf/ は、実行時間を測るテストなので、ほかのテストと並列にしない（CPython 側が、負荷で時間切れになるため）。
         # 並列のテストを先に終えてから、perf/ を 1 件ずつ実行する。
@@ -433,8 +416,6 @@ def main() -> int:
         for p in phases:
             s = sum(t[p] for t in TIMES.values())
             print(f"  {p:14s} {s:8.1f} 秒  {100 * s / total:5.1f}%  （1 件あたり平均 {s / len(TIMES):.2f} 秒）")
-        if PCH_POOL is not None:
-            print(f"  PCH: {PCH_POOL.builds} 組を作成（作成にかかった時間の合計 {PCH_POOL.build_seconds:.1f} 秒）")
         print("  g++ が遅い順:")
         for n, t in sorted(TIMES.items(), key=lambda kv: -kv[1]["g++"])[:5]:
             print(f"    {t['g++']:.2f} 秒 {n}")

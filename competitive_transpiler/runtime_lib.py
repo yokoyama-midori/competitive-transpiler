@@ -3,7 +3,7 @@
 The runtime lives under `competitive_transpiler/runtime/`, split into files by feature. `ORDER` defines their order
 and kind. Each file is a self-contained header (include guard, `#include "..."` for dependencies, `namespace pyrt { ... }`).
 For a single-file output, the selected files are concatenated in ORDER, with includes of runtime files removed
-(the guards remain).
+(the guards are removed).
 
 An `ORDER` line is "file [optional] [triggers=name,name] [notriggers=name,name]".
   - A file with no annotation is always emitted (core).
@@ -19,8 +19,8 @@ An `ORDER` line is "file [optional] [triggers=name,name] [notriggers=name,name]"
     several files declare the same name.
 
   - Files declared by a `libs/` library through `LIBS.module(..., runtime=(...))` are not selected by name
-    (`triggers=` and `notriggers=` are unnecessary). Only when that library's functions or methods are used, the
-    transpiler appends a `// pyrt-runtime: file...` line to the C++ and `select` reads it.
+    (`triggers=` and `notriggers=` are unnecessary). Only when that library's functions or methods are used,
+    the transpiler passes them to `select` as required files.
 
 Selected files are concatenated in ORDER.
 """
@@ -28,7 +28,6 @@ Selected files are concatenated in ORDER.
 from __future__ import annotations
 
 import functools
-import hashlib
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -37,8 +36,6 @@ from pathlib import Path
 from .libs import LIBS
 
 RUNTIME_DIR = Path(__file__).with_name("runtime")
-RUNTIME_MARK = "// pyrt-runtime:"  # appended to generated C++; lists files selected by declarations
-
 WORD_RE = re.compile(r"[A-Za-z_]\w*")
 COMMENT_RE = re.compile(r"//[^\n]*")
 # Names declared directly in the namespace (types, using, functions, constants). Only unindented lines are considered.
@@ -148,9 +145,6 @@ def select(code: str, required: Iterable[str] = ()) -> list[str]:
     words = set(WORD_RE.findall(code))
     chosen = {name for name, names in triggers().items() if names & words}
     chosen.update(required)
-    for line in code.splitlines():
-        if line.startswith(RUNTIME_MARK):
-            chosen.update(line[len(RUNTIME_MARK):].split())
     by_name = {m.name: m for m in modules()}
     todo = list(chosen)
     while todo:
@@ -183,37 +177,133 @@ def _drop_guard(lines: list[str], stem: str) -> list[str]:
 
 def evaluate_conditionals(lines: list[str], known: dict[str, bool]) -> list[str]:
     """Emit only the taken branch of `#ifdef`/`#ifndef` on macros in known (name -> defined).
-    Conditions on unknown macros (compiler/architecture switches) pass through verbatim."""
+    Conditions on unknown macros (compiler/architecture switches) pass through verbatim,
+    except inside a branch that is already known to be dead, where they are dropped too."""
     out: list[str] = []
-    stack: list[tuple[bool, bool]] = []  # (known frame?, branch taken); unknown frames never suppress output
+    # Each frame is (known?, branch active, any branch taken so far); unknown
+    # frames never suppress output.
+    stack: list[tuple[bool, bool, bool]] = []
 
     def emitting() -> bool:
-        return all(taken for is_known, taken in stack if is_known)
+        return all(active for is_known, active, _ in stack if is_known)
+
+    def emit(line: str) -> None:
+        if emitting():
+            out.append(line)
 
     for line in lines:
         t = line.strip()
         if t.startswith("#ifdef ") or t.startswith("#ifndef "):
             name = t.split()[1]
             if name in known:
-                stack.append((True, known[name] if t.startswith("#ifdef") else not known[name]))
+                taken = known[name] if t.startswith("#ifdef") else not known[name]
+                stack.append((True, taken, taken))
                 continue
-            stack.append((False, True))
-            out.append(line)
+            stack.append((False, True, True))
+            emit(line)
+        elif t.startswith("#if ") or t == "#if":
+            value = _eval_cond(t[3:].strip(), known)
+            if value is None:
+                stack.append((False, True, True))
+                emit(line)
+            else:
+                stack.append((True, value, value))
+        elif t.startswith("#elif"):
+            if stack and stack[-1][0]:
+                value = _eval_cond(t[5:].strip(), known)
+                _, _, any_taken = stack[-1]
+                if value is None:
+                    stack[-1] = (False, True, True)  # undecidable from here on: keep verbatim
+                    emit(line)
+                else:
+                    taken = value and not any_taken
+                    stack[-1] = (True, taken, any_taken or taken)
+            else:
+                emit(line)
         elif t.startswith("#else"):
             if stack and stack[-1][0]:
-                stack[-1] = (True, not stack[-1][1])
+                _, _, any_taken = stack[-1]
+                stack[-1] = (True, not any_taken, True)
             else:
-                out.append(line)
+                emit(line)
         elif t.startswith("#endif"):
             if stack and stack[-1][0]:
                 stack.pop()
             else:
                 if stack:
                     stack.pop()
-                out.append(line)
+                emit(line)
         elif emitting():
             out.append(line)
     return out
+
+
+def _eval_cond(expr: str, known: dict[str, bool]) -> bool | None:
+    """Evaluate a preprocessor condition over defined()/macro names, `!`, `&&`,
+    `||` and parentheses. Returns None when it depends on an unknown macro."""
+    flat: list[str] = []
+    for m in re.finditer(r"defined\s*\(\s*([A-Za-z_]\w*)\s*\)|defined\s+([A-Za-z_]\w*)|[A-Za-z_]\w*|[0-9]+|&&|\|\||!|\(|\)", expr):
+        defined_name = m.group(1) or m.group(2)
+        flat.append(f"defined({defined_name})" if defined_name else m.group())
+    pos = 0
+
+    def peek() -> str:
+        return flat[pos] if pos < len(flat) else ""
+
+    def take() -> str:
+        nonlocal pos
+        tok = flat[pos] if pos < len(flat) else ""
+        pos += 1
+        return tok
+
+    def and3(a: bool | None, b: bool | None) -> bool | None:
+        if a is False or b is False:
+            return False
+        return None if a is None or b is None else True
+
+    def or3(a: bool | None, b: bool | None) -> bool | None:
+        if a is True or b is True:
+            return True
+        return None if a is None or b is None else False
+
+    def parse_or() -> bool | None:
+        value = parse_and()
+        while peek() == "||":
+            take()
+            value = or3(value, parse_and())
+        return value
+
+    def parse_and() -> bool | None:
+        value = parse_not()
+        while peek() == "&&":
+            take()
+            value = and3(value, parse_not())
+        return value
+
+    def parse_not() -> bool | None:
+        if peek() == "!":
+            take()
+            inner = parse_not()
+            return None if inner is None else not inner
+        return parse_atom()
+
+    def parse_atom() -> bool | None:
+        tok = take()
+        if tok == "(":
+            value = parse_or()
+            if take() != ")":
+                raise ValueError("unbalanced parenthesis")
+            return value
+        if tok.startswith("defined("):
+            return known.get(tok[8:-1])
+        if tok.isdigit():
+            return int(tok) != 0
+        return known.get(tok) if tok else None
+
+    try:
+        return parse_or()
+    except Exception:
+        return None
 
 
 def bundled_text(m: Module, known_macros: dict[str, bool]) -> str:
@@ -244,8 +334,3 @@ def joined(names: tuple[str, ...] | None, known: frozenset[tuple[str, bool]] = f
         parts.append(bundled_text(m, {**base, **guards}))
     return "".join(parts)
 
-
-def include_name(names: list[str]) -> str:
-    """Header name included by the precompiled-header build; distinct for each set of selected files."""
-    h = hashlib.sha1(" ".join(names).encode()).hexdigest()[:10]
-    return f"runtime_{h}.h"

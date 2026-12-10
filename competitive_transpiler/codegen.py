@@ -16,7 +16,7 @@ from .libs import LIBS
 from .libs.memoryview_lib import MEMORYVIEW
 from .libs.sys_lib import STREAM_SLOTS, STDIO_METHOD_RECEIVERS
 from .optional import OptGen
-from .runtime_lib import RUNTIME_MARK, include_name, runtime_text, select
+from .runtime_lib import runtime_text, select
 from .strings import StrGen, is_none
 from .infer import Infer, expand_const_star_args
 from .stream_types import is_text_stream_type, supports_text_stream_identity
@@ -124,9 +124,8 @@ RUNTIME_PLACEHOLDER = "//@@runtime@@"
 
 
 class CodeGen(ClassCodegen, StrGen, OptGen):
-    def __init__(self, inf: Infer, diag: Diagnostics, embed_runtime: bool = True,
+    def __init__(self, inf: Infer, diag: Diagnostics,
                  int_overflow: str = "check", bounds_check: str = "check", compact: bool = False):
-        self.embed_runtime = embed_runtime
         self.int_overflow = int_overflow
         self.bounds_check = bounds_check
         self.compact = compact
@@ -515,11 +514,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def generate(self) -> str:
         inf = self.inf
         out = [
-            # Integer overflow handling (the runtime switches on this macro)
-            *(["#define COMPETITIVE_TRANSPILER_INT_WRAP 1"] if self.int_overflow == "wrap" else []),
-            *(["#define COMPETITIVE_TRANSPILER_INT_PROMOTE 1"] if self.int_overflow == "promote" else []),  # Int becomes an arbitrary-precision class (00b_bigint)
-            # Index bounds checking (runtime NormalizeIndex switches on this macro)
-            *(["#define COMPETITIVE_TRANSPILER_NO_BOUNDS 1"] if self.bounds_check == "off" else []),
             RUNTIME_PLACEHOLDER,  # Replaced after emitting user code with a runtime containing only the used features
             "namespace rt = pyrt;",
         ]
@@ -620,16 +614,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if self.int_overflow == "promote":
             files += ["bigint", "int_promote"]  # arbitrary-precision integers and their operations
         names = select(code, required=files)
-        if files:
-            # Preserve dependency metadata for consumers of generated C++ (such as PCH builds).
-            code += f"{RUNTIME_MARK} {' '.join(files)}\n"
-        # embed_runtime=False speeds up test builds (uses a precompiled header)
         known_macros = {"COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow == "promote",
                         "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
                         "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off"}
-        # Compact output is always a single embedded file: renaming must apply to the whole
-        # translation unit at once, which a separately compiled runtime header cannot share.
-        rt = runtime_text(names, known_macros) if (self.embed_runtime or self.compact) else f'#include "{include_name(names)}"'
+        rt = runtime_text(names, known_macros)
         code = code.replace(RUNTIME_PLACEHOLDER, rt, 1)
         return golf_text(code) if self.compact else code
 
