@@ -24,13 +24,31 @@ class Iter {
     state_->items = std::move(items);
   }
 
+  // Conversion between differently-typed iterators (recursive generator types
+  // are truncated by the transpiler, so a generator may be stored in a slot of
+  // a shallower iterator type).
+  template <typename U>
+  Iter(const Iter<U>& other) : state_(std::make_shared<State>()) {
+    state_->gen_backed = other.IsGenerator();
+    state_->pull = [other]() -> std::optional<Slot> {
+      if (!other.HasNext()) return std::nullopt;
+      return static_cast<Slot>(other.Next());
+    };
+  }
+
   // What a generator body calls for each `yield`.
   class Yielder {
    public:
     explicit Yielder(State* state) : state_(state) {}
-    void operator()(const T& value) const {
+    // Yields value and returns what was sent in (by send(), or Slot() for
+    // next()).
+    Slot operator()(const T& value) const {
       state_->pending = static_cast<Slot>(value);
       state_->co->Suspend();
+      Slot sent = state_->has_sent ? state_->sent : Slot();
+      state_->sent = Slot();
+      state_->has_sent = false;
+      return sent;
     }
 
    private:
@@ -41,6 +59,7 @@ class Iter {
   static Iter Generate(F body) {
     Iter it;
     State* raw = it.state_.get();
+    raw->gen_backed = true;
     raw->co = std::make_unique<Coroutine>([raw, body]() mutable {
       Yielder yielder(raw);
       body(yielder);
@@ -71,13 +90,23 @@ class Iter {
   }
   Slot Next() const {
     if (!HasNext()) Fatal("StopIteration", "");
-    if (state_->co || state_->pull) {
-      Slot value = std::move(*state_->pending);
-      state_->pending.reset();
-      return value;
-    }
-    return state_->items[state_->pos++];
+    return TakePending();
   }
+  // Generator.send(value): resume the coroutine, delivering value as the result
+  // of the current yield.
+  Slot Send(const Slot& value) const {
+    if (state_->co == nullptr)
+      Fatal("AttributeError", "'iterator' object has no attribute 'send'");
+    if (state_->finished || state_->co->finished()) Fatal("StopIteration", "");
+    state_->sent = value;
+    state_->has_sent = true;
+    if (!HasNext()) Fatal("StopIteration", "");
+    return TakePending();
+  }
+  bool IsGenerator() const {
+    return state_->co != nullptr || state_->gen_backed;
+  }
+
   // The rest of the items; the iterator is exhausted afterwards.
   std::vector<Slot> TakeRest() const {
     if (state_->co || state_->pull) {
@@ -93,6 +122,15 @@ class Iter {
   }
   const void* Id() const { return state_.get(); }
 
+  Slot TakePending() const {
+    if (state_->co || state_->pull) {
+      Slot value = std::move(*state_->pending);
+      state_->pending.reset();
+      return value;
+    }
+    return state_->items[state_->pos++];
+  }
+
  private:
   struct State {
     std::vector<Slot> items;
@@ -100,6 +138,9 @@ class Iter {
     std::unique_ptr<Coroutine> co;
     std::function<std::optional<Slot>()> pull;
     std::optional<Slot> pending;
+    Slot sent;
+    bool has_sent = false;
+    bool gen_backed = false;
     bool finished = false;
   };
   std::shared_ptr<State> state_;
@@ -315,6 +356,17 @@ bool In(const U& x, const Iter<T>& it) {
 template <typename T>
 typename Iter<T>::Slot Next(const Iter<T>& it) {
   return it.Next();
+}
+
+template <typename T>
+typename Iter<T>::Slot Send(const Iter<T>& it,
+                            const typename Iter<T>::Slot& value) {
+  return it.Send(value);
+}
+
+template <typename T>
+bool IsGenerator(const Iter<T>& it) {
+  return it.IsGenerator();
 }
 
 inline Str JoinIter(const Str& sep, const Iter<Str>& it) {

@@ -705,7 +705,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.diag.warn(f"function {fi.name} is never called; it is not emitted", s.lineno)
             return
         saved_scope, saved_func = self.scope, self.cur_func
-        self.em.emit(f"{self.fcname(fi)} = [&]({self.params_decl(fi)}) -> {self.ret_ctype(fi)} {{")
+        capture = "=" if fi.escapes else "&"  # an escaping nested function captures by value (the enclosing frame is gone)
+        self.em.emit(f"{self.fcname(fi)} = [{capture}]({self.params_decl(fi)}) -> {self.ret_ctype(fi)} {{")
         self.em.level += 1
         self.scope, self.cur_func = fi.scope, fi
         self.emit_function_body(fi)
@@ -789,9 +790,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(s.value, ast.Constant):
             return
         if isinstance(s.value, ast.Yield):
-            elem = self.cur_func.ret.elem  # type: ignore[union-attr]
-            arg = "" if s.value.value is None else self.cg(s.value.value, elem)
-            self.em.emit(f"yield_({arg});")
+            self.em.emit(f"{self.cg_Yield(s.value, None)};")
             return
         if isinstance(s.value, ast.YieldFrom):
             src = s.value.value
@@ -806,6 +805,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             pass  # a bare name (including a function object) is a no-op
         else:
             self.em.emit(f"(void)({self.cg(s.value)});")
+
+    def cg_Yield(self, e: ast.Yield, expected) -> str:
+        elem = self.cur_func.ret.elem  # type: ignore[union-attr]
+        arg = self.cg(e.value, elem) if e.value is not None else self.cg(ast.Constant(value=None), elem)
+        return f"yield_({arg})"
+
+    def cg_YieldFrom(self, e: ast.YieldFrom, expected) -> str:
+        src = e.value
+        if isinstance(unopt(self.type_of(src)), TIter):
+            call = f"rt::YieldFromIter(yield_, {self.cg(src)})"
+        else:
+            call = f"rt::YieldFromList(yield_, {self.as_list_code(self.cg(src), self.type_of(src))})"
+        return f"({call}, rt::NoneType())"
 
     def target_type(self, t: ast.expr) -> Type | None:
         """The assignment target type (used as the expected type for empty literals, etc.)."""
@@ -1882,6 +1894,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return value
             if e.id in self.inf.classes:
                 return f'rt::ClassRef{{"{e.id}", true}}'
+            nfi = self.inf.func_of(e.id, self.scope)
+            if nfi is not None and nfi.parent is not None:
+                return self.fcname(nfi)  # a nested function value is its std::function variable
             return self.func_value_code(e, expected)  # use the function as a value
         return self.cname(self.lookup(e))
 
@@ -2966,7 +2981,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         func = self.cg(e.func)
         if optional:
             func = f"rt::NotNone({func}, \"{getattr(e.func, 'attr', '')}\")"
-        codes = [self.cg(a, p) for a, p in zip(e.args, ft.params)]  # type: ignore[union-attr]
+        codes = [self.cg(a, p) for a, p in zip(self.inf.bound.get(id(e), e.args), ft.params)]  # type: ignore[union-attr]
         return self.ordered([e.func] + list(e.args), [func] + codes,
                             lambda c: f"{c[0]}({', '.join(c[1:])})")
 
@@ -3210,6 +3225,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         assert isinstance(f, ast.Name)
         if self.inf.var_of(f, self.scope) is not None:
             return self.cg(f)
+        nfi = self.inf.func_of(f.id, self.scope)
+        if nfi is not None and nfi.parent is not None:
+            nfi.escapes = True
+            return self.fcname(nfi)
         if self.inf.native_path(f, self.scope) in LIBS.value_funcs:
             return LIBS.value_funcs[self.inf.native_path(f, self.scope)][1]
         if f.id == "range" and self.inf.func_of(f.id, self.scope) is None and nargs in (1, 2, 3):
@@ -3382,11 +3401,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             else:
                 body = "false"
         else:
+            if ref == "GeneratorType" and isinstance(st, TIter):
+                body = "(x_.has_value() && rt::IsGenerator(*x_))" if isinstance(raw, TOpt) else "rt::IsGenerator(x_)"
+                return f"([&](const auto& x_) {{ (void)x_; return {body}; }})({self.cg(e.args[0])})"
             ok = {
                 "int": st == INT, "bool": st == BOOL, "float": st == FLOAT, "str": st == STR, "bytes": st == BYTES,
                 "list": isinstance(st, TList) and not isinstance(st, TArray), "dict": isinstance(st, TDict) and not st.kind,
                 "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)), "slice": st == LIBS.slice_type(),
-                "range": isinstance(st, TRange),
+                "range": isinstance(st, TRange), "FunctionType": self.inf.is_python_function_type(st), "GeneratorType": False,
             }[ref]  # type: ignore[index]
             body = "true" if ok else "false"
         if isinstance(raw, TOpt):
@@ -3418,6 +3440,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                             matches.append(f"({obj} != nullptr)")
                         elif not exact and is_subclass(ref.name, arm.name):
                             matches.append(f"(std::dynamic_pointer_cast<{ref.name}>({obj}) != nullptr)")
+                    condition = " || ".join(matches) or "false"
+                elif result is None and isinstance(arm, TIter):
+                    obj = f"std::get<{i}>({value}.v)"
+                    matches = [f"rt::IsGenerator({obj})" for kind2, ref2 in specs
+                               if kind2 != "class" and ref2 == "GeneratorType"]
                     condition = " || ".join(matches) or "false"
                 checks.append(f"({value}.v.index() == {i} && ({condition}))")
             return " || ".join(checks) if checks else "false"
@@ -3455,11 +3482,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if u != "false":
                     checks.append(u)
                 continue
+            if name == "GeneratorType":
+                if isinstance(st, TIter):
+                    checks.append("(x_.has_value() && rt::IsGenerator(*x_))" if isinstance(raw, TOpt) else "rt::IsGenerator(x_)")
+                continue
             match = {
                 "int": st in (INT, BOOL), "float": st == FLOAT, "str": st == STR, "bool": st == BOOL, "bytes": st == BYTES,
                 "list": isinstance(st, TList), "dict": isinstance(st, TDict), "set": isinstance(st, TSet),
                 "tuple": isinstance(st, (TTuple, TVTuple)), "slice": st == LIBS.slice_type(),
-                "range": isinstance(st, TRange),
+                "range": isinstance(st, TRange), "FunctionType": self.inf.is_python_function_type(st),
             }[name]
             if match:
                 checks.append("true")
@@ -3701,9 +3732,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::IterOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "next":
             if len(a) == 1:
-                return f"rt::Next({self.cg(a[0])})"
+                code = self.cg(a[0])
+                if isinstance(self.type_of(a[0]), TOpt):
+                    code = self.unwrap(code, "TypeError", "'NoneType' object is not an iterator")
+                return f"rt::Next({code})"
             et = self.ct(self.type_of(e), e, ": next value")
-            return self.ordered(list(a), [self.cg(a[0]), self.cg(a[1], self.type_of(e))],
+            code0 = self.cg(a[0])
+            if isinstance(self.type_of(a[0]), TOpt):
+                code0 = self.unwrap(code0, "TypeError", "'NoneType' object is not an iterator")
+            return self.ordered(list(a), [code0, self.cg(a[1], self.type_of(e))],
                                 lambda c: f"rt::NextOrAs<{et}>({c[0]}, {c[1]})")
         if name == "tuple":
             t = self.resolve_type(self.type_of(e), expected, e)
@@ -3882,6 +3919,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::UnionGet<{result}>(rt::DictPop({recv}, {key}, {default}))"
         if isinstance(rt, TIter) and f.attr == "__next__":
             return f"rt::Next({self.recv_code(f)})"
+        if isinstance(rt, TIter) and f.attr == "send":
+            return self.ordered([f.value, e.args[0]], [self.recv_code(f), self.cg(e.args[0], rt.elem)],
+                                lambda c: f"rt::Send({c[0]}, {c[1]})")
         if rt == STR:
             return self.cg_str_method(e)
         if rt == BYTES:

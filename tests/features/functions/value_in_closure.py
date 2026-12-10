@@ -1,4 +1,3 @@
-# 期待する失敗: 変換エラー
 def make_adder(k):
     def add(x):
         return x + k

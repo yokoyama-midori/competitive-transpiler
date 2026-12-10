@@ -61,7 +61,7 @@ def rewrite_type_checks(tree: ast.Module) -> ast.Module:
     if not any((allow_type and is_type_call(n)) or (allow_class and isinstance(n, ast.Attribute) and n.attr == "__class__")
                for n in ast.walk(tree)):
         return tree
-    names = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice"}
+    names = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice", "GeneratorType", "FunctionType"}
     names.update(node.name for node in tree.body if isinstance(node, ast.ClassDef))
     tree = Rewrite(names, allow_type, allow_class).visit(tree)
     ast.fix_missing_locations(tree)

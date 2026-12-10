@@ -37,6 +37,7 @@ from .typing_cast import rewrite_typing_cast, rewrite_typing_isinstance
 from .unused_imports import drop_unused_imports
 from .unused_lambdas import drop_unused_lambdas
 from .memo import memoize_decorators
+from .decorator_desugar import desugar_decorators
 from .modhoist import hoist_local_classes, hoist_module_defs
 from .local_class_closure import lift_local_class_closures
 from .names import NameGen
@@ -166,10 +167,14 @@ PASSES: list[Pass] = [
          "Only module-level defs are targeted, so defs inside if statements have already been hoisted (after hoist_module_defs)",
          "Functions decorated with `@lru_cache` or `@cache` become a memoizing wrapper and the original function (raw)",
          after=("hoist_module_defs",)),
+    Pass("desugar_decorators", lambda t, g, f: desugar_decorators(t, g),
+         "after memoize_decorators has rewritten @lru_cache/@cache (methods and classes keep their decorators)",
+         "Remaining function decorators become assignments (`f = deco(f)`), keeping the original function under a fresh name",
+         after=("memoize_decorators",)),
     Pass("hoist_defaults", lambda t, g, f: hoist_defaults(t, g),
          "after memoize_decorators has split functions with defaults into raw and wrapper (each with its own defaults)",
          "Non-constant defaults become `__default_...` assignments just before the def, and the defaults refer to those variables",
-         after=("memoize_decorators",)),
+         after=("memoize_decorators", "desugar_decorators")),
     Pass("lower_generator_expressions", lambda t, g, f: lower_generator_expressions(t, g),
          "none. Generator expressions in comprehensions, lambdas, and class bodies are not handled",
          "Generator expressions in assignments to names, return values, for iterables, zip/map/filter/enumerate/iter arguments, and user-defined function arguments become calls to generator functions (`__genexpr`)"),

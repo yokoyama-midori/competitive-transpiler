@@ -78,6 +78,7 @@ class FuncInfo:
         self.children: list[FuncInfo] = []  # functions defined inside this function
         self.group: list[FuncInfo] | None = None  # conditional definitions of the same name; [0] is the representative for calls
         self.target_var: Var | None = None  # a conditional def assigning to an existing variable (mixed with an assignment in another branch)
+        self.escapes = False  # a nested function used as a value outside the enclosing function (captured by value)
 
     @property
     def ret(self) -> Type:

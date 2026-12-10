@@ -37,7 +37,7 @@ from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
     MAX_TYPE_DEPTH, TRange, TRangeFunc, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
-    eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
+    eq_family, cap_titer_depth, titer_depth, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
 INT64_MAX = 2**63 - 1
@@ -815,10 +815,12 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                         raise CompileError(f"{error}: {old} and {new}{note}", getattr(node, "lineno", None))
                     t = join(old, new, self.lossy_cb(node, label), union=True)  # may be any of several value types (a union)
                     self.union_seen = True
+        if titer_depth(t) > 2:
+            t = cap_titer_depth(t)  # recursive generators nest iterator types; truncate so inference reaches a fixed point
+        if type_depth(t) > MAX_TYPE_DEPTH:  # types growing one level per iteration (e.g. D = [f(x) for x in D]) never converge
+            raise CompileError(f"type inference did not converge because the type nesting kept growing: {label}", getattr(node, "lineno", None))
         if t != old:
             self.mark_changed()
-            if type_depth(t) > MAX_TYPE_DEPTH:  # types growing one level per iteration (e.g. D = [f(x) for x in D]) never converge
-                raise CompileError(f"type inference did not converge because the type nesting kept growing: {label}", getattr(node, "lineno", None))
         if not self.union_seen and self.has_union(t):
             self.union_seen = True  # operations on union values are typed per arm
         return t
@@ -1060,6 +1062,15 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         new = self.widen(fi.ret.elem, t, y, f"yield of {fi.name}", f"yielded value type conflict for {fi.name}")  # type: ignore[union-attr]
         if new != fi.ret.elem:  # type: ignore[union-attr]
             fi.ret = TIter(new)
+
+    def ty_Yield(self, e: ast.Yield, scope: Scope) -> Type:
+        self.yield_stmt(e, scope)
+        fi = self.cur_func
+        return fi.ret.elem if fi is not None and isinstance(fi.ret, TIter) else BOTTOM  # type: ignore[union-attr]
+
+    def ty_YieldFrom(self, e: ast.YieldFrom, scope: Scope) -> Type:
+        self.yield_stmt(e, scope)
+        return NONE  # the delegated generator returns no value in this transpiler
 
     def st_Pass(self, s, scope) -> None:
         pass
@@ -1328,6 +1339,23 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         """isinstance (type(x) is T) result per union arm (None when class inheritance decides it)."""
         return [self.type_test(a, a, specs, exact, arm=True) for a in st.arms]
 
+    def is_python_function_type(self, t: Type) -> bool:
+        """Whether t is the type of a Python-level function (types.FunctionType), not a builtin or a bound method."""
+        if not isinstance(t, TFunc) or not t.refs:
+            return False
+        for r in t.refs:
+            if isinstance(r, BoundFuncRef):
+                return False
+            if isinstance(r.node, (ast.FunctionDef, ast.Lambda)):
+                continue
+            if isinstance(r.node, ast.Name):
+                fi = self.func_of(r.node.id, r.scope)
+                if fi is None or fi.cls is not None:
+                    return False
+                continue
+            return False
+        return True
+
     def type_test(self, st: Type, raw: Type, specs, exact: bool, arm: bool = False) -> bool | None:
         results: list[bool | None] = []
         for kind, ref in specs:
@@ -1348,10 +1376,13 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if isinstance(st, TClass):
                 results.append(False)
                 continue
+            if ref == "GeneratorType":  # only generator-backed iterators are generators; decided at runtime
+                results.append(None if isinstance(st, TIter) else False)
+                continue
             m = {"int": st == INT or (not exact and st == BOOL), "float": st == FLOAT, "str": st == STR, "bool": st == BOOL,
                  "bytes": st == BYTES, "list": isinstance(st, TList) and not isinstance(st, TArray) or (not exact and isinstance(st, TArray)),
                  "dict": isinstance(st, TDict), "set": isinstance(st, TSet), "tuple": isinstance(st, (TTuple, TVTuple)),
-                 "slice": st == LIBS.slice_type(), "range": isinstance(st, TRange)}[ref]
+                 "slice": st == LIBS.slice_type(), "range": isinstance(st, TRange), "FunctionType": self.is_python_function_type(st)}[ref]
             results.append(bool(m))
         if isinstance(raw, TOpt):  # Optional can be true only with a value: decide only when false is certain
             return False if all(r is False for r in results) else None
@@ -1637,9 +1668,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         fi = self.func_of(e.id, scope)
         if fi is not None:  # use a def function as a value
             if fi.parent is not None:
-                raise CompileError(
-                    f"using nested function {fi.name} as a value is not supported"
-                    "(it captures the enclosing variables by reference, so the variables become invalid if it outlives the enclosing function)", e.lineno)
+                fi.escapes = True  # captured by value in codegen, so it stays valid after the enclosing function returns
             if not fi.called:
                 fi.called = True
                 self.mark_changed()
@@ -2683,10 +2712,59 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     def call_value(self, e: ast.Call, scope: Scope) -> Type:
         """Call of a function held in a variable, parameter, or attribute; type every possible function as called with these arguments."""
-        if e.keywords or any(isinstance(a, ast.Starred) for a in e.args):
+        stars = [a for a in e.args if isinstance(a, ast.Starred)]
+        if e.keywords or len(stars) > 1 or (stars and e.args[-1] is not stars[0]):
             raise CompileError("calling a function value supports positional arguments only", e.lineno)
         ft = self.ty(e.func, scope)
+        if stars:
+            return self.call_value_star(e, scope, ft, stars[0])
         arg_types = [self.ty(a, scope) for a in e.args]
+        return self.callable_value_ret(e.func, ft, arg_types, scope, e)
+
+    def call_value_star(self, e: ast.Call, scope: Scope, ft: Type, star: ast.Starred) -> Type:
+        """A starred call through a function value whose signature is fixed (no variadic refs)."""
+        ft_u = unopt(ft)
+        has_variadic = False
+        for ref in getattr(ft_u, "refs", ()):
+            ref_node = ref.function.node if isinstance(ref, BoundFuncRef) else ref.node
+            ref_fi = self.func_by_node.get(id(ref_node))
+            if ref_fi is not None and (ref_fi.vararg is not None or ref_fi.kwarg is not None):
+                has_variadic = True
+        if not isinstance(ft_u, TFunc) or ft_u.params is None or has_variadic:
+            if not self.final:
+                return BOTTOM  # the signature may be decided by other calls in a later iteration
+            raise CompileError("calling a function value with a starred argument requires a fixed signature", e.lineno)
+        params = ft_u.params
+        prefix = list(e.args[:-1])
+        prefix_types = [self.ty(a, scope) for a in prefix]
+        if len(prefix) > len(params):
+            raise CompileError(f"function value takes {len(params)} arguments but {len(prefix)} were passed", e.lineno)
+
+        def synth(node: ast.expr) -> ast.expr:
+            ast.copy_location(node, e)
+            ast.fix_missing_locations(node)
+            return node
+
+        val = star.value
+        st = unopt(self.ty(val, scope))
+        need = len(params) - len(prefix)
+        if isinstance(st, TTuple):
+            if len(st.elems) != need:
+                raise CompileError(f"function value takes {len(params)} arguments but {len(prefix) + len(st.elems)} were passed", e.lineno)
+            expanded = prefix + [synth(ast.Subscript(value=val, slice=synth(ast.Constant(value=i)), ctx=ast.Load())) for i in range(need)]
+            arg_types = prefix_types + list(st.elems)
+        elif isinstance(st, (TList, TVTuple, TIter)) or st == BOTTOM:
+            seq: ast.expr = val
+            if isinstance(st, TIter):
+                seq = synth(ast.Call(func=synth(ast.Name(id="list", ctx=ast.Load())), args=[val], keywords=[]))
+                self.star_seq_nodes[id(e)] = seq
+            self.star_arg_counts[id(e)] = (need, True)
+            expanded = prefix + [synth(ast.Subscript(value=seq, slice=synth(ast.Constant(value=j)), ctx=ast.Load())) for j in range(need)]
+            elem = st.elem if isinstance(st, (TList, TVTuple, TIter)) else BOTTOM
+            arg_types = prefix_types + [elem] * need
+        else:
+            raise CompileError(f"starred arguments support only lists and tuples ({st})", e.lineno)
+        self.bound[id(e)] = expanded
         return self.callable_value_ret(e.func, ft, arg_types, scope, e)
 
     def callable_value_ret(self, func: ast.expr, ft: Type, arg_types: list[Type], scope: Scope, node: ast.AST) -> Type:
@@ -4099,8 +4177,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             for arm in t.arms:
                 self.class_reference_type(arm, node)
         elif t not in (INT, FLOAT, BOOL, STR, BYTES, NONE, CLASS_REF, EXC) and not isinstance(
-                t, (TClass, TRange, TList, TDict, TSet, TTuple, TVTuple, TDeque)):
-            raise CompileError(f"Class references for {t} ({type(t).__name__}) are not supported", getattr(node, "lineno", None))
+                t, (TClass, TRange, TRangeFunc, TList, TDict, TSet, TTuple, TVTuple, TDeque, TIter, TFunc)):
+            raise CompileError(f"Class references for {t} are not supported", getattr(node, "lineno", None))
         return CLASS_REF
 
     def bi_type(self, e: ast.Call, scope: Scope) -> Type:
@@ -4138,7 +4216,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
     def bi_next(self, e: ast.Call, scope: Scope) -> Type:
         if e.keywords or not 1 <= len(e.args) <= 2:
             raise CompileError("next takes an iterator and an optional default", e.lineno)
-        t = self.ty(e.args[0], scope)
+        t = value_type(self.ty(e.args[0], scope))
         if isinstance(e.args[0], ast.GeneratorExp) and isinstance(t, TList):
             t = TIter(t.elem)  # next(generator): the first element (codegen stops after it)
         if t != BOTTOM and not isinstance(t, TIter):
@@ -4158,7 +4236,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return self.tyv(e.args[0], scope)
 
     # built-in type names allowed as the second isinstance argument
-    ISINSTANCE_BUILTINS = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice", "range"}
+    ISINSTANCE_BUILTINS = {"int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "slice", "range",
+                           "GeneratorType", "FunctionType"}
 
     def isinstance_specs(self, spec: ast.expr, scope: Scope, node: ast.AST) -> list[tuple[str, object]]:
         """Turn the second isinstance argument (class name, built-in type name, or tuple of them) into ('class', ClassInfo) / ('builtin', name) items."""
@@ -4170,6 +4249,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             elif isinstance(it, ast.Name) and it.id in self.ISINSTANCE_BUILTINS and self.var_of(it, scope) is None \
                     and it.id not in self.classes:
                 out.append(("builtin", it.id))
+            elif isinstance(it, ast.Attribute) and self.native_path(it, scope) in ("types.GeneratorType", "types.FunctionType"):
+                out.append(("builtin", it.attr))
             else:
                 raise CompileError("isinstance second argument must be a class name or int / float / str / bool / list / dict / set / tuple / bytes / slice, "
                                    "or a tuple of them", getattr(node, "lineno", None))
@@ -4392,6 +4473,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return BOTTOM
         if isinstance(rt, TIter) and name == "__next__":
             self.args_exact(e, 0, "__next__")
+            return rt.elem
+        if isinstance(rt, TIter) and name == "send":
+            self.args_exact(e, 1, name)
             return rt.elem
         node = self.special_method_call(e, rt, name, scope)
         if node is not None:

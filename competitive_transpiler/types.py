@@ -79,6 +79,46 @@ class TRangeFunc(Type):
         return "Callable[[int], range]"
 
 
+def cap_titer_depth(t: Type, depth: int = 0) -> Type:
+    """Truncate iterator nesting beyond two levels (recursive generators yield generators of their own type)."""
+    if isinstance(t, TIter):
+        if depth >= 2:
+            return TIter(BOTTOM)
+        return TIter(cap_titer_depth(t.elem, depth + 1))
+    if dataclasses.is_dataclass(t):
+        changes = {}
+        for f in dataclasses.fields(t):
+            v = getattr(t, f.name)
+            if isinstance(v, Type):
+                nv = cap_titer_depth(v, depth)
+            elif isinstance(v, tuple):
+                nv = tuple(cap_titer_depth(x, depth) if isinstance(x, Type) else x for x in v)
+            else:
+                continue
+            if nv != v:
+                changes[f.name] = nv
+        return replace(t, **changes) if changes else t
+    return t
+
+
+def titer_depth(t: Type) -> int:
+    """The maximum nesting depth of TIter inside t (through any container)."""
+    if isinstance(t, TIter):
+        return 1 + titer_depth(t.elem)
+    if dataclasses.is_dataclass(t):
+        best = 0
+        for f in dataclasses.fields(t):
+            v = getattr(t, f.name)
+            if isinstance(v, Type):
+                best = max(best, titer_depth(v))
+            elif isinstance(v, tuple):
+                for x in v:
+                    if isinstance(x, Type):
+                        best = max(best, titer_depth(x))
+        return best
+    return 0
+
+
 @dataclass(frozen=True)
 class TTuple(Type):
     elems: tuple
