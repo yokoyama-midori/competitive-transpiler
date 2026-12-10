@@ -175,9 +175,18 @@ LOCAL_INCLUDE_RE = re.compile(r'^#include "[^"]+\.h"[ \t]*\n', re.M)
 def bundled_text(m: Module) -> str:
     """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
     (the selected files are ordered by ORDER, so the includes are already present earlier), and
-    full-line comments (the bundled output is size-sensitive)."""
+    full-line comments (the bundled output is size-sensitive). A comment line that ends with a backslash
+    is kept: line splicing happens before comment removal in C++, so dropping it would change the meaning
+    of the following line (and dropping a comment inside a backslash continuation would too)."""
     text = LOCAL_INCLUDE_RE.sub("", m.text)
-    return "".join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith("//"))
+    out: list[str] = []
+    continues = False
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith("//") and not continues and not line.rstrip().endswith("\\"):
+            continue
+        out.append(line)
+        continues = line.rstrip().endswith("\\")
+    return "".join(out)
 
 
 @functools.cache
