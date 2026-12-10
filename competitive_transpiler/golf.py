@@ -150,6 +150,45 @@ def _int64c(toks: list[Tok]) -> list[Tok]:
     return [("ident", "int64_t") if tok == ("ident", "INT64_C") else tok for tok in toks]
 
 
+def _attribute_spellings(toks: list[Tok]) -> set[str]:
+    """Identifier spellings inside attribute specifiers (__attribute__((...))
+    and [[...]]). Attribute names are contextual identifiers with external
+    meaning (target, always_inline, noreturn, ...), so they are never renamed."""
+    out: set[str] = set()
+    i = 0
+    while i < len(toks):
+        if toks[i][1] == "__attribute__" and i + 2 < len(toks) and toks[i + 1][1] == "(" and toks[i + 2][1] == "(":
+            depth = 0
+            j = i + 1
+            while j < len(toks):
+                if toks[j][1] == "(":
+                    depth += 1
+                elif toks[j][1] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif toks[j][0] == "ident":
+                    out.add(toks[j][1])
+                j += 1
+            i = j
+        elif toks[i][1] == "[" and i + 1 < len(toks) and toks[i + 1][1] == "[":
+            depth = 0
+            j = i
+            while j < len(toks):
+                if toks[j][1] == "[":
+                    depth += 1
+                elif toks[j][1] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif toks[j][0] == "ident":
+                    out.add(toks[j][1])
+                j += 1
+            i = j
+        i += 1
+    return out
+
+
 def _std_members(toks: list[Tok]) -> set[str]:
     """Spellings used as members of std:: (never renamed)."""
     return {toks[k][1] for k in range(1, len(toks))
@@ -233,7 +272,7 @@ def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
         if kind == "preproc":
             spellings.update(_IDENT_RE.findall(text))
     std_members = _std_members(toks)
-    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES)
+    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES) | _attribute_spellings(toks)
     declared = _declared(toks)
     # Spellings qualified by anything other than our own namespaces or a type
     # declared in this TU (global ::close, std::char_traits<...>::eof, ...)
