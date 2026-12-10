@@ -21,6 +21,7 @@ class compl concept const consteval constexpr constinit const_cast continue co_a
 decltype default delete do double dynamic_cast else enum explicit export extern false float for friend
 goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private
 protected public register reinterpret_cast requires return short signed sizeof static static_assert
+override final import module reflexpr atomic_cancel atomic_commit atomic_noexcept synchronized
 static_cast struct switch template this thread_local throw true try typedef typeid typename union
 unsigned using virtual void volatile wchar_t while xor xor_eq
 """.split())
@@ -55,7 +56,9 @@ find_first_of find_last_not_of find_last_of first front get get_deleter has_valu
 index insert key_eq length lower_bound mapped_type max_size not_eof off_type pop_back pop_front
 pos_type ptr ec push_back push_front rbegin release rend replace reserve reset second
 shrink_to_fit size starts_with ends_with state_type substr swap to_int_type int_type
-upper_bound value value_or valueless_by_exception visit eof
+upper_bound value value_or valueless_by_exception visit eof generate seed discard param
+param_type result_type pointer reference const_reference difference_type iterator_category
+first_argument second_argument allocate deallocate construct destroy address min max eq lt
 """.split())
 
 _PUNCTS = ("<<=", ">>=", "<=>", "->*", "...", "::", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=",
@@ -236,6 +239,7 @@ def _plan(toks: list[Tok]) -> tuple[list[str], dict[str, str]]:
                   if w not in KEYWORDS and w not in excluded and w not in rename and len(w) >= 2
                   and (w in qualified or w in declared or re.fullmatch(r"_py_[A-Za-z]+[0-9]+", w))
                   and not w.startswith("__")  # reserved names: __attribute__, __builtin_*, ...
+                  and not re.fullmatch(r"st_[a-z]+", w)  # struct stat field names (st_size, ...)
                   and not re.fullmatch(r"[A-Z][A-Z0-9_]*", w)]  # screaming-snake names are macros
     candidates.sort(key=lambda w: (-freq[w] * len(w), w))
     for word in candidates:
