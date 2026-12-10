@@ -39,6 +39,23 @@ inline Range MakeRange(const Int& start, const Int& stop, const Int& step) {
   return Range{start, stop, step, RangeCount(start, stop, step)};
 }
 
+// The range builtin used as a value (callable with 1 to 3 arguments).
+struct RangeFunc {
+  Range operator()(const Int& stop) const {
+    return MakeRange(Int(0), stop, Int(1));
+  }
+  Range operator()(const Int& start, const Int& stop) const {
+    return MakeRange(start, stop, Int(1));
+  }
+  Range operator()(const Int& start, const Int& stop, const Int& step) const {
+    return MakeRange(start, stop, step);
+  }
+  bool operator==(const RangeFunc&) const { return true; }
+  bool operator!=(const RangeFunc&) const { return false; }
+};
+
+inline bool Truth(const RangeFunc&) { return true; }
+
 inline Int Len(const Range& r) { return Int(r.n); }
 
 inline bool Truth(const Range& r) { return r.n != 0; }

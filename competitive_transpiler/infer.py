@@ -36,7 +36,7 @@ from .stream_types import is_text_stream_type, supports_text_stream_identity
 from .webs import WebAnalysis
 from .classes import BINOP_DUNDERS, COMPARE_DUNDERS
 from .types import (
-    MAX_TYPE_DEPTH, TRange, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
+    MAX_TYPE_DEPTH, TRange, TRangeFunc, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_BASE, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, EXC_ARG, SCALAR_TYPES, STR, BoundFuncRef, FuncRef, JoinError, TClass, TClassObj, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, is_shared_ref, is_unhashable, opt_of, scalar_arms, unopt, union_of, value_type,
     eq_family, is_complete, is_intlike, is_numeric, is_subclass, type_depth, join, union_merge,
 )
 
@@ -1587,6 +1587,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 self.mark_changed()
             return TFunc(frozenset({FuncRef(e, scope)}), tuple(p.ty for p in fi.params), fi.ret)
         if e.id in self.FUNC_BUILTINS:  # argument count and types are decided at the call site
+            if e.id == "range":
+                return TRangeFunc()
             return TFunc(frozenset({FuncRef(e, scope)}))
         if e.id in BUILTINS or path is not None:
             raise CompileError(f"using function {e.id} as a value is not supported", e.lineno)
@@ -1594,7 +1596,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
 
     # Builtins usable as values (fn_ret can decide the call result type)
     FUNC_BUILTINS = {"int", "float", "str", "bool", "len", "ord", "chr", "round", "bin", "oct", "hex", "repr",
-                     "abs", "max", "min", "sum", "any", "all", "list", "tuple", "input", "print", "exit"}
+                     "abs", "max", "min", "sum", "any", "all", "list", "tuple", "input", "print", "exit", "range"}
 
     def ty_Lambda(self, e: ast.Lambda, scope: Scope) -> Type:
         """Use a lambda as a value. Argument types are decided at call sites."""
@@ -1747,6 +1749,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 return INT
             if t == FLOAT:
                 return FLOAT
+            if isinstance(t, TDict) and t.kind == "counter":
+                return t
         if isinstance(e.op, ast.Invert) and is_intlike(t):
             return INT
         raise CompileError(f"unary operation is not supported for {t}", e.lineno)
@@ -1827,6 +1831,9 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if isinstance(lt, TSet) and isinstance(rt, TSet):
             if isinstance(op, (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)):
                 return TSet(join(lt.elem, rt.elem, self.lossy_cb(node, "set operation")))
+        if isinstance(lt, TDict) and isinstance(rt, TDict) and lt.kind == "counter" and rt.kind == "counter" \
+                and isinstance(op, (ast.Add, ast.Sub, ast.BitAnd, ast.BitOr)):
+            return TDict(join(lt.key, rt.key, self.lossy_cb(node, "Counter operation")), INT, "counter")
         if isinstance(op, ast.Mult):
             if lt == STR and rt in (INT, BOOL):
                 return STR
@@ -2628,6 +2635,10 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if ft == BOTTOM:  # the function value is not decided yet
             self.refine(func, TFunc(frozenset(), tuple(arg_types)), scope)
             return BOTTOM
+        if isinstance(unopt(ft), TRangeFunc):
+            if not 1 <= len(arg_types) <= 3:
+                raise CompileError(f"range() takes 1 to 3 arguments but {len(arg_types)} were passed", getattr(node, "lineno", None))
+            return TRange()
         if isinstance(ft, TOpt) and isinstance(ft.inner, TFunc):
             ft = ft.inner  # checked at the call: None raises AttributeError
         if not isinstance(ft, TFunc):

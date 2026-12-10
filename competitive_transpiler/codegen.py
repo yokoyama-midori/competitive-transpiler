@@ -21,7 +21,7 @@ from .infer import Infer, expand_const_star_args
 from .stream_types import supports_text_stream_identity
 from .inference_model import FuncInfo, Scope, Var
 from .types import (
-    TRange, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
+    TRange, TRangeFunc, TArray, TQueue, BOOL, BOTTOM, BYTES, CLASS_REF, EXC, FLOAT, FRACTION, INT, NONE, STR, TClass, TDeque, TDict, TFunc, TFrozenSet, TIter, TList, TOpt, TOpaque, TSet, TTuple, TUnion, TVTuple, Type, JoinError, join, unopt, union_of,
     ctype, eq_family, fill_default, fill_holes, is_complete, is_intlike, is_subclass,
 )
 
@@ -995,6 +995,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return
         if isinstance(lt, TSet) and isinstance(s.op, ast.BitOr):
             self.em.emit(f"rt::SetUpdate({left}, {self.as_list_code(right, rt)});")
+            return
+        if isinstance(lt, TDict) and lt.kind == "counter" \
+                and isinstance(s.op, (ast.Add, ast.Sub, ast.BitAnd, ast.BitOr)):
+            fn = {ast.Add: "CounterIAdd", ast.Sub: "CounterISub", ast.BitAnd: "CounterIAnd", ast.BitOr: "CounterIOr"}[type(s.op)]
+            self.em.emit(f"rt::{fn}({left}, {right});")
             return
         if isinstance(lt, TList) and isinstance(s.op, ast.Mult):
             self.em.emit(f"rt::RepeatInPlace({left}, {self.as_int(right, rt)});")
@@ -2010,6 +2015,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"(!{self.cond(e.operand)})"
         if LIBS.is_opaque(t) and (("-" if isinstance(e.op, ast.USub) else "+"), t) in LIBS.unaries:
             return LIBS.emit_unary("-" if isinstance(e.op, ast.USub) else "+", x, t)
+        if isinstance(t, TDict) and t.kind == "counter" and isinstance(e.op, (ast.UAdd, ast.USub)):
+            return f"rt::{'CounterPos' if isinstance(e.op, ast.UAdd) else 'CounterNeg'}({x})"
         if isinstance(t, TClass):
             return self.class_unary_code(e.op, x, t)
         if isinstance(e.op, ast.USub):
@@ -2110,6 +2117,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(lt, TSet):
             fn = {ast.BitOr: "Union", ast.BitAnd: "Intersection", ast.Sub: "Difference",
                   ast.BitXor: "SymmetricDifference"}[type(op)]
+            return f"rt::{fn}({l}, {r})"
+        if isinstance(lt, TDict) and isinstance(rt, TDict) and lt.kind == "counter" and rt.kind == "counter":
+            fn = {ast.Add: "CounterAdd", ast.Sub: "CounterSub", ast.BitAnd: "CounterAnd", ast.BitOr: "CounterOr"}[type(op)]
             return f"rt::{fn}({l}, {r})"
         if isinstance(op, ast.Add):
             if lt == BYTES:
@@ -2934,6 +2944,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """Call of a function (std::function) held in a variable, argument, or attribute."""
         optional = isinstance(self.type_of(e.func), TOpt)
         ft = unopt(self.type_of(e.func))
+        if isinstance(ft, TRangeFunc):
+            func = self.cg(e.func)
+            if optional:
+                func = f"rt::NotNone({func}, \"{getattr(e.func, 'attr', '')}\")"
+            codes = [self.cg(a, INT) for a in e.args]
+            return self.ordered([e.func] + list(e.args), [func] + codes,
+                                lambda c: f"{c[0]}({', '.join(c[1:])})")
         if not isinstance(ft, TFunc):
             raise CompileError("internal error: function value type", e.lineno)
         ft = self.fill(ft, e, ": function value")
@@ -2948,6 +2965,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def func_value_code(self, e: ast.expr, expected: Type | None) -> str:
         """An expression using a function (def, lambda, or builtin) as a value (std::function)."""
+        if isinstance(unopt(self.type_of(e)), TRangeFunc):
+            return "rt::RangeFunc{}"
         want = unopt(expected) if expected is not None else None
         ft = want if isinstance(want, TFunc) and want.params is not None else self.type_of(e)
         ft = self.fill(ft, e, ": function value")
@@ -3186,6 +3205,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.cg(f)
         if self.inf.native_path(f, self.scope) in LIBS.value_funcs:
             return LIBS.value_funcs[self.inf.native_path(f, self.scope)][1]
+        if f.id == "range" and self.inf.func_of(f.id, self.scope) is None and nargs in (1, 2, 3):
+            names = [f"v{i}_" for i in range(nargs)]
+            decl = ", ".join(f"const auto& {name}" for name in names)
+            if nargs == 1:
+                call = f"rt::MakeRange(rt::Int(0), {names[0]}, rt::Int(1))"
+            elif nargs == 2:
+                call = f"rt::MakeRange({names[0]}, {names[1]}, rt::Int(1))"
+            else:
+                call = f"rt::MakeRange({', '.join(names)})"
+            return f"[]({decl}) {{ return {call}; }}"
         if f.id in ("max", "min") and nargs >= 2:
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {name}" for name in names)

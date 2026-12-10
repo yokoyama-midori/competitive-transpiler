@@ -50,6 +50,96 @@ void CounterSubtract(const Dict<K, Int>& counts, const Dict<K, V>& other) {
   });
 }
 
+// Binary Counter operations (+, -, &, |) keep only positive counts; a missing
+// key counts as 0.
+template <typename K, typename F>
+Dict<K, Int> CounterCombine(const Dict<K, Int>& a, const Dict<K, Int>& b,
+                            F combine) {
+  Dict<K, Int> result(2);
+  a.ForEach([&](const typename Dict<K, Int>::Entry& e) {
+    const auto* other = b.Find(e.first);
+    const Int v = combine(e.second, other != nullptr ? other->second : Int(0));
+    if (v > Int(0)) result.Upsert(e.first, v);
+  });
+  b.ForEach([&](const typename Dict<K, Int>::Entry& e) {
+    if (a.Find(e.first) == nullptr) {
+      const Int v = combine(Int(0), e.second);
+      if (v > Int(0)) result.Upsert(e.first, v);
+    }
+  });
+  return result;
+}
+
+template <typename K>
+Dict<K, Int> CounterAdd(const Dict<K, Int>& a, const Dict<K, Int>& b) {
+  return CounterCombine(a, b, [](const Int& x, const Int& y) { return x + y; });
+}
+
+template <typename K>
+Dict<K, Int> CounterSub(const Dict<K, Int>& a, const Dict<K, Int>& b) {
+  return CounterCombine(a, b, [](const Int& x, const Int& y) { return x - y; });
+}
+
+template <typename K>
+Dict<K, Int> CounterAnd(const Dict<K, Int>& a, const Dict<K, Int>& b) {
+  return CounterCombine(
+      a, b, [](const Int& x, const Int& y) { return x < y ? x : y; });
+}
+
+template <typename K>
+Dict<K, Int> CounterOr(const Dict<K, Int>& a, const Dict<K, Int>& b) {
+  return CounterCombine(
+      a, b, [](const Int& x, const Int& y) { return x < y ? y : x; });
+}
+
+template <typename K>
+Dict<K, Int> CounterPos(const Dict<K, Int>& a) {
+  return CounterCombine(a, Dict<K, Int>(2),
+                        [](const Int& x, const Int&) { return x; });
+}
+
+template <typename K>
+Dict<K, Int> CounterNeg(const Dict<K, Int>& a) {
+  return CounterCombine(a, Dict<K, Int>(2),
+                        [](const Int& x, const Int&) { return -x; });
+}
+
+// In-place variants (+=, -=, &=, |=): replace the contents so aliases observe
+// the change.
+template <typename K, typename F>
+void CounterCombineInPlace(const Dict<K, Int>& self, const Dict<K, Int>& other,
+                           F combine) {
+  Dict<K, Int> result = CounterCombine(self, other, combine);
+  self.Clear();
+  result.ForEach([&](const typename Dict<K, Int>::Entry& e) {
+    self.Upsert(e.first, e.second);
+  });
+}
+
+template <typename K>
+void CounterIAdd(const Dict<K, Int>& self, const Dict<K, Int>& other) {
+  CounterCombineInPlace(self, other,
+                        [](const Int& x, const Int& y) { return x + y; });
+}
+
+template <typename K>
+void CounterISub(const Dict<K, Int>& self, const Dict<K, Int>& other) {
+  CounterCombineInPlace(self, other,
+                        [](const Int& x, const Int& y) { return x - y; });
+}
+
+template <typename K>
+void CounterIAnd(const Dict<K, Int>& self, const Dict<K, Int>& other) {
+  CounterCombineInPlace(
+      self, other, [](const Int& x, const Int& y) { return x < y ? x : y; });
+}
+
+template <typename K>
+void CounterIOr(const Dict<K, Int>& self, const Dict<K, Int>& other) {
+  CounterCombineInPlace(
+      self, other, [](const Int& x, const Int& y) { return x < y ? y : x; });
+}
+
 // most_common(n): sorted by count, descending; ties keep insertion order.
 template <typename K>
 List<std::tuple<K, Int>> MostCommon(const Dict<K, Int>& counts, Idx n) {

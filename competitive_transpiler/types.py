@@ -72,6 +72,14 @@ class TRange(Type):
 
 
 @dataclass(frozen=True)
+class TRangeFunc(Type):
+    """The range builtin used as a value: callable with 1 to 3 int arguments."""
+
+    def __str__(self) -> str:
+        return "Callable[[int], range]"
+
+
+@dataclass(frozen=True)
 class TTuple(Type):
     elems: tuple
 
@@ -610,6 +618,8 @@ def ctype(t: Type) -> str:
         return "rt::PyException"
     if isinstance(t, TRange):
         return "rt::Range"
+    if isinstance(t, TRangeFunc):
+        return "rt::RangeFunc"
     if isinstance(t, TList):
         return f"rt::List<{ctype(t.elem)}>"
     if isinstance(t, TFrozenSet):
