@@ -43,7 +43,7 @@ unlink unsetenv write close fileno fstat lseek dup dup2 fork execv execve execl 
 getpid usleep fseek ftell rewind fread fwrite fflush fprintf snprintf malloc calloc
 realloc free abort atexit rand srand div labs atof atol atoi strtod strtol strtoul
 strtoll strtoull puts feof ferror clearerr isnan isinf isfinite ilogb erf erfc tgamma lgamma
-sigset_t stack_t mode_t off_t pid_t time_t clock_t ucontext_t
+sigset_t stack_t mode_t off_t pid_t time_t clock_t ucontext_t environ optind optarg opterr optopt
 """.split())
 
 # Member names of standard-library types. Renaming these spellings would break
@@ -59,6 +59,7 @@ shrink_to_fit size starts_with ends_with state_type substr swap to_int_type int_
 upper_bound value value_or valueless_by_exception visit eof generate seed discard param
 param_type result_type pointer reference const_reference difference_type iterator_category
 first_argument second_argument allocate deallocate construct destroy address min max eq lt
+test flip all any none set to_ulong to_ullong to_string _Find_first _Find_next
 """.split())
 
 _PUNCTS = ("<<=", ">>=", "<=>", "->*", "...", "::", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=",
@@ -265,7 +266,10 @@ def _declared(toks: list[Tok]) -> set[str]:
         ntext = toks[i + 1][1] if i + 1 < len(toks) else ""
         prev_is_type = (ptext in ("class", "struct", "union", "enum", "namespace", "typedef", ">", "*", "&", "&&")
                         or (pkind == "ident" and ptext not in _STMT_STARTERS))
-        if prev_is_type and ntext in ("(", ";", "=", "[", ":"):
+        # `extern` declarations name symbols owned by other translation units
+        # (e.g. extern "C" char** environ) and must keep their spelling.
+        is_extern = any(prev_text == "extern" for _, prev_text in toks[max(0, i - 4):i])
+        if prev_is_type and ntext in ("(", ";", "=", "[", ":") and not is_extern:
             declared.add(text)
     return declared
 
