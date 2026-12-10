@@ -50,7 +50,7 @@
 32d_finally optional
 32e_big_stack optional
 32f_object optional
-33_math optional triggers=Ceil,Floor,Trunc
+33_math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio
 34_str_methods2 optional
 35_misc_methods optional
 36_numeric_misc optional triggers=OpAdd

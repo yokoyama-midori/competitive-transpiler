@@ -3875,6 +3875,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
         if is_intlike(rt) and n in ("bit_length", "bit_count"):
             return f"rt::{'BitLength' if n == 'bit_length' else 'BitCount'}({self.as_int(recv, rt)})"
+        if rt == FLOAT and n in ("is_integer", "hex", "as_integer_ratio"):
+            fn = {"is_integer": "FloatIsInteger", "hex": "FloatHex", "as_integer_ratio": "FloatAsIntegerRatio"}[n]
+            return f"rt::{fn}({recv})"
         if isinstance(rt, TList):
             if n == "__iter__":
                 return f"rt::IterOf({recv})"

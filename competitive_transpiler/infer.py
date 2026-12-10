@@ -4345,10 +4345,24 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         if is_intlike(rt) and name in ("bit_length", "bit_count"):
             self.args_exact(e, 0, name)
             return INT
+        if rt == FLOAT:
+            return self.float_method(e, scope, name)
         if isinstance(rt, (TTuple, TVTuple)) and name in ("count", "index"):
             self.args_exact(e, 1, name)
             return INT
         raise CompileError(f"method {name} of {rt} is not supported", e.lineno)
+
+    def float_method(self, e: ast.Call, scope: Scope, name: str) -> Type:
+        if name == "is_integer":
+            self.args_exact(e, 0, name)
+            return BOOL
+        if name == "hex":
+            self.args_exact(e, 0, name)
+            return STR
+        if name == "as_integer_ratio":
+            self.args_exact(e, 0, name)
+            return TTuple((INT, INT))
+        raise CompileError(f"method {name} of float is not supported", e.lineno)
 
     ARRAY_METHODS = {"append", "extend", "insert", "pop", "remove", "reverse", "count", "index", "tolist", "fromlist"}
     BYTEARRAY_METHODS = {"append", "extend", "insert", "pop", "remove", "reverse", "count", "index", "clear", "copy", "decode", "hex"}
