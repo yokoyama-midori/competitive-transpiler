@@ -262,7 +262,7 @@ class _Pool:
 def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
     """Stage 1 renames declared/qualified identifiers. Stage 2 macroizes
     single tokens (keywords, std, standard-library names) and then repeated
-    token pairs (see _mine_pairs), each chosen by estimated byte saving.
+    token patterns (see _mine_macros), each chosen by estimated byte saving.
     Returns the prefix lines and the transformed token stream."""
     freq = Counter(text for kind, text in toks if kind == "ident")
     spellings = set(freq)
@@ -303,30 +303,20 @@ def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
         if freq[word] * (len(word) - len(short)) > 0:
             rename[word] = short
     toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
-    # Stage 2a: one-token macros (keywords, type names, std and its members,
-    # and standard member names). The macro expansion restores the original
-    # spelling, so this is safe even for names that also occur as our members.
-    prefix: list[str] = []
-    macro_pool = KEYWORDS | set(MACRO_TYPES) | std_members | STD_MEMBERS | {"std"}
-    macro_candidates = [w for w in sorted(macro_pool, key=lambda w: (-freq[w] * len(w), w)) if freq[w]]
-    for word in macro_candidates:
-        if word in rename:
-            continue
-        short = pool.fresh()
-        if freq[word] * (len(word) - len(short)) > len(short) + len(word) + 9:  # the #define line itself
-            rename[word] = short
-            prefix.append(f"#define {short} {word}")
-    toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
-    # Stage 2b: repeated token pairs, most saving first (byte-weighted Re-Pair).
-    prefix += _mine_pairs(toks, pool)
+    # Stage 2: unified greedy macro selection. One-token candidates
+    # (keywords, std, standard-library names) and repeated token pairs
+    # compete by estimated byte saving in _mine_macros.
+    macro_words = KEYWORDS | set(MACRO_TYPES) | std_members | STD_MEMBERS | {"std"}
+    prefix = _mine_macros(toks, pool, macro_words)
     return prefix, toks
 
 
-def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
-    """Greedily macroize the most profitable adjacent token pair (byte-weighted
-    Re-Pair) until no replacement saves bytes. Pair bodies may reference earlier
-    aliases, so patterns grow hierarchically without a length cap. Pairs
-    never cross preprocessor lines. `toks` is rewritten in place."""
+def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]:
+    """Greedily macroize by byte saving: single tokens from one_words and
+    repeated adjacent pairs (byte-weighted Re-Pair) compete in one heap.
+    Each pick is validated by its exact delta (boundary spacing included)
+    before committing. Pair bodies may reference earlier aliases, so patterns
+    grow hierarchically without a length cap. `toks` is rewritten in place."""
     import heapq
     from itertools import count
 
@@ -339,6 +329,7 @@ def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
     nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
     alive = bytearray(b"\x01" * n)
     occ: dict[tuple[Tok, Tok], set[int]] = {}
+    occ1: dict[str, set[int]] = {}
 
     def pattern_of(l: int, r: int) -> tuple[Tok, Tok]:
         return ((kind[l], text[l]), (kind[r], text[r]))
@@ -349,6 +340,9 @@ def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
 
     for i in range(n - 1):
         add_occ(i, i + 1)
+    for i in range(n):
+        if kind[i] == "ident" and text[i] in one_words:
+            occ1.setdefault(text[i], set()).add(i)
 
     def spacing(l: int, r: int) -> int:
         return 1 if _needs_space((kind[l], text[l]), (kind[r], text[r])) else 0
@@ -367,12 +361,28 @@ def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
                 positions.discard(left)
         return found
 
-    def estimate(pattern: tuple[Tok, Tok], left: int) -> int:
+    def prune1(word: str) -> int:
+        positions = occ1.get(word)
+        if not positions:
+            return -1
+        found = -1
+        for node in list(positions):
+            if alive[node] and text[node] == word:
+                found = node
+            else:
+                positions.discard(node)
+        return found
+
+    def estimate_pair(pattern: tuple[Tok, Tok], left: int) -> int:
         r = nxt[left]
         alias_len = pool.peek_len()
         body_len = len(text[left]) + len(text[r]) + spacing(left, r)
         per = len(text[left]) + len(text[r]) + spacing(left, r) - alias_len
         return len(occ[pattern]) * per - (alias_len + body_len + 10)
+
+    def estimate_one(word: str) -> int:
+        alias_len = pool.peek_len()
+        return len(occ1[word]) * (len(word) - alias_len) - (alias_len + len(word) + 10)
 
     def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
         """Byte delta of replacing every occurrence, including boundary spacing."""
@@ -394,31 +404,62 @@ def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
             total += before - after
         return total
 
-    heap: list[tuple[int, int, tuple[Tok, Tok]]] = []
+    heap: list[tuple[int, int, int, object]] = []
     seq_counter = count()
 
-    def push(pattern: tuple[Tok, Tok]) -> None:
+    def push_pair(pattern: tuple[Tok, Tok]) -> None:
         left = prune(pattern)
         if left < 0:
             return
-        s = estimate(pattern, left)
+        s = estimate_pair(pattern, left)
         if s > 0:
-            heapq.heappush(heap, (-s, next(seq_counter), pattern))
+            heapq.heappush(heap, (-s, next(seq_counter), 1, pattern))
+
+    def push_one(word: str) -> None:
+        if prune1(word) < 0:
+            return
+        s = estimate_one(word)
+        if s > 0:
+            heapq.heappush(heap, (-s, next(seq_counter), 0, word))
 
     for pattern in list(occ):
-        push(pattern)
+        push_pair(pattern)
+    for word in list(occ1):
+        push_one(word)
     prefix: list[str] = []
     merges = 0
     while heap and merges < 3000:
-        _, _, pattern = heapq.heappop(heap)
+        _, _, tag, key = heapq.heappop(heap)
+        if tag == 0:
+            word = key  # type: ignore[assignment]
+            if prune1(word) < 0 or estimate_one(word) <= 0:
+                continue
+            alias = pool.fresh()
+            prefix.append(f"#define {alias} {word}")
+            for node in sorted(list(occ1[word])):
+                if not alive[node] or text[node] != word:
+                    continue
+                p, q = prv[node], nxt[node]
+                if p >= 0 and kind[p] != "preproc":
+                    occ.get(pattern_of(p, node), set()).discard(p)
+                if q >= 0 and kind[q] != "preproc":
+                    occ.get(pattern_of(node, q), set()).discard(node)
+                text[node] = alias
+                if p >= 0 and kind[p] != "preproc":
+                    add_occ(p, node)
+                    push_pair(pattern_of(p, node))
+                if q >= 0 and kind[q] != "preproc":
+                    add_occ(node, q)
+                    push_pair(pattern_of(node, q))
+            occ1[word] = set()
+            merges += 1
+            continue
+        pattern = key  # type: ignore[assignment]
         left = prune(pattern)
         if left < 0:
             continue
-        # The heap order is by estimate; the merge decision uses the exact
-        # delta (boundary spacing included), computed against the alias
-        # length that fresh() is about to assign.
         if exact_saving(pattern, pool.peek_len()) <= 0:
-            continue
+            continue  # boundary spacing eats the gain; discard this pattern
         right = nxt[left]
         alias = pool.fresh()
         body = text[left] + (" " if spacing(left, right) else "") + text[right]
@@ -429,8 +470,12 @@ def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
             r = nxt[l]
             if r < 0 or not alive[r] or (kind[l], text[l]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
                 continue
-            m = len(kind)
+            if text[l] in occ1:
+                occ1[text[l]].discard(l)
+            if text[r] in occ1:
+                occ1[text[r]].discard(r)
             sp = spacing(l, r)
+            m = len(kind)
             kind.append("ident")
             text.append(alias)
             prv.append(prv[l])
@@ -445,11 +490,11 @@ def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
             if p >= 0:
                 occ.get(pattern_of(p, l), set()).discard(p)
                 add_occ(p, m)
-                push(pattern_of(p, m))
+                push_pair(pattern_of(p, m))
             if q >= 0:
                 occ.get(pattern_of(r, q), set()).discard(r)
                 add_occ(m, q)
-                push(pattern_of(m, q))
+                push_pair(pattern_of(m, q))
         occ.pop(pattern, None)
         merges += 1
     head = next(i for i in range(len(kind)) if alive[i] and prv[i] == -1)
