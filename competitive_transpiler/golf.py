@@ -323,84 +323,134 @@ def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
 
 
 def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
-    """Greedily replace the most profitable adjacent token pair with a macro
-    alias until no replacement saves bytes. Pair bodies may reference earlier
+    """Greedily macroize the most profitable adjacent token pair (byte-weighted
+    Re-Pair) until no replacement saves bytes. Pair bodies may reference earlier
     aliases, so patterns grow hierarchically without a length cap. Pairs
     never cross preprocessor lines. `toks` is rewritten in place."""
+    import heapq
+    from itertools import count
+
     n = len(toks)
     if n < 2:
         return []
     kind = [k for k, _ in toks]
     text = [t for _, t in toks]
-    exp_len = [len(t) for t in text]  # bytes the node expands to at a use site
     prv = [i - 1 for i in range(n)]
     nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
     alive = bytearray(b"\x01" * n)
-    occ: dict[tuple[int, int], set[int]] = {}
+    occ: dict[tuple[Tok, Tok], set[int]] = {}
+
+    def pattern_of(l: int, r: int) -> tuple[Tok, Tok]:
+        return ((kind[l], text[l]), (kind[r], text[r]))
+
+    def add_occ(left: int, right: int) -> None:
+        if kind[left] != "preproc" and kind[right] != "preproc":
+            occ.setdefault(pattern_of(left, right), set()).add(left)
+
     for i in range(n - 1):
-        if kind[i] != "preproc" and kind[i + 1] != "preproc":
-            occ.setdefault((i, i + 1), set()).add(i)
-    seq_counter = count()
+        add_occ(i, i + 1)
 
     def spacing(l: int, r: int) -> int:
         return 1 if _needs_space((kind[l], text[l]), (kind[r], text[r])) else 0
 
-    def saving(l: int, r: int) -> int:
-        f = len(occ.get((l, r), ()))
-        if not f:
-            return 0
+    def prune(pattern: tuple[Tok, Tok]) -> int:
+        """Drop dead positions from a pattern; return a live left node or -1."""
+        positions = occ.get(pattern)
+        if not positions:
+            return -1
+        found = -1
+        for left in list(positions):
+            r = nxt[left] if alive[left] else -1
+            if r >= 0 and alive[r] and (kind[left], text[left]) == pattern[0] and (kind[r], text[r]) == pattern[1]:
+                found = left
+            else:
+                positions.discard(left)
+        return found
+
+    def estimate(pattern: tuple[Tok, Tok], left: int) -> int:
+        r = nxt[left]
         alias_len = pool.peek_len()
-        body_len = len(text[l]) + len(text[r]) + spacing(l, r)
-        return f * (exp_len[l] + exp_len[r] + spacing(l, r) - alias_len) - (alias_len + body_len + 10)
+        body_len = len(text[left]) + len(text[r]) + spacing(left, r)
+        per = len(text[left]) + len(text[r]) + spacing(left, r) - alias_len
+        return len(occ[pattern]) * per - (alias_len + body_len + 10)
 
-    heap: list[tuple[int, int, int, int]] = []
+    def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
+        """Byte delta of replacing every occurrence, including boundary spacing."""
+        total = -(alias_len + len(pattern[0][1]) + len(pattern[1][1]) + 10)
+        for left in occ[pattern]:
+            r = nxt[left]
+            p, q = prv[left], nxt[r]
+            before = len(text[left]) + spacing(left, r) + len(text[r])
+            if p >= 0 and kind[p] != "preproc":
+                before += spacing(p, left)
+            if q >= 0 and kind[q] != "preproc":
+                before += spacing(r, q)
+            after = alias_len
+            alias_tok: Tok = ("ident", "x" * alias_len)
+            if p >= 0 and kind[p] != "preproc" and _needs_space((kind[p], text[p]), alias_tok):
+                after += 1
+            if q >= 0 and kind[q] != "preproc" and _needs_space(alias_tok, (kind[q], text[q])):
+                after += 1
+            total += before - after
+        return total
 
-    def push(l: int, r: int) -> None:
-        if kind[l] == "preproc" or kind[r] == "preproc":
+    heap: list[tuple[int, int, tuple[Tok, Tok]]] = []
+    seq_counter = count()
+
+    def push(pattern: tuple[Tok, Tok]) -> None:
+        left = prune(pattern)
+        if left < 0:
             return
-        s = saving(l, r)
+        s = estimate(pattern, left)
         if s > 0:
-            heapq.heappush(heap, (-s, next(seq_counter), l, r))
+            heapq.heappush(heap, (-s, next(seq_counter), pattern))
 
-    for pair in list(occ):
-        push(*pair)
+    for pattern in list(occ):
+        push(pattern)
     prefix: list[str] = []
     merges = 0
     while heap and merges < 3000:
-        negs, _, l, r = heapq.heappop(heap)
-        if not alive[l] or not alive[r] or nxt[l] != r:
+        _, _, pattern = heapq.heappop(heap)
+        left = prune(pattern)
+        if left < 0:
             continue
-        s = saving(l, r)
-        if s <= 0:
+        # The heap order is by estimate; the merge decision uses the exact
+        # delta (boundary spacing included), computed against the alias
+        # length that fresh() is about to assign.
+        if exact_saving(pattern, pool.peek_len()) <= 0:
             continue
-        if -negs != s:  # stale estimate: requeue with the current saving
-            heapq.heappush(heap, (-s, next(seq_counter), l, r))
-            continue
+        right = nxt[left]
         alias = pool.fresh()
-        body = text[l] + (" " if spacing(l, r) else "") + text[r]
+        body = text[left] + (" " if spacing(left, right) else "") + text[right]
         prefix.append(f"#define {alias} {body}")
-        m = len(kind)
-        kind.append("ident")
-        text.append(alias)
-        exp_len.append(exp_len[l] + exp_len[r] + spacing(l, r))
-        prv.append(prv[l])
-        nxt.append(nxt[r])
-        alive.append(1)
-        p, q = prv[l], nxt[r]
-        if p >= 0:
-            nxt[p] = m
-        if q >= 0:
-            prv[q] = m
-        alive[l] = alive[r] = 0
-        occ.pop((l, r), None)
-        if p >= 0:
-            occ.get((p, l), set()).discard(p)
-            occ.setdefault((p, m), set()).add(p)
-            push(p, m)
-        if q >= 0:
-            occ.get((r, q), set()).discard(r)
-            occ.setdefault((m, q), set()).add(m)
-            push(m, q)
+        for l in sorted(list(occ[pattern])):
+            if not alive[l]:
+                continue
+            r = nxt[l]
+            if r < 0 or not alive[r] or (kind[l], text[l]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
+                continue
+            m = len(kind)
+            sp = spacing(l, r)
+            kind.append("ident")
+            text.append(alias)
+            prv.append(prv[l])
+            nxt.append(nxt[r])
+            alive.append(1)
+            p, q = prv[l], nxt[r]
+            if p >= 0:
+                nxt[p] = m
+            if q >= 0:
+                prv[q] = m
+            alive[l] = alive[r] = 0
+            if p >= 0:
+                occ.get(pattern_of(p, l), set()).discard(p)
+                add_occ(p, m)
+                push(pattern_of(p, m))
+            if q >= 0:
+                occ.get(pattern_of(r, q), set()).discard(r)
+                add_occ(m, q)
+                push(pattern_of(m, q))
+        occ.pop(pattern, None)
         merges += 1
     head = next(i for i in range(len(kind)) if alive[i] and prv[i] == -1)
     out: list[Tok] = []
