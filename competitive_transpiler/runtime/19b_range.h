@@ -54,6 +54,8 @@ inline List<Int> RangeToList(const Range& r) {
   return result;
 }
 
+inline List<Int> AsList(const Range& r) { return RangeToList(r); }
+
 inline List<Int> Reversed(const Range& r) {
   List<Int> result;
   result.vec().reserve(static_cast<size_t>(r.n));

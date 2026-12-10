@@ -1933,11 +1933,11 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             return any(self.has_union(x) for x in t.elems)
         return False
 
-    UNION_ARMS = (TList, TTuple, TVTuple, TDict, TSet, TDeque, TClass, TUnion)
+    UNION_ARMS = (TList, TTuple, TVTuple, TDict, TSet, TDeque, TClass, TUnion, TRange)
 
     @classmethod
     def union_ok(cls, t: Type) -> bool:
-        """Whether type t can be a union arm (scalars, list, tuple, dict, set, deque, and class instances)."""
+        """Whether type t can be a union arm (scalars, list, tuple, dict, set, deque, range, and class instances)."""
         t = unopt(t)
         return isinstance(t, cls.UNION_ARMS) or t in (INT, FLOAT, BOOL, STR, BYTES) or t in LIBS.union_types
 
