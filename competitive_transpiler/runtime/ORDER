@@ -28,7 +28,9 @@ counter optional
 set_methods optional
 builtins optional triggers=Map,ListOf,ListCall,ZipList,EnumerateList
 aggregate optional triggers=Sum,Min,Max,Any,All
-conversion optional triggers=ToFloat,ToInt,ToIntBase
+conversion optional triggers=Strip,LStrip,RStrip
+to_int optional triggers=ToInt,ToIntBase
+to_float optional triggers=ToFloat
 str_methods optional triggers=Find,Count
 generator optional
 iterators optional triggers=In
