@@ -11,9 +11,10 @@ analysis; names owned by the standard library or system macros are left alone.
 
 from __future__ import annotations
 
+import heapq
 import re
 from collections import Counter
-from itertools import product
+from itertools import count, product
 
 KEYWORDS = frozenset("""
 alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t
@@ -150,20 +151,36 @@ def _int64c(toks: list[Tok]) -> list[Tok]:
 
 def _std_members(toks: list[Tok]) -> set[str]:
     """Spellings used as members of std:: (never renamed)."""
-    excluded: set[str] = set()
-    for k in range(2, len(toks)):
-        if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and toks[k - 2] == ("ident", "std"):
-            excluded.add(toks[k][1])
-    # chains: std::a::b keeps b out of the rename map too
-    changed = True
-    while changed:
-        changed = False
-        for k in range(2, len(toks)):
-            if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and toks[k - 2][1] in excluded:
-                if toks[k][1] not in excluded:
-                    excluded.add(toks[k][1])
-                    changed = True
-    return excluded
+    return {toks[k][1] for k in range(1, len(toks))
+            if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and _qualifier_root(toks, k - 1) == "std"}
+
+
+def _qualifier_root(toks: list[Tok], colons: int) -> str | None:
+    """The root spelling of a qualified name whose `::` is at index `colons`:
+    walk back over template arguments and earlier qualifiers (a::b<T>::c -> a)."""
+    pos = colons - 1
+    while pos >= 0:
+        kind, text = toks[pos]
+        if text in (">", ">>", ">>="):
+            depth = 2 if text.startswith(">>") else 1
+            pos -= 1
+            while pos >= 0 and depth:
+                t = toks[pos][1]
+                if t in (">", ">>", ">>="):
+                    depth += 2 if t.startswith(">>") else 1
+                elif t == "<":
+                    depth -= 1
+                pos -= 1
+            if pos < 0:
+                return None
+            continue
+        if kind == "ident":
+            if pos >= 2 and toks[pos - 1] == ("punct", "::"):
+                pos -= 2
+                continue
+            return text
+        return None
+    return None
 
 
 _FIRST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
@@ -178,9 +195,35 @@ def _name_pool():
         length += 1
 
 
-def _plan(toks: list[Tok]) -> tuple[list[str], dict[str, str]]:
-    """Compute the prefix lines (#define macros and the std alias) and the
-    spelling -> short name map (keyword macros and identifier renames)."""
+class _Pool:
+    """Short names in increasing length order, skipping unusable spellings."""
+
+    def __init__(self, spellings: set[str], excluded: set[str]) -> None:
+        self._gen = (name for name in _name_pool()
+                     if name not in spellings and name not in KEYWORDS and name not in excluded)
+        self._buffer: list[str] = []
+        self._index = 0
+
+    def _ensure(self, index: int) -> None:
+        while len(self._buffer) <= index:
+            self._buffer.append(next(self._gen))
+
+    def fresh(self) -> str:
+        self._ensure(self._index)
+        name = self._buffer[self._index]
+        self._index += 1
+        return name
+
+    def peek_len(self) -> int:
+        self._ensure(self._index)
+        return len(self._buffer[self._index])
+
+
+def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
+    """Stage 1 renames declared/qualified identifiers. Stage 2 macroizes
+    single tokens (keywords, std, standard-library names) and then repeated
+    token pairs (see _mine_pairs), each chosen by estimated byte saving.
+    Returns the prefix lines and the transformed token stream."""
     freq = Counter(text for kind, text in toks if kind == "ident")
     spellings = set(freq)
     # Identifiers inside preprocessor lines are not renamed, but fresh short
@@ -196,42 +239,13 @@ def _plan(toks: list[Tok]) -> tuple[list[str], dict[str, str]]:
     # belong to external declarations and are never renamed.
     for k in range(1, len(toks)):
         if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::"):
-            qual = toks[k - 2][1] if k >= 2 and toks[k - 2][0] == "ident" else None
+            qual = _qualifier_root(toks, k - 1)
             if qual not in ("rt", "pyrt", "user", "std") and qual not in declared:
                 excluded.add(toks[k][1])
+    pool = _Pool(spellings, excluded)
     rename: dict[str, str] = {}
-    prefix: list[str] = []
-    pool = _name_pool()
-
-    def fresh() -> str:
-        for name in pool:
-            if (name not in spellings and name not in KEYWORDS and name not in excluded
-                    and name not in rename.values()):
-                return name
-        raise AssertionError("unreachable")
-
-    # Standard library alias first so that a preferred short name (s) is available:
-    # a namespace alias only collides with namespace/type names, never with variables,
-    # so plain variable uses of "s" do not disqualify it.
-    if "std" in spellings:
-        alias = "s" if _alias_safe(toks) else fresh()
-        rename["std"] = alias
-        prefix.append(f"namespace {alias} = std;")
-    # Keyword/type/standard-name macros (most valuable first). The macro
-    # expansion restores the original spelling, so this is safe even for names
-    # that also occur as our own members (size, string, ...).
-    macro_pool = KEYWORDS | set(MACRO_TYPES) | std_members
-    macro_candidates = [w for w in sorted(macro_pool, key=lambda w: (-freq[w] * len(w), w)) if freq[w]]
-    for word in macro_candidates:
-        if word in rename:
-            continue
-        short = fresh()
-        if freq[word] * (len(word) - len(short)) > len(short) + len(word) + 9:  # the #define line itself
-            rename[word] = short
-            prefix.append(f"#define {short} {word}")
-    # Identifier renames: spellings declared in this TU (our own names) or
-    # qualified by our namespaces, largest estimated saving first. Undeclared
-    # spellings are system names (getcontext, ucontext_t, ...) and stay untouched.
+    # Stage 1: identifier renames. Undeclared spellings are system names
+    # (getcontext, ucontext_t, ...) and stay untouched.
     qualified: set[str] = set()
     for k in range(2, len(toks)):
         if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and toks[k - 2][1] in ("rt", "pyrt", "user"):
@@ -245,10 +259,117 @@ def _plan(toks: list[Tok]) -> tuple[list[str], dict[str, str]]:
                   and not re.fullmatch(r"[A-Z][A-Z0-9_]*", w)]  # screaming-snake names are macros
     candidates.sort(key=lambda w: (-freq[w] * len(w), w))
     for word in candidates:
-        short = fresh()
+        short = pool.fresh()
         if freq[word] * (len(word) - len(short)) > 0:
             rename[word] = short
-    return prefix, rename
+    toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
+    # Stage 2a: one-token macros (keywords, type names, std and its members,
+    # and standard member names). The macro expansion restores the original
+    # spelling, so this is safe even for names that also occur as our members.
+    prefix: list[str] = []
+    macro_pool = KEYWORDS | set(MACRO_TYPES) | std_members | STD_MEMBERS | {"std"}
+    macro_candidates = [w for w in sorted(macro_pool, key=lambda w: (-freq[w] * len(w), w)) if freq[w]]
+    for word in macro_candidates:
+        if word in rename:
+            continue
+        short = pool.fresh()
+        if freq[word] * (len(word) - len(short)) > len(short) + len(word) + 9:  # the #define line itself
+            rename[word] = short
+            prefix.append(f"#define {short} {word}")
+    toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
+    # Stage 2b: repeated token pairs, most saving first (byte-weighted Re-Pair).
+    prefix += _mine_pairs(toks, pool)
+    return prefix, toks
+
+
+def _mine_pairs(toks: list[Tok], pool: _Pool) -> list[str]:
+    """Greedily replace the most profitable adjacent token pair with a macro
+    alias until no replacement saves bytes. Pair bodies may reference earlier
+    aliases, so patterns grow hierarchically without a length cap. Pairs
+    never cross preprocessor lines. `toks` is rewritten in place."""
+    n = len(toks)
+    if n < 2:
+        return []
+    kind = [k for k, _ in toks]
+    text = [t for _, t in toks]
+    exp_len = [len(t) for t in text]  # bytes the node expands to at a use site
+    prv = [i - 1 for i in range(n)]
+    nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
+    alive = bytearray(b"\x01" * n)
+    occ: dict[tuple[int, int], set[int]] = {}
+    for i in range(n - 1):
+        if kind[i] != "preproc" and kind[i + 1] != "preproc":
+            occ.setdefault((i, i + 1), set()).add(i)
+    seq_counter = count()
+
+    def spacing(l: int, r: int) -> int:
+        return 1 if _needs_space((kind[l], text[l]), (kind[r], text[r])) else 0
+
+    def saving(l: int, r: int) -> int:
+        f = len(occ.get((l, r), ()))
+        if not f:
+            return 0
+        alias_len = pool.peek_len()
+        body_len = len(text[l]) + len(text[r]) + spacing(l, r)
+        return f * (exp_len[l] + exp_len[r] + spacing(l, r) - alias_len) - (alias_len + body_len + 10)
+
+    heap: list[tuple[int, int, int, int]] = []
+
+    def push(l: int, r: int) -> None:
+        if kind[l] == "preproc" or kind[r] == "preproc":
+            return
+        s = saving(l, r)
+        if s > 0:
+            heapq.heappush(heap, (-s, next(seq_counter), l, r))
+
+    for pair in list(occ):
+        push(*pair)
+    prefix: list[str] = []
+    merges = 0
+    while heap and merges < 3000:
+        negs, _, l, r = heapq.heappop(heap)
+        if not alive[l] or not alive[r] or nxt[l] != r:
+            continue
+        s = saving(l, r)
+        if s <= 0:
+            continue
+        if -negs != s:  # stale estimate: requeue with the current saving
+            heapq.heappush(heap, (-s, next(seq_counter), l, r))
+            continue
+        alias = pool.fresh()
+        body = text[l] + (" " if spacing(l, r) else "") + text[r]
+        prefix.append(f"#define {alias} {body}")
+        m = len(kind)
+        kind.append("ident")
+        text.append(alias)
+        exp_len.append(exp_len[l] + exp_len[r] + spacing(l, r))
+        prv.append(prv[l])
+        nxt.append(nxt[r])
+        alive.append(1)
+        p, q = prv[l], nxt[r]
+        if p >= 0:
+            nxt[p] = m
+        if q >= 0:
+            prv[q] = m
+        alive[l] = alive[r] = 0
+        occ.pop((l, r), None)
+        if p >= 0:
+            occ.get((p, l), set()).discard(p)
+            occ.setdefault((p, m), set()).add(p)
+            push(p, m)
+        if q >= 0:
+            occ.get((r, q), set()).discard(r)
+            occ.setdefault((m, q), set()).add(m)
+            push(m, q)
+        merges += 1
+    head = next(i for i in range(len(kind)) if alive[i] and prv[i] == -1)
+    out: list[Tok] = []
+    cur = head
+    while cur >= 0:
+        out.append((kind[cur], text[cur]))
+        cur = nxt[cur]
+    toks[:] = out
+    return prefix
 
 
 _STMT_STARTERS = {"return", "if", "else", "while", "for", "switch", "catch", "sizeof", "new", "delete",
@@ -270,23 +391,9 @@ def _declared(toks: list[Tok]) -> set[str]:
         # `extern` declarations name symbols owned by other translation units
         # (e.g. extern "C" char** environ) and must keep their spelling.
         is_extern = any(prev_text == "extern" for _, prev_text in toks[max(0, i - 4):i])
-        if prev_is_type and ntext in ("(", ";", "=", "[", ":") and not is_extern:
+        if prev_is_type and ntext in ("(", ";", "=", "[", ":", "{", ")", ",", "<") and not is_extern:
             declared.add(text)
     return declared
-
-
-def _alias_safe(toks: list[Tok], name: str = "s") -> bool:
-    """Whether `name` can be the std namespace alias: it must not declare a
-    namespace/type in this TU or be used as a qualifier root (s::x)."""
-    for i, (kind, text) in enumerate(toks):
-        if kind == "ident" and text == name:
-            prev = toks[i - 1][1] if i else ""
-            nxt = toks[i + 1][1] if i + 1 < len(toks) else ""
-            if prev in ("namespace", "class", "struct", "union", "enum") or nxt == "::":
-                return False
-            if prev == "using" and nxt == "=":
-                return False
-    return True
 
 
 def _needs_space(a: Tok, b: Tok) -> bool:
@@ -331,9 +438,5 @@ def _emit(prefix: list[str], toks: list[Tok]) -> str:
 def golf_text(code: str) -> str:
     """Minify generated C++ text for size (see the module docstring)."""
     toks = _int64c(_tokenize(code))
-    prefix, rename = _plan(toks)
-    if rename:
-        toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
-    if "std" in rename:
-        pass  # the alias line is already part of the prefix
+    prefix, toks = _plan(toks)
     return _emit(prefix, toks)
