@@ -37,6 +37,7 @@ class Scope:
         self.global_names: set[str] = set()
         self.nonlocal_names: set[str] = set()  # names declared nonlocal (refer to enclosing-function variables)
         self.local_funcs: dict[str, "FuncInfo"] = {}  # functions defined inside this function
+        self.cond_funcs: dict[str, list["FuncInfo"]] = {}  # conditional definitions of a name (in branches)
 
     def all_vars(self) -> list[Var]:
         return list(self.vars.values()) + self.web_vars
@@ -75,6 +76,8 @@ class FuncInfo:
         self.cname: str | None = None  # C++ name of the method
         self.parent: FuncInfo | None = None  # for a nested function, the enclosing function
         self.children: list[FuncInfo] = []  # functions defined inside this function
+        self.group: list[FuncInfo] | None = None  # conditional definitions of the same name; [0] is the representative for calls
+        self.target_var: Var | None = None  # a conditional def assigning to an existing variable (mixed with an assignment in another branch)
 
     @property
     def ret(self) -> Type:
@@ -83,4 +86,3 @@ class FuncInfo:
     @ret.setter
     def ret(self, t: Type) -> None:
         self.ret_raw = t
-

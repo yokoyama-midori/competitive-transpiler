@@ -557,15 +557,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 module_locals.append(declaration)
             else:
                 gl.append(declaration)
+        for group in inf.module_scope.cond_funcs.values():  # conditional definitions are module-level function variables
+            if group[0].called:
+                gl.append(f"std::function<{self.ret_ctype(group[0])}({self.param_types(group[0])})> {self.fcname(group[0])};")
         # User code goes in a namespace (avoiding collisions with C functions such as log and time)
         out.append("namespace user {")
         out += self.gen_class_decls()
         out.append("// ---- global variables")
         out += gl
         # functions
-        called = [fi for fi in inf.func_order if fi.called and fi.parent is None]
+        called = [fi for fi in inf.func_order if fi.called and fi.parent is None and not fi.group and fi.target_var is None]
         for fi in inf.func_order:
-            if not fi.called and fi.parent is None and fi.cls is None:
+            if not fi.called and fi.parent is None and fi.cls is None and fi.target_var is None \
+                    and (not fi.group or fi is fi.group[0]):
                 self.diag.warn(f"function {fi.name} is never called; it is not emitted", fi.node.lineno)
         out.append("// ---- function declarations")
         for fi in called:
@@ -625,11 +629,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """The C++ name of a function. A nested function is a variable (std::function) in the enclosing function, so use a unique name."""
         if fi.cname is not None:
             return fi.cname  # method
-        if fi.parent is None:
+        if fi.target_var is not None:
+            return self.cname(fi.target_var)
+        rep = fi.group[0] if fi.group else fi
+        if rep.parent is None and not fi.group:
             return mangle(fi.name)
-        if id(fi) not in self.nested_names:
-            self.nested_names[id(fi)] = f"{mangle(fi.name)}_fn{len(self.nested_names) + 1}"
-        return self.nested_names[id(fi)]
+        if id(rep) not in self.nested_names:
+            self.nested_names[id(rep)] = f"{mangle(fi.name)}_fn{len(self.nested_names) + 1}"
+        return self.nested_names[id(rep)]
 
     def ret_ctype(self, fi: FuncInfo) -> str:
         return "void" if fi.ret == NONE else self.ct(fi.ret, fi.node, f": return value of {fi.name}")
@@ -673,7 +680,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else:
                     self.em.emit(declaration)
         for ch in fi.children:  # declare first for mutual recursion and forward references
-            if ch.called:
+            if ch.called and ch.target_var is None and not (ch.group and ch is not ch.group[0]):
                 self.em.emit(f"std::function<{self.ret_ctype(ch)}({self.param_types(ch)})> {self.fcname(ch)};")
         self.stmts(guards)
         for declaration in deferred:

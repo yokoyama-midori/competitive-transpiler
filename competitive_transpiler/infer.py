@@ -100,11 +100,12 @@ def unsupported(node: ast.AST, what: str) -> CompileError:
 
 
 def collect_assigned(stmts: list[ast.stmt], nested: list[ast.FunctionDef] | None = None,
-                     nonlocals: set[str] | None = None) -> tuple[list[str], set[str]]:
+                     nonlocals: set[str] | None = None, at_module: bool = False) -> tuple[list[str], set[str]]:
     """Names assigned directly under a function (or module) and names declared global.
 
     If nested and nonlocals are passed, collect nested function definitions and nonlocal names there
-    (when not passed at module level, nested functions are a compile error)."""
+    (when not passed at module level, nested functions are a compile error). At module level
+    (at_module), definitions inside branches are collected as conditional definitions."""
     assigned: list[str] = []
     globals_: set[str] = set()
 
@@ -147,7 +148,7 @@ def collect_assigned(stmts: list[ast.stmt], nested: list[ast.FunctionDef] | None
                     raise CompileError("nested functions are not supported", s.lineno)
                 nested.append(s)  # the function name is not a variable; its body is handled when analyzing that function
             elif isinstance(s, ast.ClassDef):
-                if nested is not None:
+                if nested is not None and not at_module:
                     raise CompileError("classes inside functions are not supported", s.lineno)
 
     walk(stmts)
@@ -215,6 +216,7 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         self.user_stream = False  # a user-defined IOBase stream is assigned to sys.stdin or sys.stdout
         self.kwargs_pops: dict[int, Type] = {}  # kwargs.pop(key, default) call -> default type
         self.module_fields: dict[tuple[str, str], str] = {}  # (class, field) -> module path
+        self.cond_groups: list[list[FuncInfo]] = []  # conditional definitions of the same name (all scopes)
         self.scope_class: dict[int, str] = {}  # id(method scope) -> class name
         self.union_seen = False  # whether a union was created (if not, skip dispatch checks)
         self.union_memo: dict[int, tuple[tuple[Type, ...], object]] = {}  # operation id -> (union arms, UnionDispatch)
@@ -272,6 +274,8 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         while sc is not None:
             if name in sc.local_funcs:
                 return sc.local_funcs[name]
+            if name in sc.cond_funcs:
+                return sc.cond_funcs[name][0]
             sc = sc.parent
         return self.funcs.get(name)
 
@@ -385,11 +389,14 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 self.module_stmts.append(s)  # keep class-variable assignments at their execution position
             else:
                 self.module_stmts.append(s)
-        names, _ = collect_assigned(self.module_stmts)
+        cond_nested: list[ast.FunctionDef] = []
+        names, _ = collect_assigned(self.module_stmts, cond_nested, at_module=True)
         for n in names:
             self.module_scope.vars[n] = Var(n, "global")
         for fi in list(self.func_order):  # nested functions are registered by the enclosing function's setup_func
             self.setup_func(fi)
+        for nd in cond_nested:  # definitions inside module-level branches (conditional definitions)
+            self.add_cond_func(self.module_scope, None, nd)
         self.check_annotation_names()
 
     def check_annotation_names(self) -> None:
@@ -534,6 +541,39 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
         return (isinstance(e.value, ast.Name) and e.value.id == "self"
                 and (self.class_of_scope(scope), e.attr) in self.module_fields)
 
+    def add_cond_func(self, scope: Scope, parent: FuncInfo | None, nd: ast.FunctionDef) -> FuncInfo:
+        """Register one conditional definition (a def inside a branch). Definitions of the same name form a
+        group; the first member represents calls. When the name is also assigned in another branch, the
+        definition assigns to that variable instead."""
+        child = FuncInfo(nd)
+        child.parent = parent
+        var = scope.vars.get(nd.name)
+        if var is not None and nd.name not in scope.cond_funcs and nd.name not in scope.local_funcs:
+            child.target_var = var
+            child.called = True  # calls go through the variable, so this definition is always emitted
+            if parent is not None:
+                parent.children.append(child)
+            self.func_order.append(child)
+            self.func_by_node[id(nd)] = child
+            self.setup_func(child)
+            return child
+        group = scope.cond_funcs.get(nd.name)
+        if group is None:
+            group = [child]
+            scope.cond_funcs[nd.name] = group
+            self.cond_groups.append(group)
+        else:
+            group.append(child)
+        child.group = group
+        if parent is not None:
+            parent.children.append(child)
+        self.func_order.append(child)
+        self.func_by_node[id(nd)] = child
+        self.setup_func(child)
+        if len(child.params) != len(group[0].params):
+            raise CompileError(f"conditional definitions of {nd.name} must have the same number of parameters", nd.lineno)
+        return child
+
     def setup_func(self, fi: FuncInfo) -> None:
         node = fi.node
         a = node.args
@@ -607,15 +647,24 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
             if not fi.has_value_return:
                 fi.ret = NONE
         for nd in nested:  # nested functions (registered after the enclosing variables are decided)
-            if nd.name in scope.local_funcs:
-                raise CompileError(f"function {nd.name} is defined more than once", nd.lineno)
-            child = FuncInfo(nd)
-            child.parent = fi
-            scope.local_funcs[nd.name] = child
-            fi.children.append(child)
-            self.func_order.append(child)
-            self.func_by_node[id(nd)] = child
-            self.setup_func(child)
+            if nd.name in scope.cond_funcs:
+                self.add_cond_func(scope, fi, nd)
+            elif nd.name in scope.local_funcs:
+                # A second definition of the same name (in another branch): group them as conditional definitions.
+                first = scope.local_funcs.pop(nd.name)
+                group = [first]
+                first.group = group
+                scope.cond_funcs[nd.name] = group
+                self.cond_groups.append(group)
+                self.add_cond_func(scope, fi, nd)
+            else:
+                child = FuncInfo(nd)
+                child.parent = fi
+                scope.local_funcs[nd.name] = child
+                fi.children.append(child)
+                self.func_order.append(child)
+                self.func_by_node[id(nd)] = child
+                self.setup_func(child)
 
     def ann_to_type(self, a: ast.expr) -> Type | None:
         """Turn a type annotation into a type hint. Annotations are not checked at runtime and may be wrong, so unusable ones are ignored (None).
@@ -678,6 +727,15 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 break
         else:
             raise CompileError("type inference did not converge")
+        for group in self.cond_groups:  # conditional definitions share the joined return type
+            joined = group[0].ret_raw
+            for m in group[1:]:
+                try:
+                    joined = join(joined, m.ret_raw, self.lossy_cb(group[0].node, "return value of a conditional function"))
+                except JoinError:
+                    raise CompileError(f"conditional definitions of {group[0].name} return incompatible types", group[0].node.lineno)
+            for m in group:
+                m.ret_raw = joined
         self.final = True
         self.expr_types.clear()
         self.analyze_all()
@@ -3421,6 +3479,17 @@ class Infer(ClassInfer, StrInfer, UnionInfer):
                 # list/dict/set are passed by reference, so propagate types decided inside the function to caller variables
                 if is_shared_ref(p.ty):
                     self.refine(a, p.ty, scope)
+        if fi.group:
+            for other in fi.group[1:]:
+                for a, p in zip(bound, other.params[skip:]):
+                    if p is other.kwarg or self.final:
+                        continue
+                    p.raw = self.widen(p.raw, self.ty(a, scope), e, f"argument {p.name} of {fi.name}",
+                                       f"type of argument {p.name} of {fi.name} differs between calls",
+                                       " (calls with different types are not supported)")
+                if not other.called:
+                    other.called = True
+                    self.mark_changed()
         if not fi.called:
             fi.called = True
             self.mark_changed()
