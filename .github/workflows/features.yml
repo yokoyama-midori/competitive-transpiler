@@ -49,6 +49,9 @@ jobs:
                   if a == "pending" and m != "check":
                       continue  # pending/ は、check での期待する失敗を持つ（promote では、通るので、実行しない）
                   include.append({"area": a, "mode": m, "id": f"{m}-{a}"})
+          if "check" in modes:
+              for a in areas:
+                  include.append({"area": a, "mode": "check", "compact": True, "id": f"compact-check-{a}"})
           print(json.dumps({"include": include}))
           PY
           )
@@ -70,9 +73,28 @@ jobs:
         env:
           AREA: ${{ matrix.area }}
           MODE: ${{ matrix.mode }}
+          COMPACT: ${{ matrix.compact }}
         run: |
           # pending/ は、領域の名前にも一致するので、promote のときは、除く
           extra=""
           if [ "$MODE" != "check" ]; then extra="--no-pending"; fi
+          if [ "$COMPACT" = "true" ]; then extra="$extra --compact"; fi
           # shellcheck disable=SC2086
           uv run python tests/run_tests.py "$AREA/" --int-overflow="$MODE" $extra
+
+  headercheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: ランタイムヘッダーの単体構文チェック
+        run: |
+          fail=0
+          for f in competitive_transpiler/runtime/*.h; do
+            if ! g++ -std=c++17 -fsyntax-only -I competitive_transpiler/runtime "$f" 2>error.log; then
+              echo "== $f"
+              head -20 error.log
+              fail=1
+            fi
+          done
+          exit $fail
