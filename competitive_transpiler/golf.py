@@ -32,6 +32,19 @@ MACRO_TYPES = ("int64_t", "uint64_t", "int32_t", "uint32_t", "size_t", "ssize_t"
 # (INT64_C is rewritten by pattern instead; main is the entry point).
 NEVER_RENAME = {"main", "INT64_C", "stdin", "stdout", "stderr"}
 
+# C/POSIX library names called unqualified in the runtime (their declarations
+# live in system headers, so renaming a use would break the reference).
+POSIX_NAMES = frozenset("""
+abs access acos asin atan atan2 ceil cos cosh exp fabs floor fmod frexp getcontext
+getcwd getenv ioctl isatty ldexp log log10 makecontext mmap modf munmap open pipe pow
+read remove rename rmdir setenv signal sin sinh sqrt stat swapcontext tan tanh trunc
+unlink unsetenv write close fileno fstat lseek dup dup2 fork execv execve execl waitpid
+getpid usleep fseek ftell rewind fread fwrite fflush fprintf snprintf malloc calloc
+realloc free abort atexit rand srand div labs atof atol atoi strtod strtol strtoul
+strtoll strtoull puts feof ferror clearerr isnan isinf isfinite ilogb erf erfc tgamma lgamma
+sigset_t stack_t mode_t off_t pid_t time_t clock_t ucontext_t
+""".split())
+
 # Member names of standard-library types. Renaming these spellings would break
 # calls on std objects (e.g. push_back on std::vector), so they stay as they are
 # even where our own types use the same member name.
@@ -170,45 +183,59 @@ def _plan(toks: list[Tok]) -> tuple[list[str], dict[str, str]]:
     for kind, text in toks:
         if kind == "preproc":
             spellings.update(_IDENT_RE.findall(text))
-    excluded = _std_members(toks) | NEVER_RENAME | STD_MEMBERS
-    # A spelling used as a member anywhere (.x / ->x) is never renamed: the same
-    # spelling may name a standard-library member on a different receiver type.
-    excluded |= {text for (kind, text), (pkind, ptext) in zip(toks[1:], toks) if kind == "ident" and ptext in (".", "->")}
-    # Only spellings that appear qualified by our own namespaces are renamed.
-    # Unqualified system names (getcontext, ucontext_t, stdout, ...) are never
-    # qualified that way, so they stay untouched without a denylist.
+    std_members = _std_members(toks)
+    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES
+    declared = _declared(toks)
+    # Spellings qualified by anything other than our own namespaces or a type
+    # declared in this TU (global ::close, std::char_traits<...>::eof, ...)
+    # belong to external declarations and are never renamed.
+    for k in range(1, len(toks)):
+        if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::"):
+            qual = toks[k - 2][1] if k >= 2 and toks[k - 2][0] == "ident" else None
+            if qual not in ("rt", "pyrt", "user", "std") and qual not in declared:
+                excluded.add(toks[k][1])
+    rename: dict[str, str] = {}
+    prefix: list[str] = []
+    pool = _name_pool()
+
+    def fresh() -> str:
+        for name in pool:
+            if (name not in spellings and name not in KEYWORDS and name not in excluded
+                    and name not in rename.values()):
+                return name
+        raise AssertionError("unreachable")
+
+    # Standard library alias first so that a preferred short name (s) is available:
+    # a namespace alias only collides with namespace/type names, never with variables,
+    # so plain variable uses of "s" do not disqualify it.
+    if "std" in spellings:
+        alias = "s" if _alias_safe(toks) else fresh()
+        rename["std"] = alias
+        prefix.append(f"namespace {alias} = std;")
+    # Keyword/type/standard-name macros (most valuable first). The macro
+    # expansion restores the original spelling, so this is safe even for names
+    # that also occur as our own members (size, string, ...).
+    macro_pool = KEYWORDS | set(MACRO_TYPES) | std_members
+    macro_candidates = [w for w in sorted(macro_pool, key=lambda w: (-freq[w] * len(w), w)) if freq[w]]
+    for word in macro_candidates:
+        if word in rename:
+            continue
+        short = fresh()
+        if freq[word] * (len(word) - len(short)) > len(short) + len(word) + 9:  # the #define line itself
+            rename[word] = short
+            prefix.append(f"#define {short} {word}")
+    # Identifier renames: spellings declared in this TU (our own names) or
+    # qualified by our namespaces, largest estimated saving first. Undeclared
+    # spellings are system names (getcontext, ucontext_t, ...) and stay untouched.
     qualified: set[str] = set()
     for k in range(2, len(toks)):
         if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and toks[k - 2][1] in ("rt", "pyrt", "user"):
             qualified.add(toks[k][1])
             qualified.add(toks[k - 2][1])
-    pool = _name_pool()
-
-    def fresh() -> str:
-        for name in pool:
-            if name not in spellings and name not in KEYWORDS and name not in excluded:
-                return name
-        raise AssertionError("unreachable")
-
-    rename: dict[str, str] = {}
-    prefix: list[str] = []
-    # Keyword/type macros, most valuable first.
-    macro_candidates = [w for w in sorted(KEYWORDS | set(MACRO_TYPES), key=lambda w: (-freq[w] * len(w), w))
-                        if freq[w] and len(w) >= 4]
-    for word in macro_candidates:
-        short = fresh()
-        if freq[word] * (len(word) - len(short)) > len(short) + len(word) + 9:  # the #define line itself
-            rename[word] = short
-            prefix.append(f"#define {short} {word}")
-    # Standard library alias: renaming `std` itself (it is the most frequent
-    # candidate, so it receives a short name) plus one alias declaration.
-    if "std" in spellings:
-        rename["std"] = fresh()
-        prefix.append(f"namespace {rename['std']} = std;")
-    # Identifier renames, largest estimated saving first.
     candidates = [w for w in spellings
                   if w not in KEYWORDS and w not in excluded and w not in rename and len(w) >= 2
-                  and w in qualified
+                  and (w in qualified or w in declared or re.fullmatch(r"_py_[A-Za-z]+[0-9]+", w))
+                  and not w.startswith("__")  # reserved names: __attribute__, __builtin_*, ...
                   and not re.fullmatch(r"[A-Z][A-Z0-9_]*", w)]  # screaming-snake names are macros
     candidates.sort(key=lambda w: (-freq[w] * len(w), w))
     for word in candidates:
@@ -216,6 +243,41 @@ def _plan(toks: list[Tok]) -> tuple[list[str], dict[str, str]]:
         if freq[word] * (len(word) - len(short)) > 0:
             rename[word] = short
     return prefix, rename
+
+
+_STMT_STARTERS = {"return", "if", "else", "while", "for", "switch", "catch", "sizeof", "new", "delete",
+                  "throw", "case", "goto", "do", "co_return", "co_yield"}
+
+
+def _declared(toks: list[Tok]) -> set[str]:
+    """Identifier spellings declared somewhere in the TU, spotted textually:
+    a type-ish token (a type name, a type keyword, `>`, `*`, `&`) followed by
+    the name and then `(`, `;`, `=`, `[` or `:` (range-for)."""
+    declared: set[str] = set()
+    for i, (kind, text) in enumerate(toks):
+        if kind != "ident" or not i:
+            continue
+        pkind, ptext = toks[i - 1]
+        ntext = toks[i + 1][1] if i + 1 < len(toks) else ""
+        prev_is_type = (ptext in ("class", "struct", "union", "enum", "namespace", "typedef", ">", "*", "&", "&&")
+                        or (pkind == "ident" and ptext not in _STMT_STARTERS))
+        if prev_is_type and ntext in ("(", ";", "=", "[", ":"):
+            declared.add(text)
+    return declared
+
+
+def _alias_safe(toks: list[Tok], name: str = "s") -> bool:
+    """Whether `name` can be the std namespace alias: it must not declare a
+    namespace/type in this TU or be used as a qualifier root (s::x)."""
+    for i, (kind, text) in enumerate(toks):
+        if kind == "ident" and text == name:
+            prev = toks[i - 1][1] if i else ""
+            nxt = toks[i + 1][1] if i + 1 < len(toks) else ""
+            if prev in ("namespace", "class", "struct", "union", "enum") or nxt == "::":
+                return False
+            if prev == "using" and nxt == "=":
+                return False
+    return True
 
 
 def _needs_space(a: Tok, b: Tok) -> bool:
