@@ -9,7 +9,7 @@ from ..types import BOOL, BOTTOM, BYTES, FLOAT, INT, NONE, STR, TDict, TList, TS
 from .io_lib import STRINGIO
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, Kind, P, _plain
 
-LIBS.module("pprint", runtime=("40_pprint",))
+LIBS.module("pprint", runtime=("pprint",))
 
 
 def pprint_ok(t: Type) -> bool:

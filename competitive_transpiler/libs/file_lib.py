@@ -13,7 +13,7 @@ from ..errors import CompileError
 from ..types import BOOL, BOTTOM, INT, NONE, STR, TDeque, TIter, TList, TSet, TVTuple, is_intlike
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, P, Kind, STR_KIND, _plain
 
-LIBS.module("builtins.open", runtime=("47_file",))
+LIBS.module("builtins.open", runtime=("file",))
 
 FILE = LIBS.opaque_type("file", "rt::File", unionable=True)
 FILE_ARG = Kind("str or int (file descriptor)", lambda t: t == STR or is_intlike(t),

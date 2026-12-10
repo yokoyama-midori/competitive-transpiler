@@ -8,7 +8,7 @@ from __future__ import annotations
 from ..types import BOOL, FLOAT, INT, NONE, STR
 from .registry import INT_KIND, LIBS, STR_KIND, Kind, P
 
-LIBS.module("decimal", "decimal.Decimal", runtime=("42_decimal",))
+LIBS.module("decimal", "decimal.Decimal", runtime=("decimal",))
 
 DECIMAL = LIBS.opaque_type("decimal.Decimal", "rt::Decimal", unionable=True)
 D = DECIMAL

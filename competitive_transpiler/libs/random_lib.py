@@ -8,7 +8,7 @@ from ..errors import CompileError
 from ..types import BOTTOM, BYTES, FLOAT, FRACTION, INT, NONE, STR, TRange, TDeque, TIter, TList, TTuple, TVTuple, Type, is_numeric, unopt
 from .registry import INT_KIND, LIBS, Kind, P, _plain
 
-LIBS.module("random", runtime=("27_random",))
+LIBS.module("random", runtime=("random",))
 
 
 def seq_elem(t: Type) -> Type | None:

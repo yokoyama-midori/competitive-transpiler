@@ -10,7 +10,7 @@ import ast
 from ..types import BOTTOM, INT, NONE, TList, Type
 from .registry import INT_KIND, LIBS, Kind, P, _plain
 
-LIBS.module("heapq", runtime=("24_heapq_bisect",))
+LIBS.module("heapq", runtime=("heapq_bisect",))
 
 LIST_KIND = Kind("list", lambda t: isinstance(t, TList), _plain)
 ANY_KIND = Kind("value", lambda t: True, _plain)
@@ -42,7 +42,7 @@ LIBS.func("heapq.heappushpop", [P("heap", LIST_KIND), P("item", ANY_KIND)], elem
 LIBS.func("heapq.heapreplace", [P("heap", LIST_KIND), P("item", ANY_KIND)], elem_of("heap", "item"),
           "rt::HeapReplace({heap}, {item})", refine_list("heap", "item"))
 
-LIBS.module("bisect", runtime=("24_heapq_bisect",))
+LIBS.module("bisect", runtime=("heapq_bisect",))
 
 
 def bisect_build(fn: str):

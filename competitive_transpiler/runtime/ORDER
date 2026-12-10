@@ -1,68 +1,68 @@
-00_prelude
-00b_bigint optional notriggers=BigInt,KARATSUBA_THRESHOLD,Mag
-00c_int_promote optional notriggers=IAdd,ISub,IMul,INeg,IShl,IShr,FloorDiv,Mod,IntPow,Abs,ToStr,RangeNext,RangeContinues,CheckRangeStep,FloorDivK,ModK,BitAt,TrueDiv
-01_containers
-02_repr_basic
-03_int_arith
-04_numbers
-05_truth
-06_to_str
-07_io optional triggers=AsList,Truth
-07b_input optional
-07c_spread optional
-08_index_slice optional triggers=At,AtStore,Slice
-09a_comparison
-09b_length optional triggers=Len
-09c_concat optional triggers=Add,Mul
-09d_membership optional triggers=In
-09e_tuplecmp optional
-10_iter_helpers
-11_list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse,Reversed
-11b_erase optional
-12_dict_methods optional triggers=Update
-12b_dict_items optional
-13_counter optional
-14_set_methods optional
-15_builtins optional triggers=CheckRangeStep,RangeContinues,RangeNext
-16_conversion optional triggers=ToFloat,ToInt,ToIntBase
-17_str_methods optional triggers=Find,Count
-18_generator optional
-19_iterators optional triggers=In
-19b_range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue
-20_copy optional
-21_vtuple optional triggers=VTuple
-22_itertools optional
-23_deque optional
-24_heapq_bisect optional
-25_format optional triggers=Format
-25b_charord optional
-26_argv optional
-26_sys optional
-27_random optional
-28_optional optional triggers=optional
-29_union optional triggers=UnionValue,ExcArg,MakeExcArg
-30_fraction optional
-31_bytes optional
-31b_memoryview optional
-32_exceptions
-32b_exc_args optional triggers=ExcArgs
-32c_exc_hierarchy optional
-32d_finally optional
-32e_big_stack optional
-32f_object optional
-33_math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio
-34_str_methods2 optional
-35_misc_methods optional
-36_numeric_misc optional triggers=OpAdd
-37_misc optional triggers=CheckUnpack,CheckStarArgumentCount
-38_os_fd optional
-39_io optional
-40_pprint optional
-41_datetime optional
-42_decimal optional
-43_re optional
-44_array optional
-45_queue optional
-46_slice optional
-47_file optional
-48_atexit optional triggers=RegisterExitHandler
+prelude
+bigint optional notriggers=BigInt,KARATSUBA_THRESHOLD,Mag
+int_promote optional notriggers=IAdd,ISub,IMul,INeg,IShl,IShr,FloorDiv,Mod,IntPow,Abs,ToStr,RangeNext,RangeContinues,CheckRangeStep,FloorDivK,ModK,BitAt,TrueDiv
+containers
+repr_basic
+int_arith
+numbers
+truth
+to_str
+io optional triggers=AsList,Truth
+input optional
+spread optional
+index_slice optional triggers=At,AtStore,Slice
+comparison
+length optional triggers=Len
+concat optional triggers=Add,Mul
+membership optional triggers=In
+tuplecmp optional
+iter_helpers
+list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse,Reversed
+erase optional
+dict_methods optional triggers=Update
+dict_items optional
+counter optional
+set_methods optional
+builtins optional triggers=CheckRangeStep,RangeContinues,RangeNext
+conversion optional triggers=ToFloat,ToInt,ToIntBase
+str_methods optional triggers=Find,Count
+generator optional
+iterators optional triggers=In
+range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue
+copy optional
+vtuple optional triggers=VTuple
+itertools optional
+deque optional
+heapq_bisect optional
+format optional triggers=Format
+charord optional
+argv optional
+sys optional
+random optional
+optional optional triggers=optional
+union optional triggers=UnionValue,ExcArg,MakeExcArg
+fraction optional
+bytes optional
+memoryview optional
+exceptions
+exc_args optional triggers=ExcArgs
+exc_hierarchy optional
+finally optional
+big_stack optional
+object optional
+math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio
+str_methods2 optional
+misc_methods optional
+numeric_misc optional triggers=OpAdd
+misc optional triggers=CheckUnpack,CheckStarArgumentCount
+os_fd optional
+memory_stream optional
+pprint optional
+datetime optional
+decimal optional
+re optional
+array optional
+queue optional
+slice optional
+file optional
+atexit optional triggers=RegisterExitHandler

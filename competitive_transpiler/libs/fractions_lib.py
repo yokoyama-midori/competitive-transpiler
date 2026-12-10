@@ -11,7 +11,7 @@ from ..errors import CompileError
 from ..types import BOOL, FLOAT, FRACTION, INT, STR, TTuple, Type
 from .registry import INT_KIND, LIBS, Kind, P
 
-LIBS.module("fractions", runtime=("30_fraction",))
+LIBS.module("fractions", runtime=("fraction",))
 LIBS.register_type(FRACTION, numeric=True, unionable=True)
 
 F = FRACTION

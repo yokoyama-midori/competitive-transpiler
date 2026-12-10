@@ -616,7 +616,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         code = "\n".join(out) + "\n"
         files = list(LIBS.runtime_for(self.inf.used_libs))  # runtime files declared by libs libraries
         if self.int_overflow == "promote":
-            files += ["00b_bigint", "00c_int_promote"]  # arbitrary-precision integers and their operations
+            files += ["bigint", "int_promote"]  # arbitrary-precision integers and their operations
         names = select(code, required=files)
         if files:
             # Preserve dependency metadata for consumers of generated C++ (such as PCH builds).

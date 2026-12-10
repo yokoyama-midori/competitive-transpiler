@@ -12,7 +12,7 @@ from ..errors import CompileError
 from ..types import BOOL, BOTTOM, FLOAT, INT, STR, TRange, TArray, TDeque, TIter, TList, TTuple, TVTuple, Type, is_intlike, unopt
 from .registry import LIBS, Kind, P, STR_KIND
 
-LIBS.module("array", "array.array", runtime=("44_array",))
+LIBS.module("array", "array.array", runtime=("array",))
 
 ITEMSIZE = {"b": 1, "B": 1, "h": 2, "H": 2, "i": 4, "I": 4, "l": 8, "L": 8, "q": 8, "Q": 8, "d": 8}
 

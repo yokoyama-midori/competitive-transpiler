@@ -7,7 +7,7 @@ from ..types import BOOL, BYTES, INT, NONE, STR, TDict, TTuple
 from .memoryview_lib import MEMORYVIEW
 from .registry import BYTES_KIND, INT_KIND, LIBS, P, STR_KIND, Kind, _plain
 
-LIBS.module("os", runtime=("38_os_fd",))
+LIBS.module("os", runtime=("os_fd",))
 
 STAT = LIBS.opaque_type("os.stat_result", "rt::StatResult")  # only the st_size attribute
 
@@ -26,7 +26,7 @@ LIBS.const("os.devnull", STR, 'rt::Str("/dev/null")')
 LIBS.const("os.environ", TDict(STR, STR), "rt::Environ()")
 
 # os.path (existence checks are selected by name in the C++ implementation 26_sys.h; getsize and join are in 38_os_fd.h)
-LIBS.module("os.path", runtime=("38_os_fd",))
+LIBS.module("os.path", runtime=("os_fd",))
 LIBS.func("os.path.exists", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 0)")
 LIBS.func("os.path.isfile", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 1)")
 LIBS.func("os.path.isdir", [P("path", STR_KIND)], BOOL, "rt::PathExists({path}, 2)")

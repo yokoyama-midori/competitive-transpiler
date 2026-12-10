@@ -9,7 +9,7 @@ from ..errors import CompileError
 from ..types import BOOL, FLOAT, INT, STR, Type, is_intlike
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, STR_KIND, Kind, P
 
-LIBS.module("datetime", "datetime.date", "datetime.datetime", runtime=("41_datetime",))
+LIBS.module("datetime", "datetime.date", "datetime.datetime", runtime=("datetime",))
 
 DATE = LIBS.opaque_type("datetime.date", "rt::Date", unionable=True)
 DATETIME = LIBS.opaque_type("datetime.datetime", "rt::DateTime", unionable=True)

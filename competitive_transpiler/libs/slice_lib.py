@@ -8,7 +8,7 @@ from __future__ import annotations
 from ..types import INT, TTuple, opt_of
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, P
 
-LIBS.module("slice", runtime=("46_slice",))
+LIBS.module("slice", runtime=("slice",))
 
 SLICE = LIBS.opaque_type("slice", "rt::SliceObj", unionable=True)
 

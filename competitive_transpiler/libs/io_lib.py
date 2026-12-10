@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..types import BOOL, BYTES, EXC, INT, NONE, STR, TList, Type
 from .registry import INT_KIND, LIBS, OPT_INT_KIND, Kind, P, _plain
 
-LIBS.module("io", runtime=("39_io",))
+LIBS.module("io", runtime=("memory_stream",))
 LIBS.module_paths.add("io.IOBase")
 LIBS.const("io.UnsupportedOperation", EXC, 'rt::PyException("UnsupportedOperation", {})')
 

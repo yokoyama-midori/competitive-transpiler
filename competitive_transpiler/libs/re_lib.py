@@ -11,7 +11,7 @@ from ..errors import CompileError
 from ..types import BOOL, BOTTOM, INT, STR, TDict, TList, TTuple, TVTuple, Type, opt_of
 from .registry import INT_KIND, LIBS, Kind, P, STR_KIND, _plain
 
-LIBS.module("re", runtime=("43_re",))
+LIBS.module("re", runtime=("re",))
 
 MATCH = LIBS.opaque_type("re.Match", "rt::ReMatch")
 PATTERN_0 = LIBS.opaque_type("re.Pattern (groups=0)", "rt::RePattern")
