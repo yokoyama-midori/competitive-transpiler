@@ -38,7 +38,14 @@ iter_ops optional triggers=ZipIter,EnumerateIter,YieldFromIter,YieldFromList,Ite
 range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue,SliceRange,RangeLen,RangeNext,RangeContinues,CheckRangeStep
 copy optional
 vtuple optional triggers=VTuple
-itertools optional
+itertools optional triggers=IterList,HashOf
+itertools_prod optional triggers=Product,ProductOfLists,ProductRepeat
+itertools_comb optional triggers=Permutations,Combinations,CombinationsWithReplacement
+itertools_accum optional triggers=Accumulate,AccumulateAdd
+itertools_group optional triggers=GroupBy,GroupByKey
+itertools_chain optional triggers=Chain,ZipStar,Merge,ChainFrom
+itertools_ops optional triggers=OpSub,OpMul,OpTrueDiv,OpFloorDiv,OpAnd,OpOr,OpXor,OpLShift,OpRShift,OpMod,SumOf
+itertools_pair optional triggers=Pairwise,ZipLongest,Compress
 deque optional
 heapq_bisect optional
 format optional triggers=Format
@@ -57,7 +64,13 @@ exc_hierarchy optional
 finally optional
 big_stack optional
 object optional
-math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio
+math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio,Sqrt,Log,Log2,Log10,MathModf
+math_gcd optional triggers=GcdOf,Gcd,LcmOf,Lcm
+math_comb optional triggers=ISqrt,Factorial,Comb,Perm
+math_powmod optional triggers=PowMod
+math_hypot optional triggers=MathHypot,MathDist,MathIsClose
+math_prod optional triggers=MathProd
+math_fsum optional triggers=MathFsum
 str_methods2 optional
 misc_methods optional
 numeric_misc optional triggers=OpAdd
