@@ -130,6 +130,12 @@ inline double MathErfc(double x) {
   return std::erfc(v);
 }
 
+inline double MathPow(double x, double y) {
+  if (x == 0.0 && y < 0) DomainError();
+  if (x < 0 && std::isfinite(y) && y != std::floor(y)) DomainError();
+  return std::pow(x, y);
+}
+
 }  // namespace pyrt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MATH_H_

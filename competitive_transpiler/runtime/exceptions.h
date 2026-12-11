@@ -155,12 +155,6 @@ struct PyException {
   Fatal("ValueError", "math domain error");
 }
 
-inline double MathPow(double x, double y) {
-  if (x == 0.0 && y < 0) DomainError();
-  if (x < 0 && std::isfinite(y) && y != std::floor(y)) DomainError();
-  return std::pow(x, y);
-}
-
 template <typename K>
 [[noreturn]] void RaiseKeyError(const K& key) {
   PyException e("KeyError", {});
@@ -175,55 +169,12 @@ template <typename K>
   throw e;
 }
 
-// Raising an object of a user-defined exception class: its args and its __str__
-// travel with the exception.
-template <typename T>
-PyException ExcFromObject(const char* name, const std::shared_ptr<T>& obj) {
-  PyException e(name, {});
-  for (const auto& a : obj->args.vec())
-    e.args.push_back(ArgV(a));  // obj->args is a VTuple<Poly>
-  e.object = obj;
-  e.str_fn = [obj]() { return ObjToStr(obj); };
-  return e;
-}
-
-// The default str() and repr() of an exception object: from its args.
-template <typename Tuple>
-std::string ExcArgsStr(const Tuple& args) {
-  PyException e("", {});
-  for (const auto& a : args.vec()) e.args.push_back(ArgV(a));
-  return e.Str();
-}
-template <typename Tuple>
-std::string ExcArgsRepr(const char* name, const Tuple& args) {
-  std::string out = std::string(name) + "(";
-  for (size_t i = 0; i < args.vec().size(); ++i)
-    out += (i ? ", " : "") + ArgRepr(ArgV(args.vec()[i]));
-  return out + ")";
-}
-
 inline std::string ToStr(const PyException& e) { return e.Str(); }
 inline std::string Repr(const PyException& e) {
   std::string out = e.type + "(";
   for (size_t i = 0; i < e.args.size(); ++i)
     out += (i ? ", " : "") + ArgRepr(e.args[i]);
   return out + ")";
-}
-
-// t[i] for a tuple and an index known only at run time. R is the common type of
-// the elements.
-template <typename R, typename... Ts>
-R TupleAt(const std::tuple<Ts...>& t, Idx i_) {
-  int64_t i = i_;
-  constexpr int64_t n = sizeof...(Ts);
-  if (i < 0) i += n;
-  if (i < 0 || i >= n) Fatal("IndexError", "tuple index out of range");
-  R result{};
-  int64_t k = 0;
-  std::apply(
-      [&](const auto&... xs) { ((k++ == i ? (result = R(xs), 0) : 0), ...); },
-      t);
-  return result;
 }
 
 // Objects of user-defined classes (std::shared_ptr; null is None).

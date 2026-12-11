@@ -61,12 +61,14 @@ fraction optional
 bytes optional
 memoryview optional
 exceptions
+exc_tuple optional triggers=TupleAt
+exc_object optional triggers=ExcFromObject,ExcArgsStr,ExcArgsRepr
 exc_args optional triggers=ExcArgs
 exc_hierarchy optional
 finally optional
 big_stack optional
 object optional
-math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio,Sqrt,Log,Log2,Log10,MathModf
+math optional triggers=Ceil,Floor,Trunc,FloatIsInteger,FloatHex,FloatAsIntegerRatio,Sqrt,Log,Log2,Log10,MathModf,MathPow
 math_gcd optional triggers=GcdOf,Gcd,LcmOf,Lcm
 math_comb optional triggers=ISqrt,Factorial,Comb,Perm
 math_powmod optional triggers=PowMod
