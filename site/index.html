@@ -200,6 +200,7 @@
         <label class="setting-row">Auto-convert <span><input type="checkbox" role="switch" class="switch" id="auto" checked><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="setting-row">Include Python source <span><input type="checkbox" role="switch" class="switch" id="includeSource" checked><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="setting-row">Bounds checking <span><input type="checkbox" role="switch" class="switch" id="boundsCheck"><span class="switch-track" aria-hidden="true"></span></span></label>
+        <label class="setting-row">Compact output <span><input type="checkbox" role="switch" class="switch" id="compact"><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="select-setting">Integer overflow
           <select id="intOverflow">
             <option value="check">Raise an error (signed 64-bit)</option>
@@ -545,6 +546,7 @@ colorScheme.addEventListener("change", () => {
 $("includeSource").checked = load("competitive_transpiler.includeSource", "1") === "1";
 $("intOverflow").value = load("competitive_transpiler.intOverflow", "wrap");
 $("boundsCheck").checked = load("competitive_transpiler.boundsCheck", "off") === "check";
+$("compact").checked = load("competitive_transpiler.compact", "0") === "1";
 $("auto").checked = load("competitive_transpiler.auto", "1") === "1";
 
 const worker = new Worker("worker.js");
@@ -597,6 +599,7 @@ function request() {
     intOverflow: $("intOverflow").value,
     boundsCheck: $("boundsCheck").checked ? "check" : "off",
     includeSource: $("includeSource").checked,
+    compact: $("compact").checked,
   });
 }
 
@@ -646,6 +649,10 @@ $("intOverflow").addEventListener("change", () => {
 });
 $("boundsCheck").addEventListener("change", () => {
   save("competitive_transpiler.boundsCheck", $("boundsCheck").checked ? "check" : "off");
+  request();
+});
+$("compact").addEventListener("change", () => {
+  save("competitive_transpiler.compact", $("compact").checked ? "1" : "0");
   request();
 });
 $("auto").addEventListener("change", () => save("competitive_transpiler.auto", $("auto").checked ? "1" : "0"));

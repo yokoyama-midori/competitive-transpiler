@@ -1,6 +1,6 @@
 // 変換を行う Web Worker。Pyodide（ブラウザの中で動く CPython）の中で、competitive_transpiler を動かす。
 // 画面（index.html）とは、メッセージで話す:
-//   画面 -> Worker: { type: "convert", id, src, intOverflow, boundsCheck, includeSource }
+//   画面 -> Worker: { type: "convert", id, src, intOverflow, boundsCheck, includeSource, compact }
 //   Worker -> 画面: { type: "status", text } / { type: "ready" } / { type: "result", id, ms, cpp, error, warnings }
 "use strict";
 
@@ -11,7 +11,7 @@ const CONVERT_PY = `
 import json
 
 
-def convert(src, int_overflow, bounds_check, include_source):
+def convert(src, int_overflow, bounds_check, include_source, compact):
     from competitive_transpiler.compiler import compile_source
     from competitive_transpiler.errors import CompileError, Diagnostics
 
@@ -19,8 +19,8 @@ def convert(src, int_overflow, bounds_check, include_source):
     cpp = None
     error = None
     try:
-        cpp = compile_source(src, "main.py", diag, True, int_overflow, bounds_check,
-                             include_source=include_source)
+        cpp = compile_source(src, "main.py", diag, int_overflow, bounds_check,
+                             include_source=include_source, compact=compact)
     except CompileError as e:
         error = e.format("main.py")
     except RecursionError:
@@ -67,7 +67,7 @@ self.onmessage = async (ev) => {
   try {
     const convert = await ready;
     const t0 = performance.now();
-    const out = JSON.parse(convert(m.src, m.intOverflow, m.boundsCheck, m.includeSource));
+    const out = JSON.parse(convert(m.src, m.intOverflow, m.boundsCheck, m.includeSource, m.compact));
     postMessage({ type: "result", id: m.id, ms: performance.now() - t0, ...out });
   } catch (e) {
     postMessage({ type: "result", id: m.id, ms: 0, cpp: null, warnings: [], error: "Runtime error: " + e.message });

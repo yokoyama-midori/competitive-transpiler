@@ -11,6 +11,7 @@ analysis; names owned by the standard library or system macros are left alone.
 
 from __future__ import annotations
 
+import functools
 import heapq
 import re
 from collections import Counter
@@ -65,8 +66,6 @@ first_argument second_argument allocate deallocate construct destroy address min
 test flip all any none set to_ulong to_ullong to_string _Find_first _Find_next
 """.split())
 
-_PUNCTS = ("<<=", ">>=", "<=>", "->*", "...", "::", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=",
-           "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".*")
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NUMBER_RE = re.compile(r"(?:0[xX][0-9a-fA-F']+|0[bB][01']+|0[oO][0-7']+"
                         r"|\.[0-9][0-9']*(?:[eEpP][+-]?[0-9']*)?"
@@ -79,67 +78,27 @@ def _splice(code: str) -> str:
     return code.replace("\\\r\n", "").replace("\\\n", "")
 
 
+_TOKEN_RE = re.compile(
+    r"(?P<preproc>^[ \t]*\#[^\n]*)"
+    r"|(?P<comment>//[^\n]*|/\*.*?\*/)"
+    rf"|(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
+    rf"|(?P<number>{_NUMBER_RE.pattern})"
+    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
+    r"|(?P<punct><<=|>>=|<=>|->\*|\.\.\.|::|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\*|[^\sA-Za-z0-9_])"
+    r"|(?P<ws>\s+)",
+    re.M | re.S,
+)
+
+
 def _tokenize(code: str) -> list[Tok]:
     code = _splice(code)
     toks: list[Tok] = []
-    i, n = 0, len(code)
-    line_start = True  # only whitespace seen since the last newline
-    while i < n:
-        c = code[i]
-        if c in " \t\r":
-            i += 1
+    for m in _TOKEN_RE.finditer(code):
+        kind = m.lastgroup
+        if kind == "ws" or kind == "comment":
             continue
-        if c == "\n":
-            i += 1
-            line_start = True
-            continue
-        if line_start and c == "#":
-            j = code.find("\n", i)
-            if j < 0:
-                j = n
-            toks.append(("preproc", code[i:j].rstrip()))
-            i = j
-            continue
-        line_start = False
-        if code.startswith("//", i):
-            j = code.find("\n", i)
-            i = n if j < 0 else j
-            continue
-        if code.startswith("/*", i):
-            j = code.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-            continue
-        if c == '"' or c == "'":
-            j = i + 1
-            while j < n:
-                if code[j] == "\\":
-                    j += 2
-                    continue
-                if code[j] == c:
-                    j += 1
-                    break
-                j += 1
-            toks.append(("string", code[i:j]))
-            i = j
-            continue
-        m = _IDENT_RE.match(code, i)
-        if m:
-            toks.append(("ident", m.group()))
-            i = m.end()
-            continue
-        if c.isdigit() or (c == "." and i + 1 < n and code[i + 1].isdigit()):
-            m = _NUMBER_RE.match(code, i)
-            toks.append(("number", m.group()))
-            i = m.end()
-            continue
-        for p in _PUNCTS:
-            if code.startswith(p, i):
-                toks.append(("punct", p))
-                i += len(p)
-                break
-        else:
-            toks.append(("punct", c))
-            i += 1
+        text = m.group()
+        toks.append(("preproc", text.strip()) if kind == "preproc" else (kind, text))
     return toks
 
 
@@ -243,6 +202,7 @@ class _Pool:
                      if name not in spellings and name not in KEYWORDS and name not in excluded)
         self._buffer: list[str] = []
         self._index = 0
+        self._peeked_len: int | None = None
 
     def _ensure(self, index: int) -> None:
         while len(self._buffer) <= index:
@@ -252,11 +212,14 @@ class _Pool:
         self._ensure(self._index)
         name = self._buffer[self._index]
         self._index += 1
+        self._peeked_len = None
         return name
 
     def peek_len(self) -> int:
-        self._ensure(self._index)
-        return len(self._buffer[self._index])
+        if self._peeked_len is None:
+            self._ensure(self._index)
+            self._peeked_len = len(self._buffer[self._index])
+        return self._peeked_len
 
 
 def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
@@ -329,6 +292,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
     nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
     alive = bytearray(b"\x01" * n)
     occ: dict[tuple[Tok, Tok], set[int]] = {}
+    occ_freq: dict[tuple[Tok, Tok], int] = {}
     occ1: dict[str, set[int]] = {}
 
     def pattern_of(l: int, r: int) -> tuple[Tok, Tok]:
@@ -336,7 +300,17 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
 
     def add_occ(left: int, right: int) -> None:
         if kind[left] != "preproc" and kind[right] != "preproc":
-            occ.setdefault(pattern_of(left, right), set()).add(left)
+            pat = pattern_of(left, right)
+            positions = occ.setdefault(pat, set())
+            if left not in positions:
+                positions.add(left)
+                occ_freq[pat] = occ_freq.get(pat, 0) + 1
+
+    def drop_occ(pat: tuple[Tok, Tok], left: int) -> None:
+        positions = occ.get(pat)
+        if positions and left in positions:
+            positions.discard(left)
+            occ_freq[pat] -= 1
 
     for i in range(n - 1):
         add_occ(i, i + 1)
@@ -347,19 +321,18 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
     def spacing(l: int, r: int) -> int:
         return 1 if _needs_space((kind[l], text[l]), (kind[r], text[r])) else 0
 
-    def prune(pattern: tuple[Tok, Tok]) -> int:
-        """Drop dead positions from a pattern; return a live left node or -1."""
+    def sample_live(pattern: tuple[Tok, Tok]) -> int:
+        """Return a live occurrence of the pattern, discarding dead ones."""
         positions = occ.get(pattern)
         if not positions:
             return -1
-        found = -1
-        for left in list(positions):
+        while positions:
+            left = next(iter(positions))
             r = nxt[left] if alive[left] else -1
             if r >= 0 and alive[r] and (kind[left], text[left]) == pattern[0] and (kind[r], text[r]) == pattern[1]:
-                found = left
-            else:
-                positions.discard(left)
-        return found
+                return left
+            drop_occ(pattern, left)
+        return -1
 
     def prune1(word: str) -> int:
         positions = occ1.get(word)
@@ -378,17 +351,22 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
         alias_len = pool.peek_len()
         body_len = len(text[left]) + len(text[r]) + spacing(left, r)
         per = len(text[left]) + len(text[r]) + spacing(left, r) - alias_len
-        return len(occ[pattern]) * per - (alias_len + body_len + 10)
+        return occ_freq.get(pattern, 0) * per - (alias_len + body_len + 10)
 
     def estimate_one(word: str) -> int:
         alias_len = pool.peek_len()
         return len(occ1[word]) * (len(word) - alias_len) - (alias_len + len(word) + 10)
 
     def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
-        """Byte delta of replacing every occurrence, including boundary spacing."""
+        """Byte delta of replacing every live occurrence, including boundary
+        spacing; dead positions are dropped from the index along the way."""
         total = -(alias_len + len(pattern[0][1]) + len(pattern[1][1]) + 10)
-        for left in occ[pattern]:
-            r = nxt[left]
+        alias_tok: Tok = ("ident", "x" * alias_len)
+        for left in list(occ[pattern]):
+            r = nxt[left] if alive[left] else -1
+            if r < 0 or not alive[r] or (kind[left], text[left]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
+                drop_occ(pattern, left)
+                continue
             p, q = prv[left], nxt[r]
             before = len(text[left]) + spacing(left, r) + len(text[r])
             if p >= 0 and kind[p] != "preproc":
@@ -396,7 +374,6 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
             if q >= 0 and kind[q] != "preproc":
                 before += spacing(r, q)
             after = alias_len
-            alias_tok: Tok = ("ident", "x" * alias_len)
             if p >= 0 and kind[p] != "preproc" and _needs_space((kind[p], text[p]), alias_tok):
                 after += 1
             if q >= 0 and kind[q] != "preproc" and _needs_space(alias_tok, (kind[q], text[q])):
@@ -408,7 +385,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
     seq_counter = count()
 
     def push_pair(pattern: tuple[Tok, Tok]) -> None:
-        left = prune(pattern)
+        left = sample_live(pattern)
         if left < 0:
             return
         s = estimate_pair(pattern, left)
@@ -441,9 +418,9 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
                     continue
                 p, q = prv[node], nxt[node]
                 if p >= 0 and kind[p] != "preproc":
-                    occ.get(pattern_of(p, node), set()).discard(p)
+                    drop_occ(pattern_of(p, node), p)
                 if q >= 0 and kind[q] != "preproc":
-                    occ.get(pattern_of(node, q), set()).discard(node)
+                    drop_occ(pattern_of(node, q), node)
                 text[node] = alias
                 if p >= 0 and kind[p] != "preproc":
                     add_occ(p, node)
@@ -455,11 +432,11 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
             merges += 1
             continue
         pattern = key  # type: ignore[assignment]
-        left = prune(pattern)
-        if left < 0:
+        if sample_live(pattern) < 0:
             continue
         if exact_saving(pattern, pool.peek_len()) <= 0:
             continue  # boundary spacing eats the gain; discard this pattern
+        left = sample_live(pattern)
         right = nxt[left]
         alias = pool.fresh()
         body = text[left] + (" " if spacing(left, right) else "") + text[right]
@@ -470,9 +447,9 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
             r = nxt[l]
             if r < 0 or not alive[r] or (kind[l], text[l]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
                 continue
-            if text[l] in occ1:
+            if text[l] in occ1 and l in occ1[text[l]]:
                 occ1[text[l]].discard(l)
-            if text[r] in occ1:
+            if text[r] in occ1 and r in occ1[text[r]]:
                 occ1[text[r]].discard(r)
             sp = spacing(l, r)
             m = len(kind)
@@ -488,14 +465,15 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
                 prv[q] = m
             alive[l] = alive[r] = 0
             if p >= 0:
-                occ.get(pattern_of(p, l), set()).discard(p)
+                drop_occ(pattern_of(p, l), p)
                 add_occ(p, m)
                 push_pair(pattern_of(p, m))
             if q >= 0:
-                occ.get(pattern_of(r, q), set()).discard(r)
+                drop_occ(pattern_of(r, q), r)
                 add_occ(m, q)
                 push_pair(pattern_of(m, q))
         occ.pop(pattern, None)
+        occ_freq.pop(pattern, None)
         merges += 1
     head = next(i for i in range(len(kind)) if alive[i] and prv[i] == -1)
     out: list[Tok] = []
@@ -531,6 +509,7 @@ def _declared(toks: list[Tok]) -> set[str]:
     return declared
 
 
+@functools.lru_cache(maxsize=None)
 def _needs_space(a: Tok, b: Tok) -> bool:
     if a[0] in ("ident", "number") and b[0] in ("ident", "number"):
         return True
