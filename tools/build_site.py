@@ -3,6 +3,7 @@
 作るもの:
   site/competitive_transpiler.zip   変換器（competitive_transpiler/ の Python ファイル、ランタイムの .h、runtime/ORDER）。ページが、Pyodide の中で展開する
   site/pyodide/     Pyodide 本体（--pyodide を指定したときだけ。ない場合、ページは、CDN（jsDelivr）から読む）
+  site/vendor/codemirror.js  CodeMirror のバンドル（site-src/ から esbuild で生成。Node.js が必要）
 
 使い方:
   uv run python tools/build_site.py                                  # competitive_transpiler.zip だけ
@@ -56,6 +57,20 @@ def build_zip(dest: Path) -> int:
     return dest.stat().st_size
 
 
+def build_editor_bundle() -> None:
+    """Bundle the browser editor (CodeMirror) from site-src/ into site/vendor/codemirror.js."""
+    src = ROOT / "site-src"
+    npm = shutil.which("npm")
+    if npm is None:
+        raise SystemExit("npm が見つかりません: エディタのバンドルには Node.js が必要です")
+    subprocess.run([npm, "ci", "--ignore-scripts", "--no-fund", "--no-audit"], cwd=src, check=True)
+    dest = SITE / "vendor" / "codemirror.js"
+    dest.parent.mkdir(exist_ok=True)
+    subprocess.run([npm, "exec", "--", "esbuild", "editor.js", "--bundle", "--minify",
+                    "--format=esm", f"--outfile={dest}"], cwd=src, check=True)
+    print(f"site/vendor/codemirror.js: {dest.stat().st_size} バイト")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pyodide", type=Path, help="Pyodide のディレクトリ（npm の node_modules/pyodide など）。site/pyodide/ にコピーする")
@@ -63,6 +78,7 @@ def main() -> int:
     SITE.mkdir(exist_ok=True)
     size = build_zip(SITE / "competitive_transpiler.zip")
     print(f"site/competitive_transpiler.zip: {size} バイト")
+    build_editor_bundle()
     if args.pyodide:
         dest = SITE / "pyodide"
         dest.mkdir(exist_ok=True)

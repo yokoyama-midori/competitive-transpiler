@@ -7,3 +7,5 @@ __pycache__/
 # ブラウザで変換するページの、生成物（tools/build_site.py）
 /site/competitive_transpiler.zip
 /site/pyodide/
+/site/vendor/
+/site-src/node_modules/

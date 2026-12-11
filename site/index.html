@@ -200,11 +200,11 @@
         <label class="setting-row">Auto-convert <span><input type="checkbox" role="switch" class="switch" id="auto" checked><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="setting-row">Include Python source <span><input type="checkbox" role="switch" class="switch" id="includeSource" checked><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="setting-row">Bounds checking <span><input type="checkbox" role="switch" class="switch" id="boundsCheck"><span class="switch-track" aria-hidden="true"></span></span></label>
-        <label class="setting-row">Compact output <span><input type="checkbox" role="switch" class="switch" id="compact"><span class="switch-track" aria-hidden="true"></span></span></label>
+        <label class="setting-row">Compact output <span><input type="checkbox" role="switch" class="switch" id="compact" checked><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="select-setting">Integer overflow
           <select id="intOverflow">
-            <option value="check">Raise an error (signed 64-bit)</option>
             <option value="wrap" selected>Wrap around (signed 64-bit)</option>
+            <option value="check">Raise an error (signed 64-bit)</option>
             <option value="promote">Use arbitrary precision</option>
           </select>
         </label>
@@ -299,18 +299,13 @@
 </main>
 <div id="tooltip" popover="manual" aria-hidden="true"></div>
 <script type="module">
-import { autoUpdate, computePosition, flip, offset, shift } from "https://esm.sh/@floating-ui/dom@1.8.0?target=es2022";
-import { Compartment, EditorState } from "https://esm.sh/@codemirror/state@6.7.6?target=es2022";
-import { drawSelection, EditorView, keymap, lineNumbers } from "https://esm.sh/@codemirror/view@6.44.2?target=es2022";
 import {
-  cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, indentWithTab,
-  selectAll, selectDocEnd, selectDocStart,
-} from "https://esm.sh/@codemirror/commands@6.11.2?target=es2022";
-import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from "https://esm.sh/@codemirror/language@6.13.1?target=es2022";
-import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3?target=es2022";
-import { getSearchQuery, search, searchKeymap, searchPanelOpen } from "https://esm.sh/@codemirror/search@6.7.2?target=es2022";
-import { python } from "https://esm.sh/@codemirror/lang-python@6.2.1?target=es2022";
-import { cpp } from "https://esm.sh/@codemirror/lang-cpp@6.0.3?target=es2022";
+  autoUpdate, Compartment, computePosition, cpp, cursorDocEnd, cursorDocStart,
+  defaultHighlightStyle, defaultKeymap, drawSelection, EditorState, EditorView, flip,
+  getSearchQuery, history, historyKeymap, indentUnit, indentWithTab, keymap, lineNumbers,
+  offset, oneDark, python, search, searchKeymap, searchPanelOpen, selectAll, selectDocEnd,
+  selectDocStart, shift, syntaxHighlighting,
+} from "./vendor/codemirror.js";
 
 const $ = (id) => document.getElementById(id);
 const settings = $("settings");
@@ -546,7 +541,7 @@ colorScheme.addEventListener("change", () => {
 $("includeSource").checked = load("competitive_transpiler.includeSource", "1") === "1";
 $("intOverflow").value = load("competitive_transpiler.intOverflow", "wrap");
 $("boundsCheck").checked = load("competitive_transpiler.boundsCheck", "off") === "check";
-$("compact").checked = load("competitive_transpiler.compact", "0") === "1";
+$("compact").checked = load("competitive_transpiler.compact", "1") === "1";
 $("auto").checked = load("competitive_transpiler.auto", "1") === "1";
 
 const worker = new Worker("worker.js");
