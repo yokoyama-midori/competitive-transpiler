@@ -13,6 +13,11 @@ on:
         description: "制限時間（info.toml の timelimit）に掛ける倍率"
         required: false
         default: "1"
+      compact:
+        description: "すべての変換を --compact で行う"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -45,6 +50,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       LC_TLE_FACTOR: ${{ inputs.tle_factor }}
+      LC_COMPACT: ${{ inputs.compact }}
       LC_SUMMARY: ${{ github.workspace }}/build/lc/summary-${{ matrix.id }}.json
     steps:
       - uses: actions/checkout@v6
