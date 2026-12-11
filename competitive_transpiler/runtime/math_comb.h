@@ -9,6 +9,7 @@
 #include "bigint.h"
 #include "int_promote.h"
 #endif
+#include "bigint_numtheory.h"
 
 namespace pyrt {
 

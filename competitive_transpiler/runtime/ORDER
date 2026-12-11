@@ -3,7 +3,7 @@ bigint optional notriggers=BigInt,KARATSUBA_THRESHOLD,Mag
 int_promote optional notriggers=IAdd,ISub,IMul,INeg,IShl,IShr,FloorDiv,Mod,IntPow,Abs,ToStr,RangeNext,RangeContinues,CheckRangeStep,FloorDivK,ModK,BitAt,TrueDiv
 int_promote_div optional triggers=FloorDiv,Mod,FloorDivK,ModK,TrueDiv
 bigint_pow optional triggers=IntPow,PowMod
-bigint_numtheory optional triggers=GcdOf,Gcd,ISqrt,BitAt
+bigint_numtheory optional triggers=GcdOf,Gcd,ISqrt,BitAt,LcmOf
 containers
 list
 dict optional triggers=Dict,MakeDict

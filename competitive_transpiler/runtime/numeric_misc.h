@@ -13,6 +13,7 @@
 #include "int_promote.h"
 #endif
 #include "int_promote_div.h"
+#include "bigint_pow.h"
 
 namespace pyrt {
 
