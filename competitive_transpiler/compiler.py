@@ -51,7 +51,7 @@ def compile_source(src: str, filename: str = "<source>", diag: Diagnostics | Non
     except ValueError as e:  # type inference could not determine the expression type (not convertible to C++)
         raise CompileError(f"an expression has no type: {e}") from e
 
-    header = provenance.header(int_overflow, bounds_check, include_source)
+    header = provenance.header(int_overflow, bounds_check, include_source, compact)
     return header + (source_comment(src) if include_source else "\n") + cpp
 
 
