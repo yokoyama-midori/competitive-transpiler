@@ -9,6 +9,7 @@ from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER,
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
 from .golf import golf_text
+from .symbols import SymbolTable
 from .stdlib import OS_GETENV, COPYFUNCS, CTORS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .scopes import bound_names
@@ -142,11 +143,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.break_flags: list[str | None] = []  # per outer loop, the variable recording break (None without else)
         self.tmp = 0
         self.expr_overrides: dict[int, str] = {}
+        self.symbols = SymbolTable()
 
     # ------------------------------------------------------------ helpers
     def new_tmp(self, prefix: str = "t") -> str:
         self.tmp += 1
-        return f"_py_{prefix}{self.tmp}"
+        readable = f"_py_{prefix}{self.tmp}"
+        return self.symbols.ref(("tmp", readable), readable)
 
     def type_of(self, e: ast.expr) -> Type:
         t = self.inf.expr_types.get(id(e))
@@ -173,8 +176,27 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             "(behavior is unchanged unless elements are added)", getattr(node, "lineno", None))
         return d
 
+    # Owned-name references for compact rendering (see symbols.py). Each
+    # helper returns a sentinel; normal output swaps sentinels back to the
+    # readable spelling recorded at the site. Only code positions may use
+    # these; string literals keep the plain readable spelling.
+    def cref(self, name: str) -> str:
+        return self.symbols.ref(("class", name), name)
+
+    def mname(self, fi: FuncInfo) -> str:
+        return self.symbols.ref(("method", id(fi)), fi.cname)  # type: ignore[arg-type]
+
+    def cv_ref(self, class_name: str, attr: str) -> str:
+        return self.symbols.ref(("classvar", class_name, attr), f"cv_{attr}")
+
+    def factory_ref(self, name: str) -> str:
+        return self.symbols.ref(("factory", name), f"{name}_new")
+
+    def ctype_of(self, t: Type) -> str:
+        return ctype(t, self.cref)
+
     def ct(self, t: Type, node: ast.AST | None = None, what: str = "") -> str:
-        return ctype(self.fill(t, node, what))
+        return self.ctype_of(self.fill(t, node, what))
 
     # ------------------------------------------------------------ global constants
     CONST_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod, ast.Pow, ast.LShift, ast.RShift)
@@ -459,8 +481,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cname(self, v: Var) -> str:
         if v.cname in self.inf.classes:  # variable with the same name as a class: rename so it does not hide the type name (std::shared_ptr<Class>)
-            return v.cname + "_"
-        return mangle(v.cname)
+            return self.symbols.ref(("var", id(v)), v.cname + "_")
+        if "::" in v.cname:  # class variable Class::cv_name: both segments are owned
+            qual, seg = v.cname.rsplit("::", 1)
+            if seg.startswith("cv_"):
+                return self.cref(qual) + "::" + self.cv_ref(qual, seg[3:])
+            return self.cref(qual) + "::" + self.symbols.ref(("var", id(v)), seg)
+        return self.symbols.ref(("var", id(v)), mangle(v.cname))
 
     def lookup(self, node: ast.Name, store: bool = False) -> Var:
         """The variable a Name node refers to (variable splitting may make the same name differ by position)."""
@@ -619,20 +646,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off"}
         rt = runtime_text(names, known_macros)
         code = code.replace(RUNTIME_PLACEHOLDER, rt, 1)
-        return golf_text(code) if self.compact else code
+        return golf_text(code) if self.compact else self.symbols.render_plain(code)
 
     def fcname(self, fi: FuncInfo) -> str:
         """The C++ name of a function. A nested function is a variable (std::function) in the enclosing function, so use a unique name."""
         if fi.cname is not None:
-            return fi.cname  # method
+            return self.mname(fi)  # method
         if fi.target_var is not None:
             return self.cname(fi.target_var)
         rep = fi.group[0] if fi.group else fi
         if rep.parent is None and not fi.group:
-            return mangle(fi.name)
+            return self.symbols.ref(("func", fi.name), mangle(fi.name))
         if id(rep) not in self.nested_names:
             self.nested_names[id(rep)] = f"{mangle(fi.name)}_fn{len(self.nested_names) + 1}"
-        return self.nested_names[id(rep)]
+        return self.symbols.ref(("funcnest", id(rep)), self.nested_names[id(rep)])
 
     def ret_ctype(self, fi: FuncInfo) -> str:
         return "void" if fi.ret == NONE else self.ct(fi.ret, fi.node, f": return value of {fi.name}")
@@ -1077,12 +1104,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if name in ci.methods:
                 fi = ci.methods[name]
                 n = max(fi.n_pos - 1, 0)
-                return f"{fi.cname}({obj}{', ' if n and args else ''}{', '.join(args[:n])})"
+                return f"{self.mname(fi)}({obj}{', ' if n and args else ''}{', '.join(args[:n])})"
             if name in ci.fields:
                 var = ci.fields[name]
                 params = var.ty.params if isinstance(var.ty, TFunc) else None
                 n = len(args) if params is None else min(len(params), len(args))
-                return f"{obj}->{name}({', '.join(args[:n])})"
+                return f"{obj}->{self.field_name(name)}({', '.join(args[:n])})"
             return None
 
         read = member("read", ["n.value_or(-1)"])
@@ -1558,9 +1585,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 bind = "const auto&" if later is not None and self.keeps_binding(a, later) else "auto"
                 em.emit(f"{bind} {n} = {self.iter_source(a, iter_scope)};")
             k = self.new_tmp("k")
+            limit = self.new_tmp("zip_len")
             lens = ", ".join(f"rt::Len({n})" for n in names)
-            em.emit(f"int64_t {k}_n = rt::Min({lens});")
-            em.emit(f"for (int64_t {k} = 0; {k} < {k}_n; ++{k}) {{")
+            em.emit(f"int64_t {limit} = rt::Min({lens});")
+            em.emit(f"for (int64_t {k} = 0; {k} < {limit}; ++{k}) {{")
             em.level += 1
             elems = ", ".join(f"rt::At({n}, {k})" for n in names)
             vt = self.zip_elem_type(it)
@@ -1898,15 +1926,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     BUILTIN_TYPE_NAMES = {INT: "int", FLOAT: "float", STR: "str", BOOL: "bool", BYTES: "bytes", NONE: "NoneType", TRange(): "range"}
 
-    @staticmethod
-    def native_func_value(path: str | None) -> str | None:
+    def native_func_value(self, path: str | None) -> str | None:
         spec = LIBS.funcs.get(path or "")
         if spec is None or spec.callable_type is None:
             return None
         ft = spec.callable_type
         names = {param.name: f"arg{i}" if i < len(ft.params or ()) else param.default
                  for i, param in enumerate(spec.params)}
-        args = ", ".join(f"{ctype(ty)} arg{i}" for i, ty in enumerate(ft.params or ()))
+        args = ", ".join(f"{self.ctype_of(ty)} arg{i}" for i, ty in enumerate(ft.params or ()))
         result = spec.cpp.format_map(names)
         receiver = STDIO_METHOD_RECEIVERS.get(path or "")
         capture = ""
@@ -1914,7 +1941,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             attr = spec.path.rsplit(".", 1)[-1]
             capture = f'stream = rt::BindTextStream({receiver}, "{attr}")'
             result = result.replace(receiver, "stream", 1)
-        return f"{ctype(ft)}([{capture}]({args}) {{ return {result}; }})"
+        return f"{self.ctype_of(ft)}([{capture}]({args}) {{ return {result}; }})"
 
     def class_ref_value(self, code: str, ty: Type, node: ast.AST) -> str:
         if isinstance(ty, TOpt):
@@ -1972,7 +1999,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return self.class_ref_value(self.cg(e.value), self.type_of(e.value), e)
         if e.attr == "__next__" and isinstance(self.type_v(e.value), TIter):
             iterator = self.recv_code(e)
-            return f"{ctype(self.type_of(e))}([iterator = {iterator}]() {{ return rt::Next(iterator); }})"
+            return f"{self.ctype_of(self.type_of(e))}([iterator = {iterator}]() {{ return rt::Next(iterator); }})"
         code = self.cg_class_attr(e)
         if code is not None:
             return code
@@ -2811,7 +2838,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         bound = self.inf.bound[id(e)]
         codes = [self.cg(a, p.ty) for a, p in zip(bound, fi.params[1:])]
         me = self.cname(self.cur_func.params[0])  # type: ignore[union-attr]
-        return self.ordered(list(bound), codes, lambda c: f"{fi.cname}({', '.join([me] + c)})")
+        return self.ordered(list(bound), codes, lambda c: f"{self.mname(fi)}({', '.join([me] + c)})")
 
     def exception_code(self, name: str, args: list[ast.expr]) -> str:
         """An expression creating a built-in exception value (rt::PyException)."""
@@ -2858,7 +2885,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if h.name:
                     v = self.scope.lookup(h.name)
                     if isinstance(v.ty, TClass):  # user-defined exception: extract the thrown object
-                        em.emit(f"{self.cname(v)} = std::static_pointer_cast<{v.ty.name}>({ex}.object);")
+                        em.emit(f"{self.cname(v)} = std::static_pointer_cast<{self.cref(v.ty.name)}>({ex}.object);")
                     else:
                         em.emit(f"{self.cname(v)} = {ex};")
                 self.in_handler += 1
@@ -2993,10 +3020,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if (isinstance(e, ast.Name) and e.id in unary and len(ft.params) != 1
                 and self.inf.var_of(e, self.scope) is None and self.inf.func_of(e.id, self.scope) is None):
             result = "void" if ft.ret == NONE else self.ct(ft.ret, e)
-            return (f"{ctype(ft)}([](const auto&...) -> {result} {{ "
+            return (f"{self.ctype_of(ft)}([](const auto&...) -> {result} {{ "
                     f"rt::Fatal(\"TypeError\", \"{e.id}() called with wrong number of arguments\"); }})")
         capture = "=" if getattr(e, "_py_escape", False) else "&"
-        return f"{ctype(ft)}({self.callable_code(e, len(ft.params), capture=capture, ret_type=ret)})"  # type: ignore[union-attr]
+        return f"{self.ctype_of(ft)}({self.callable_code(e, len(ft.params), capture=capture, ret_type=ret)})"  # type: ignore[union-attr]
 
     def cg_Lambda(self, e: ast.Lambda, expected) -> str:
         return self.func_value_code(e, expected)
@@ -3120,7 +3147,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 value = f"[{capture}]() {{ {body}; }}"
             else:
                 value = f"[{capture}]() {{ return {body}; }}"
-        return f"rt::RegisterExitHandler({ctype(self.type_of(e))}({value}))"
+        return f"rt::RegisterExitHandler({self.ctype_of(self.type_of(e))}({value}))"
 
     def cg_native(self, path: str, e: ast.Call, expected: Type | None = None) -> str:
         if path == "atexit.register":
@@ -3435,7 +3462,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         elif not exact and is_subclass(arm.name, ref.name):
                             matches.append(f"({obj} != nullptr)")
                         elif not exact and is_subclass(ref.name, arm.name):
-                            matches.append(f"(std::dynamic_pointer_cast<{ref.name}>({obj}) != nullptr)")
+                            matches.append(f"(std::dynamic_pointer_cast<{self.cref(ref.name)}>({obj}) != nullptr)")
                     condition = " || ".join(matches) or "false"
                 elif result is None and isinstance(arm, TIter):
                     obj = f"std::get<{i}>({value}.v)"
@@ -3470,7 +3497,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if is_subclass(st.name, c.name):  # isinstance against a base is true when the value is non-null
                     checks.append("(x_ != nullptr)")
                 elif is_subclass(c.name, st.name):  # whether it is a derived class is decided by the runtime type
-                    checks.append(f"(std::dynamic_pointer_cast<{c.name}>(x_) != nullptr)")
+                    checks.append(f"(std::dynamic_pointer_cast<{self.cref(c.name)}>(x_) != nullptr)")
                 continue
             name = ref
             if isinstance(st, TUnion):
@@ -3696,7 +3723,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 acc = self.ct(self.type_of(e), e, ": sum value")
                 return (f"rt::SumStart<{acc}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))}, "
                         f"({acc})({cgv(start, self.type_of(e))}))")
-            return f"rt::Sum<{ctype(self.type_of(e))}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
+            return f"rt::Sum<{self.ctype_of(self.type_of(e))}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "sorted":
             src = a[0]
             code = self.as_list_code(cgv(src), self.type_v(src))

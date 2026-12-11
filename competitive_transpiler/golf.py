@@ -1,17 +1,26 @@
-"""Minify generated C++ (--compact): strip comments and whitespace, shorten
-keywords with macros, and rename identifiers.
+"""Compact C++ output: shorten owned symbols, minimize whitespace, and
+macro-compress repeated token patterns.
 
-The input is code produced by this transpiler (bundled runtime included), a
-restricted subset of C++: string literals never span lines, there are no raw
-strings or digraphs, and identifiers are ASCII. A small scanner is therefore
-enough. Renaming replaces whole identifier tokens by spelling using an
-injective map, so every declaration and use stays consistent without scope
-analysis; names owned by the standard library or system macros are left alone.
+Ownership comes from the generator, not from guessing declarations. The code
+generator marks every owned name with a SymbolTable sentinel (see
+symbols.py); the scanner turns those into symbol-reference tokens. Plain
+identifiers -- runtime names, standard-library and system names -- are never
+renamed as symbols: their external spellings stay intact, which keeps a
+generated member that happens to share a spelling with an external member
+(such as a user attribute ``tv_sec`` next to ``timespec.tv_sec``) safe.
+
+Pipeline: scan to tokens, assign short names to owned symbols (the safe
+baseline), greedily macroize repeated token patterns accepting only merges
+whose exact rendered byte delta is positive, inline macros that later
+placements made unprofitable, reallocate alias names by actual reference
+counts, and keep the smallest rendered candidate (never larger than the
+baseline). Token emission inserts a space exactly when concatenating two
+rendered spellings would re-lex to different tokens, so literal and
+identifier boundaries (including inside macro bodies) are preserved.
 """
 
 from __future__ import annotations
 
-import functools
 import heapq
 import re
 from collections import Counter
@@ -32,157 +41,297 @@ unsigned using virtual void volatile wchar_t while xor xor_eq
 MACRO_TYPES = ("int64_t", "uint64_t", "int32_t", "uint32_t", "int16_t", "uint16_t",
                "int8_t", "uint8_t", "size_t", "ssize_t", "ptrdiff_t")
 
-# Identifier spellings that must never be renamed by the spelling map
-# (INT64_C is rewritten by pattern instead; main is the entry point).
-NEVER_RENAME = {"main", "INT64_C", "stdin", "stdout", "stderr"}
-
-# C/POSIX library names called unqualified in the runtime (their declarations
-# live in system headers, so renaming a use would break the reference).
-POSIX_NAMES = frozenset("""
-abs access acos asin atan atan2 ceil cos cosh exp fabs floor fmod frexp getcontext
-getcwd getenv ioctl isatty ldexp log log10 makecontext mmap modf munmap open pipe pow
-read remove rename rmdir setenv signal sin sinh sqrt stat swapcontext tan tanh trunc
-unlink unsetenv write close fileno fstat lseek dup dup2 fork execv execve execl waitpid
-getpid usleep fseek ftell rewind fread fwrite fflush fprintf snprintf malloc calloc
-realloc free abort atexit rand srand div labs atof atol atoi strtod strtol strtoul
-strtoll strtoull puts feof ferror clearerr isnan isinf isfinite ilogb erf erfc tgamma lgamma
-sigset_t stack_t mode_t off_t pid_t time_t clock_t ucontext_t environ optind optarg opterr optopt
-j0 j1 y0 y1
-""".split())
-
-# Member names of standard-library types. Renaming these spellings would break
-# calls on std objects (e.g. push_back on std::vector), so they stay as they are
-# even where our own types use the same member name.
-STD_MEMBERS = frozenset("""
-append assign at back begin capacity cbegin cend clear compare contains copy count
-c_str data emplace emplace_back emplace_front empty end equal_range erase find find_first_not_of
-find_first_of find_last_not_of find_last_of first front get get_deleter has_value holds_alternative
-index insert key_eq length lower_bound mapped_type max_size not_eof off_type pop_back pop_front
-pos_type ptr ec push_back push_front rbegin release rend replace reserve reset second
-shrink_to_fit size starts_with ends_with state_type substr swap to_int_type int_type
-upper_bound value value_or valueless_by_exception visit eof generate seed discard param
-param_type result_type pointer reference const_reference difference_type iterator_category
-first_argument second_argument allocate deallocate construct destroy address min max eq lt
-test flip all any none set to_ulong to_ullong to_string _Find_first _Find_next
-""".split())
+# Single tokens eligible for one-token macros during compression planning.
+_ONE_TOKEN_WORDS = KEYWORDS | frozenset(MACRO_TYPES) | {"std"}
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_NUMBER_RE = re.compile(r"(?:0[xX][0-9a-fA-F']+|0[bB][01']+|0[oO][0-7']+"
-                        r"|\.[0-9][0-9']*(?:[eEpP][+-]?[0-9']*)?"
-                        r"|[0-9][0-9']*(?:\.[0-9']*)?(?:[eEpP][+-]?[0-9']*)?)[A-Za-z_]*")
-Tok = tuple[str, str]  # (kind, text); kinds: ident, number, string, punct, preproc
+# Preprocessing-number: a digit (or .digit) followed by digits, letters,
+# underscores, dots and digit separators, with an exponent sign permitted
+# after e/E/p/P. Covering the full pp-number grammar matters: splitting a
+# hex float such as 0x1.8p3 into pieces would let macro replacement change
+# its meaning.
+_NUMBER_RE = re.compile(r"(?:[0-9]|\.[0-9])(?:[eEpP][+-]|[0-9A-Za-z_.]|'[0-9A-Za-z_])*")
+_STRING_RE = re.compile(r'(?:u8|L|u|U)?"(?:\\.|[^"\\\n])*"')
+_CHAR_RE = re.compile(r"(?:u8|L|u|U)?'(?:\\.|[^'\\\n])+'")
+_RAW_RE = re.compile(r'(?:u8|L|u|U)?R"([^()\\\s]{0,16})\((.*?)\)\1"', re.S)
+_PUNCT_RE = re.compile(r"<<=|>>=|<=>|->\*|\.\.\.|::|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\|"
+                       r"|\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\*|[{}()\[\]<>+\-*/%&|^!~=?:;,.#]")
+_SENTINEL_RE = re.compile(r"\x01S([0-9]+)\x02([^\x03]*)\x03")
+
+# Token: (kind, key). Kinds: sym (key is a symbol id), ident, keyword, number,
+# string, char, punct (key is the spelling), directive (key is the whole
+# line), macro (key is a macro id; only inside the planner).
+Tok = tuple[str, object]
 
 
-def _splice(code: str) -> str:
-    """Translation phase 2: remove backslash-newline pairs everywhere."""
-    return code.replace("\\\r\n", "").replace("\\\n", "")
-
-
-_TOKEN_RE = re.compile(
-    r"(?P<preproc>^[ \t]*\#[^\n]*)"
-    r"|(?P<comment>//[^\n]*|/\*.*?\*/)"
-    rf"|(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
-    rf"|(?P<number>{_NUMBER_RE.pattern})"
-    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
-    r"|(?P<punct><<=|>>=|<=>|->\*|\.\.\.|::|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\*|[^\sA-Za-z0-9_])"
-    r"|(?P<ws>\s+)",
-    re.M | re.S,
-)
-
-
-def _tokenize(code: str) -> list[Tok]:
-    code = _splice(code)
+def _scan(code: str) -> tuple[list[Tok], dict[int, str]]:
+    """Tokenize the generated C++ subset. Anything outside the subset is an
+    error rather than being silently dropped."""
+    code = code.replace("\\\r\n", "").replace("\\\n", "")  # translation phase 2
     toks: list[Tok] = []
-    for m in _TOKEN_RE.finditer(code):
-        kind = m.lastgroup
-        if kind == "ws" or kind == "comment":
+    sym_readable: dict[int, str] = {}
+    i, n = 0, len(code)
+    line_start = True
+    while i < n:
+        c = code[i]
+        if c in " \t\r":
+            i += 1
             continue
-        text = m.group()
-        toks.append(("preproc", text.strip()) if kind == "preproc" else (kind, text))
-    return toks
+        if c == "\n":
+            line_start = True
+            i += 1
+            continue
+        m = _SENTINEL_RE.match(code, i)
+        if m:
+            sid = int(m.group(1))
+            sym_readable.setdefault(sid, m.group(2))
+            toks.append(("sym", sid))
+            i = m.end()
+            line_start = False
+            continue
+        if code.startswith("//", i):
+            j = code.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if code.startswith("/*", i):
+            j = code.find("*/", i + 2)
+            if j < 0:
+                raise ValueError("unterminated block comment in generated C++")
+            line_start = line_start or "\n" in code[i:j]
+            i = j + 2
+            continue
+        if c == "#" and line_start:
+            j = code.find("\n", i)
+            if j < 0:
+                j = n
+            if "\x01" in code[i:j]:
+                raise ValueError("owned symbol references in directives are unsupported")
+            toks.append(("directive", code[i:j].strip()))
+            i = j
+            line_start = False
+            continue
+        m = _RAW_RE.match(code, i) or _STRING_RE.match(code, i)
+        if m:
+            if "\x01" in m.group():
+                raise ValueError("owned symbol references in literals are unsupported")
+            text = m.group()
+            suffix = _IDENT_RE.match(code, m.end())
+            if suffix:  # user-defined-literal suffix belongs to the token
+                text += suffix.group()
+                i = suffix.end()
+            else:
+                i = m.end()
+            toks.append(("string", text))
+            line_start = False
+            continue
+        if c.isdigit() or (c == "." and i + 1 < n and code[i + 1].isdigit()):
+            m = _NUMBER_RE.match(code, i)
+            if m:
+                toks.append(("number", m.group()))
+                i = m.end()
+                line_start = False
+                continue
+        m = _CHAR_RE.match(code, i)
+        if m:
+            if "\x01" in m.group():
+                raise ValueError("owned symbol references in literals are unsupported")
+            text = m.group()
+            suffix = _IDENT_RE.match(code, m.end())
+            if suffix:
+                text += suffix.group()
+                i = suffix.end()
+            else:
+                i = m.end()
+            toks.append(("char", text))
+            line_start = False
+            continue
+        m = _IDENT_RE.match(code, i)
+        if m:
+            text = m.group()
+            toks.append(("keyword" if text in KEYWORDS else "ident", text))
+            i = m.end()
+            line_start = False
+            continue
+        m = _PUNCT_RE.match(code, i)
+        if m:
+            toks.append(("punct", m.group()))
+            i = m.end()
+            line_start = False
+            continue
+        raise ValueError(f"unsupported character {c!r} in generated C++ at offset {i}")
+    # INT64_C(x) becomes a functional cast through int64_t: the macro call
+    # expands to a long-long literal, whose overloads are ambiguous in
+    # promote mode, and the type name shortens further as a one-token macro.
+    out: list[Tok] = []
+    for idx, tok in enumerate(toks):
+        if tok == ("ident", "INT64_C") and idx + 1 < len(toks) and toks[idx + 1] == ("punct", "("):
+            out.append(("ident", "int64_t"))
+        else:
+            out.append(tok)
+    return out, sym_readable
 
 
-def _int64c(toks: list[Tok]) -> list[Tok]:
-    """Rewrite the INT64_C macro name to the type name int64_t (the macro
-    expansion that follows shortens it further, and a functional cast avoids
-    the long-long literal overload ambiguity in promote mode)."""
-    return [("ident", "int64_t") if tok == ("ident", "INT64_C") else tok for tok in toks]
+_DEFINE_FUNC_RE = re.compile(r"#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\(")
+_ALL_CAPS_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 
 
-def _attribute_spellings(toks: list[Tok]) -> set[str]:
-    """Identifier spellings inside attribute specifiers (__attribute__((...))
-    and [[...]]). Attribute names are contextual identifiers with external
-    meaning (target, always_inline, noreturn, ...), so they are never renamed."""
-    out: set[str] = set()
+def _frozen_spans(toks: list[Tok]) -> set[int]:
+    """Indices excluded from macro compression: __attribute__((...)) and
+    [[...]] spans (contextual spellings), and whole function-like macro
+    calls. Macro arguments are delimited by parentheses and commas before
+    expansion, so hiding those delimiters inside an alias would change the
+    call; the name through its balanced closing parenthesis stays frozen.
+    Defined function-like macros are frozen by name, and ALL_CAPS calls are
+    frozen conservatively as likely external macros (S_ISREG and kin)."""
+    macro_names = {m.group(1) for tok in toks if tok[0] == "directive"
+                   for m in [_DEFINE_FUNC_RE.match(str(tok[1]).lstrip())] if m}
+    frozen: set[int] = set()
     i = 0
     while i < len(toks):
-        if toks[i][1] == "__attribute__" and i + 2 < len(toks) and toks[i + 1][1] == "(" and toks[i + 2][1] == "(":
-            depth = 0
-            j = i + 1
+        if toks[i][0] == "ident" and i + 1 < len(toks) and toks[i + 1] == ("punct", "(") \
+                and (str(toks[i][1]) in macro_names or _ALL_CAPS_RE.fullmatch(str(toks[i][1]))):
+            depth, j = 0, i + 1
             while j < len(toks):
-                if toks[j][1] == "(":
+                if toks[j] == ("punct", "("):
                     depth += 1
-                elif toks[j][1] == ")":
+                elif toks[j] == ("punct", ")"):
                     depth -= 1
                     if depth == 0:
                         break
-                elif toks[j][0] == "ident":
-                    out.add(toks[j][1])
                 j += 1
-            i = j
-        elif toks[i][1] == "[" and i + 1 < len(toks) and toks[i + 1][1] == "[":
-            depth = 0
-            j = i
+            frozen.update(range(i, min(j + 1, len(toks))))
+            i = j + 1
+            continue
+        if toks[i] == ("ident", "__attribute__") and i + 2 < len(toks) \
+                and toks[i + 1] == ("punct", "(") and toks[i + 2] == ("punct", "("):
+            depth, j = 0, i + 1
             while j < len(toks):
-                if toks[j][1] == "[":
+                if toks[j] == ("punct", "("):
                     depth += 1
-                elif toks[j][1] == "]":
+                elif toks[j] == ("punct", ")"):
                     depth -= 1
                     if depth == 0:
                         break
-                elif toks[j][0] == "ident":
-                    out.add(toks[j][1])
                 j += 1
-            i = j
+            frozen.update(range(i + 1, min(j + 1, len(toks))))
+            i = j + 1
+            continue
+        if toks[i] == ("punct", "[") and i + 1 < len(toks) and toks[i + 1] == ("punct", "["):
+            depth, j = 0, i
+            while j < len(toks):
+                if toks[j] == ("punct", "["):
+                    depth += 1
+                elif toks[j] == ("punct", "]"):
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            frozen.update(range(i, min(j + 1, len(toks))))
+            i = j + 1
+            continue
         i += 1
+    return frozen
+
+
+# --- emission spacing ------------------------------------------------------
+# A space is required iff concatenating the two rendered spellings re-lexes
+# to something other than the same two tokens. The fragment scanner models
+# literal suffixes (a string directly followed by identifier characters is
+# one user-defined-literal token), encoding prefixes, and comment formation.
+
+_FRAG_STRING_RE = re.compile(r'(?:u8|L|u|U)?"(?:\\.|[^"\\\n])*"[A-Za-z_][A-Za-z0-9_]*')
+_FRAG_CHAR_RE = re.compile(r"(?:u8|L|u|U)?'(?:\\.|[^'\\\n])+'[A-Za-z_][A-Za-z0-9_]*")
+_FRAG_RAW_RE = re.compile(r'(?:u8|L|u|U)?R"([^()\\\s]{0,16})\((.*?)\)\1"[A-Za-z_][A-Za-z0-9_]*', re.S)
+
+
+def _fragment_spellings(s: str) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        if s.startswith("//", i) or s.startswith("/*", i):
+            return ["\x00comment"]
+        m = _FRAG_RAW_RE.match(s, i) or _RAW_RE.match(s, i) or _FRAG_STRING_RE.match(s, i) or _FRAG_CHAR_RE.match(s, i) \
+            or _STRING_RE.match(s, i) or _CHAR_RE.match(s, i) \
+            or _NUMBER_RE.match(s, i) or _IDENT_RE.match(s, i) or _PUNCT_RE.match(s, i)
+        if not m:
+            return [s]
+        out.append(m.group())
+        i = m.end()
     return out
 
 
-def _std_members(toks: list[Tok]) -> set[str]:
-    """Spellings used as members of std:: (never renamed)."""
-    return {toks[k][1] for k in range(1, len(toks))
-            if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and _qualifier_root(toks, k - 1) == "std"}
+def _needs_space(a: str, b: str, cache: dict[tuple[str, str], bool]) -> bool:
+    key = (a, b)
+    hit = cache.get(key)
+    if hit is None:
+        hit = _fragment_spellings(a + b) != [a, b]
+        cache[key] = hit
+    return hit
 
 
-def _qualifier_root(toks: list[Tok], colons: int) -> str | None:
-    """The root spelling of a qualified name whose `::` is at index `colons`:
-    walk back over template arguments and earlier qualifiers (a::b<T>::c -> a)."""
-    pos = colons - 1
-    while pos >= 0:
-        kind, text = toks[pos]
-        if text in (">", ">>", ">>="):
-            depth = 2 if text.startswith(">>") else 1
-            pos -= 1
-            while pos >= 0 and depth:
-                t = toks[pos][1]
-                if t in (">", ">>", ">>="):
-                    depth += 2 if t.startswith(">>") else 1
-                elif t == "<":
-                    depth -= 1
-                pos -= 1
-            if pos < 0:
-                return None
+def _spelling(tok: Tok, sym_names: dict[int, str], macro_names: dict[int, str]) -> str:
+    kind, key = tok
+    if kind == "sym":
+        return sym_names[key]  # type: ignore[index]
+    if kind == "macro":
+        return macro_names[key]  # type: ignore[index]
+    return key  # type: ignore[return-value]
+
+
+def _render_inline(body: list[Tok], sym_names: dict[int, str], macro_names: dict[int, str],
+                   cache: dict[tuple[str, str], bool]) -> str:
+    s = ""
+    prev: str | None = None
+    for tok in body:
+        sp = _spelling(tok, sym_names, macro_names)
+        if prev is not None and _needs_space(prev, sp, cache):
+            s += " "
+        s += sp
+        prev = sp
+    return s
+
+
+def _render(toks: list[Tok], sym_names: dict[int, str], macro_names: dict[int, str],
+            defs: list[tuple[int, list[Tok]]], cache: dict[tuple[str, str], bool]) -> str:
+    out: list[str] = []
+    defs_text = "".join(f"#define {macro_names[mid]} "
+                        f"{_render_inline(body, sym_names, macro_names, cache)}\n"
+                        for mid, body in defs)
+    inserted = not defs
+    depth = 0
+    prev: str | None = None
+    for tok in toks:
+        if tok[0] == "directive":
+            if out and not out[-1].endswith("\n"):
+                out.append("\n")
+            out.append(str(tok[1]) + "\n")
+            text = str(tok[1]).lstrip()
+            if text.startswith(("#if", "#ifdef", "#ifndef")):
+                depth += 1
+            elif text.startswith("#endif"):
+                depth = max(0, depth - 1)
+            prev = None
             continue
-        if kind == "ident":
-            if pos >= 2 and toks[pos - 1] == ("punct", "::"):
-                pos -= 2
-                continue
-            return text
-        return None
-    return None
+        if not inserted and depth == 0:
+            # Definitions go after the leading #include directives so system
+            # headers are parsed before the aliases take effect.
+            out.append(defs_text)
+            inserted = True
+            prev = None
+        sp = _spelling(tok, sym_names, macro_names)
+        if prev is not None and _needs_space(prev, sp, cache):
+            out.append(" ")
+        out.append(sp)
+        prev = sp
+    if not inserted:
+        out.append(defs_text)
+    text = "".join(out)
+    return text if text.endswith("\n") or not text else text + "\n"
 
 
-_FIRST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+# --- alias name pool ---------------------------------------------------------
+
+_FIRST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _REST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
 
@@ -195,362 +344,575 @@ def _name_pool():
 
 
 class _Pool:
-    """Short names in increasing length order, skipping unusable spellings."""
+    """Short names in increasing length order, skipping excluded spellings."""
 
-    def __init__(self, spellings: set[str], excluded: set[str]) -> None:
+    def __init__(self, excluded: set[str]) -> None:
         self._gen = (name for name in _name_pool()
-                     if name not in spellings and name not in KEYWORDS and name not in excluded)
+                     if name not in excluded and name not in KEYWORDS and "__" not in name)
         self._buffer: list[str] = []
         self._index = 0
-        self._peeked_len: int | None = None
 
     def _ensure(self, index: int) -> None:
         while len(self._buffer) <= index:
             self._buffer.append(next(self._gen))
 
+    def peek_name(self) -> str:
+        self._ensure(self._index)
+        return self._buffer[self._index]
+
     def fresh(self) -> str:
         self._ensure(self._index)
         name = self._buffer[self._index]
         self._index += 1
-        self._peeked_len = None
         return name
 
-    def peek_len(self) -> int:
-        if self._peeked_len is None:
-            self._ensure(self._index)
-            self._peeked_len = len(self._buffer[self._index])
-        return self._peeked_len
 
+# --- macro planner -----------------------------------------------------------
 
-def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
-    """Stage 1 renames declared/qualified identifiers. Stage 2 macroizes
-    single tokens (keywords, std, standard-library names) and then repeated
-    token patterns (see _mine_macros), each chosen by estimated byte saving.
-    Returns the prefix lines and the transformed token stream."""
-    freq = Counter(text for kind, text in toks if kind == "ident")
-    spellings = set(freq)
-    # Identifiers inside preprocessor lines are not renamed, but fresh short
-    # names must not collide with them either (macro expansion would hit them).
-    for kind, text in toks:
-        if kind == "preproc":
-            spellings.update(_IDENT_RE.findall(text))
-    std_members = _std_members(toks)
-    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES) | _attribute_spellings(toks)
-    declared = _declared(toks)
-    # Spellings qualified by anything other than our own namespaces or a type
-    # declared in this TU (global ::close, std::char_traits<...>::eof, ...)
-    # belong to external declarations and are never renamed.
-    for k in range(1, len(toks)):
-        if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::"):
-            qual = _qualifier_root(toks, k - 1)
-            if qual not in ("rt", "pyrt", "user", "std") and qual not in declared:
-                excluded.add(toks[k][1])
-    pool = _Pool(spellings, excluded)
-    rename: dict[str, str] = {}
-    # Stage 1: identifier renames. Undeclared spellings are system names
-    # (getcontext, ucontext_t, ...) and stay untouched.
-    qualified: set[str] = set()
-    for k in range(2, len(toks)):
-        if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and toks[k - 2][1] in ("rt", "pyrt", "user"):
-            qualified.add(toks[k][1])
-            qualified.add(toks[k - 2][1])
-    candidates = [w for w in spellings
-                  if w not in KEYWORDS and w not in excluded and w not in rename and len(w) >= 2
-                  and (w in qualified or w in declared or re.fullmatch(r"_py_[A-Za-z]+[0-9]+", w))
-                  and not w.startswith("__")  # reserved names: __attribute__, __builtin_*, ...
-                  and not re.fullmatch(r"st_[a-z]+", w)  # struct stat field names (st_size, ...)
-                  and not re.fullmatch(r"[A-Z][A-Z0-9_]*", w)]  # screaming-snake names are macros
-    candidates.sort(key=lambda w: (-freq[w] * len(w), w))
-    for word in candidates:
-        short = pool.fresh()
-        if freq[word] * (len(word) - len(short)) > 0:
-            rename[word] = short
-    toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
-    # Stage 2: unified greedy macro selection. One-token candidates
-    # (keywords, std, standard-library names) and repeated token pairs
-    # compete by estimated byte saving in _mine_macros.
-    macro_words = KEYWORDS | set(MACRO_TYPES) | std_members | STD_MEMBERS | {"std"}
-    prefix = _mine_macros(toks, pool, macro_words)
-    return prefix, toks
+def _plan(toks: list[Tok], frozen: set[int], sym_names: dict[int, str], pool: _Pool,
+          cache: dict[tuple[str, str], bool]) -> tuple[list[Tok], list[tuple[int, list[Tok]]], dict[int, str]]:
+    """Hierarchical pair compression with exact acceptance.
 
-
-def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]:
-    """Greedily macroize by byte saving: single tokens from one_words and
-    repeated adjacent pairs (byte-weighted Re-Pair) compete in one heap.
-    Each pick is validated by its exact delta (boundary spacing included)
-    before committing. Pair bodies may reference earlier aliases, so patterns
-    grow hierarchically without a length cap. `toks` is rewritten in place."""
-    import heapq
-    from itertools import count
-
+    Candidates are ranked by estimate, but a merge is committed only when
+    simulating its actual non-overlapping replacement (boundary spacing and
+    the definition line included) shrinks the rendered output. Macro bodies
+    may reference earlier macros, forming longer patterns hierarchically; the
+    dependency graph is acyclic by construction. A cleanup pass then inlines
+    any macro whose removal (now that later merges absorbed its uses) exact-
+    renders smaller. Directives are barriers: no replacement crosses them.
+    """
     n = len(toks)
     if n < 2:
-        return []
-    kind = [k for k, _ in toks]
-    text = [t for _, t in toks]
+        return toks, [], {}
+    kind = [t[0] for t in toks]
+    key: list[object] = [t[1] for t in toks]
     prv = [i - 1 for i in range(n)]
     nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
     alive = bytearray(b"\x01" * n)
+    frozen_arr = bytearray(n)
+    for i in frozen:
+        frozen_arr[i] = 1
+
+    macro_names: dict[int, str] = {}
+    spell_cache: dict[tuple[str, object], str] = {}
+
+    def spell_tok(tok: Tok) -> str:
+        hit = spell_cache.get(tok)
+        if hit is None:
+            hit = _spelling(tok, sym_names, macro_names)
+            spell_cache[tok] = hit
+        return hit
+
+    # Per-node rendered spelling, kept in sync wherever a node is created
+    # or converted, so boundary accounting is a list lookup.
+    node_spell: list[str] = [spell_tok(t) for t in toks]
+
+    def spell_node(i: int) -> str:
+        return node_spell[i]
+
+    def tok_len(tok: Tok) -> int:
+        return len(spell_tok(tok).encode())
+
+    def sep(a: str, b: str) -> int:
+        hit = cache.get((a, b))
+        if hit is None:
+            hit = _fragment_spellings(a + b) != [a, b]
+            cache[(a, b)] = hit
+        return 1 if hit else 0
+
+    def sep_nodes(x: int, y: int) -> int:
+        if x < 0 or y < 0 or kind[x] == "directive" or kind[y] == "directive":
+            return 0
+        return sep(spell_node(x), spell_node(y))
+
     occ: dict[tuple[Tok, Tok], set[int]] = {}
-    occ_freq: dict[tuple[Tok, Tok], int] = {}
     occ1: dict[str, set[int]] = {}
+    macro_occ: dict[int, set[int]] = {}
+    # Occurrence-set versions let stale heap entries be skipped without an
+    # exact evaluation: an entry is only exact-checked when the occurrence
+    # set it was pushed for is unchanged.
+    occ_version: dict[tuple[Tok, Tok], int] = {}
+    occ1_version: dict[str, int] = {}
 
     def pattern_of(l: int, r: int) -> tuple[Tok, Tok]:
-        return ((kind[l], text[l]), (kind[r], text[r]))
+        return ((kind[l], key[l]), (kind[r], key[r]))
 
     def add_occ(left: int, right: int) -> None:
-        if kind[left] != "preproc" and kind[right] != "preproc":
+        if kind[left] != "directive" and kind[right] != "directive" \
+                and not frozen_arr[left] and not frozen_arr[right]:
             pat = pattern_of(left, right)
             positions = occ.setdefault(pat, set())
             if left not in positions:
                 positions.add(left)
-                occ_freq[pat] = occ_freq.get(pat, 0) + 1
+                occ_version[pat] = occ_version.get(pat, 0) + 1
 
     def drop_occ(pat: tuple[Tok, Tok], left: int) -> None:
         positions = occ.get(pat)
         if positions and left in positions:
             positions.discard(left)
-            occ_freq[pat] -= 1
+            occ_version[pat] = occ_version.get(pat, 0) + 1
 
     for i in range(n - 1):
         add_occ(i, i + 1)
     for i in range(n):
-        if kind[i] == "ident" and text[i] in one_words:
-            occ1.setdefault(text[i], set()).add(i)
+        if kind[i] in ("ident", "keyword") and key[i] in _ONE_TOKEN_WORDS and not frozen_arr[i]:
+            occ1.setdefault(str(key[i]), set()).add(i)
 
-    def spacing(l: int, r: int) -> int:
-        return 1 if _needs_space((kind[l], text[l]), (kind[r], text[r])) else 0
+    def live_pair_positions(pattern: tuple[Tok, Tok]) -> list[int]:
+        out = []
+        for l in occ.get(pattern, ()):
+            r = nxt[l] if alive[l] else -1
+            if r >= 0 and alive[r] and (kind[l], key[l]) == pattern[0] and (kind[r], key[r]) == pattern[1]:
+                out.append(l)
+        out.sort()
+        return out
 
-    def sample_live(pattern: tuple[Tok, Tok]) -> int:
-        """Return a live occurrence of the pattern, discarding dead ones."""
-        positions = occ.get(pattern)
-        if not positions:
-            return -1
-        while positions:
-            left = next(iter(positions))
-            r = nxt[left] if alive[left] else -1
-            if r >= 0 and alive[r] and (kind[left], text[left]) == pattern[0] and (kind[r], text[r]) == pattern[1]:
-                return left
-            drop_occ(pattern, left)
-        return -1
+    def boundary_delta(repl: dict[int, str], pairs: list[tuple[int, int]]) -> int:
+        """Separator byte change at the boundaries touched by `pairs`, where
+        the nodes in `repl` render as the given alias spelling afterwards."""
+        bounds: set[tuple[int, int]] = set()
+        for l, r in pairs:
+            if prv[l] >= 0:
+                bounds.add((prv[l], l))
+            if nxt[r] >= 0:
+                bounds.add((r, nxt[r]))
+        total = 0
+        for x, y in bounds:
+            if kind[x] == "directive" or kind[y] == "directive":
+                continue
+            total += sep_nodes(x, y) - sep(repl.get(x, spell_node(x)), repl.get(y, spell_node(y)))
+        return total
 
-    def prune1(word: str) -> int:
-        positions = occ1.get(word)
-        if not positions:
-            return -1
-        found = -1
-        for node in list(positions):
-            if alive[node] and text[node] == word:
-                found = node
-            else:
-                positions.discard(node)
-        return found
+    def select_pair(pattern: tuple[Tok, Tok]) -> list[tuple[int, int]]:
+        """Non-overlapping occurrences, greedy left-to-right by node index:
+        exactly the set the application step replaces."""
+        positions = live_pair_positions(pattern)
+        used: set[int] = set()
+        selected: list[tuple[int, int]] = []
+        for l in positions:
+            r = nxt[l]
+            if l in used or r in used:
+                continue
+            selected.append((l, r))
+            used.add(l)
+            used.add(r)
+        return selected
+
+    def exact_pair(pattern: tuple[Tok, Tok], alias: str, selected: list[tuple[int, int]]) -> int:
+        if not selected:
+            return -1 << 60
+        sa, sb = spell_tok(pattern[0]), spell_tok(pattern[1])
+        body = sa + (" " if _needs_space(sa, sb, cache) else "") + sb
+        defcost = len(f"#define {alias} {body}\n".encode())
+        per = tok_len(pattern[0]) + tok_len(pattern[1]) + sep(sa, sb) - len(alias.encode())
+        # Boundary separators can swing the total by at most 2 bytes per
+        # replaced occurrence; skip the detailed accounting when even the
+        # optimistic bound cannot pay for the definition.
+        if len(selected) * per - defcost + 2 * len(selected) <= 0:
+            return len(selected) * per - defcost
+        repl: dict[int, str] = {}
+        for l, r in selected:
+            repl[l] = alias
+            repl[r] = alias
+        return len(selected) * per - defcost + boundary_delta(repl, selected)
+
+    def live_one_nodes(word: str) -> list[int]:
+        return sorted(i for i in occ1.get(word, ())
+                      if alive[i] and key[i] == word and kind[i] in ("ident", "keyword"))
+
+    def exact_one(word: str, alias: str, nodes: list[int]) -> int:
+        if not nodes:
+            return -1 << 60
+        defcost = len(f"#define {alias} {word}\n".encode())
+        if len(nodes) * (len(word.encode()) - len(alias.encode())) - defcost + 2 * len(nodes) <= 0:
+            return len(nodes) * (len(word.encode()) - len(alias.encode())) - defcost
+        repl = {i: alias for i in nodes}
+        return len(nodes) * (len(word.encode()) - len(alias.encode())) - defcost \
+            + boundary_delta(repl, [(i, i) for i in nodes])
 
     def estimate_pair(pattern: tuple[Tok, Tok], left: int) -> int:
         r = nxt[left]
-        alias_len = pool.peek_len()
-        body_len = len(text[left]) + len(text[r]) + spacing(left, r)
-        per = len(text[left]) + len(text[r]) + spacing(left, r) - alias_len
-        return occ_freq.get(pattern, 0) * per - (alias_len + body_len + 10)
+        alias_len = len(pool.peek_name().encode())
+        body_len = tok_len(pattern[0]) + tok_len(pattern[1]) + sep_nodes(left, r)
+        per = body_len - alias_len
+        return len(occ.get(pattern, ())) * per - (alias_len + body_len + 10)
 
     def estimate_one(word: str) -> int:
-        alias_len = pool.peek_len()
-        return len(occ1[word]) * (len(word) - alias_len) - (alias_len + len(word) + 10)
-
-    def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
-        """Byte delta of replacing every live occurrence, including boundary
-        spacing; dead positions are dropped from the index along the way."""
-        total = -(alias_len + len(pattern[0][1]) + len(pattern[1][1]) + 10)
-        alias_tok: Tok = ("ident", "x" * alias_len)
-        for left in list(occ[pattern]):
-            r = nxt[left] if alive[left] else -1
-            if r < 0 or not alive[r] or (kind[left], text[left]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
-                drop_occ(pattern, left)
-                continue
-            p, q = prv[left], nxt[r]
-            before = len(text[left]) + spacing(left, r) + len(text[r])
-            if p >= 0 and kind[p] != "preproc":
-                before += spacing(p, left)
-            if q >= 0 and kind[q] != "preproc":
-                before += spacing(r, q)
-            after = alias_len
-            if p >= 0 and kind[p] != "preproc" and _needs_space((kind[p], text[p]), alias_tok):
-                after += 1
-            if q >= 0 and kind[q] != "preproc" and _needs_space(alias_tok, (kind[q], text[q])):
-                after += 1
-            total += before - after
-        return total
+        alias_len = len(pool.peek_name().encode())
+        return len(occ1.get(word, ())) * (len(word.encode()) - alias_len) \
+            - (alias_len + len(word.encode()) + 10)
 
     heap: list[tuple[int, int, int, object]] = []
     seq_counter = count()
 
     def push_pair(pattern: tuple[Tok, Tok]) -> None:
-        left = sample_live(pattern)
-        if left < 0:
+        positions = occ.get(pattern)
+        if not positions:
+            return
+        left = next(iter(positions))
+        r = nxt[left] if alive[left] else -1
+        if r < 0 or not alive[r] or (kind[left], key[left]) != pattern[0] or (kind[r], key[r]) != pattern[1]:
             return
         s = estimate_pair(pattern, left)
         if s > 0:
-            heapq.heappush(heap, (-s, next(seq_counter), 1, pattern))
+            heapq.heappush(heap, (-s, next(seq_counter), 1, (pattern, occ_version.get(pattern, 0))))
 
     def push_one(word: str) -> None:
-        if prune1(word) < 0:
+        if not live_one_nodes(word):
             return
         s = estimate_one(word)
         if s > 0:
-            heapq.heappush(heap, (-s, next(seq_counter), 0, word))
+            heapq.heappush(heap, (-s, next(seq_counter), 0, (word, occ1_version.get(word, 0))))
 
     for pattern in list(occ):
         push_pair(pattern)
     for word in list(occ1):
         push_one(word)
-    prefix: list[str] = []
+
+    defs: dict[int, list[Tok]] = {}
     merges = 0
     while heap and merges < 3000:
-        _, _, tag, key = heapq.heappop(heap)
+        _, _, tag, entry = heapq.heappop(heap)
         if tag == 0:
-            word = key  # type: ignore[assignment]
-            if prune1(word) < 0 or estimate_one(word) <= 0:
+            word, ver = entry  # type: ignore[misc]
+            if occ1_version.get(word, 0) != ver:
+                push_one(word)
+                continue
+            nodes = live_one_nodes(word)
+            if exact_one(word, pool.peek_name(), nodes) <= 0:
                 continue
             alias = pool.fresh()
-            prefix.append(f"#define {alias} {word}")
-            for node in sorted(list(occ1[word])):
-                if not alive[node] or text[node] != word:
-                    continue
+            mid = len(defs)
+            sample = nodes[0]
+            defs[mid] = [(kind[sample], word)]
+            macro_names[mid] = alias
+            spell_cache[("macro", mid)] = alias
+            occ1[word] = set()
+            occ1_version[word] = occ1_version.get(word, 0) + 1
+            for node in nodes:
                 p, q = prv[node], nxt[node]
-                if p >= 0 and kind[p] != "preproc":
+                if p >= 0 and kind[p] != "directive":
                     drop_occ(pattern_of(p, node), p)
-                if q >= 0 and kind[q] != "preproc":
+                if q >= 0 and kind[q] != "directive":
                     drop_occ(pattern_of(node, q), node)
-                text[node] = alias
-                if p >= 0 and kind[p] != "preproc":
+                kind[node] = "macro"
+                key[node] = mid
+                node_spell[node] = alias
+                macro_occ.setdefault(mid, set()).add(node)
+                if p >= 0 and kind[p] != "directive":
                     add_occ(p, node)
                     push_pair(pattern_of(p, node))
-                if q >= 0 and kind[q] != "preproc":
+                if q >= 0 and kind[q] != "directive":
                     add_occ(node, q)
                     push_pair(pattern_of(node, q))
-            occ1[word] = set()
             merges += 1
             continue
-        pattern = key  # type: ignore[assignment]
-        if sample_live(pattern) < 0:
+        pattern, ver = entry  # type: ignore[misc]
+        if occ_version.get(pattern, 0) != ver:
+            push_pair(pattern)
             continue
-        if exact_saving(pattern, pool.peek_len()) <= 0:
-            continue  # boundary spacing eats the gain; discard this pattern
-        left = sample_live(pattern)
-        right = nxt[left]
+        selected = select_pair(pattern)
+        if exact_pair(pattern, pool.peek_name(), selected) <= 0:
+            continue
         alias = pool.fresh()
-        body = text[left] + (" " if spacing(left, right) else "") + text[right]
-        prefix.append(f"#define {alias} {body}")
-        for l in sorted(list(occ[pattern])):
+        mid = len(defs)
+        defs[mid] = [pattern[0], pattern[1]]  # type: ignore[index]
+        macro_names[mid] = alias
+        spell_cache[("macro", mid)] = alias
+        for l, r0 in selected:
             if not alive[l]:
                 continue
             r = nxt[l]
-            if r < 0 or not alive[r] or (kind[l], text[l]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
+            if r != r0:
                 continue
-            if text[l] in occ1 and l in occ1[text[l]]:
-                occ1[text[l]].discard(l)
-            if text[r] in occ1 and r in occ1[text[r]]:
-                occ1[text[r]].discard(r)
-            sp = spacing(l, r)
+            if r < 0 or not alive[r] or (kind[l], key[l]) != pattern[0] or (kind[r], key[r]) != pattern[1]:  # type: ignore[index]
+                continue
+            if kind[l] in ("ident", "keyword") and key[l] in occ1:
+                if l in occ1[str(key[l])]:
+                    occ1[str(key[l])].discard(l)
+                    occ1_version[str(key[l])] = occ1_version.get(str(key[l]), 0) + 1
+            if kind[r] in ("ident", "keyword") and key[r] in occ1:
+                if r in occ1[str(key[r])]:
+                    occ1[str(key[r])].discard(r)
+                    occ1_version[str(key[r])] = occ1_version.get(str(key[r]), 0) + 1
             m = len(kind)
-            kind.append("ident")
-            text.append(alias)
+            kind.append("macro")
+            key.append(mid)
             prv.append(prv[l])
             nxt.append(nxt[r])
             alive.append(1)
+            frozen_arr.append(0)
+            node_spell.append(alias)
+            macro_occ.setdefault(mid, set()).add(m)
             p, q = prv[l], nxt[r]
             if p >= 0:
                 nxt[p] = m
             if q >= 0:
                 prv[q] = m
             alive[l] = alive[r] = 0
-            if p >= 0:
+            if p >= 0 and kind[p] != "directive":
                 drop_occ(pattern_of(p, l), p)
                 add_occ(p, m)
                 push_pair(pattern_of(p, m))
-            if q >= 0:
+            if q >= 0 and kind[q] != "directive":
                 drop_occ(pattern_of(r, q), r)
                 add_occ(m, q)
                 push_pair(pattern_of(m, q))
-        occ.pop(pattern, None)
-        occ_freq.pop(pattern, None)
+        occ.pop(pattern, None)  # type: ignore[arg-type]
         merges += 1
+
+    # Cleanup: inline any macro whose removal now renders smaller (later
+    # merges may have absorbed most of its uses into bigger patterns).
+    def render_body(body: list[Tok]) -> str:
+        return _render_inline(body, sym_names, macro_names, cache)
+
+    # Referrer index (macro -> bodies using it) and rendered-body cache, so
+    # cleanup does not rescan every definition for every macro.
+    body_text_cache: dict[int, str] = {}
+    referrers: dict[int, set[int]] = {}
+    for other, obody in defs.items():
+        for tok in obody:
+            if tok[0] == "macro":
+                referrers.setdefault(int(tok[1]), set()).add(other)
+
+    def render_body_cached(mid: int) -> str:
+        text = body_text_cache.get(mid)
+        if text is None:
+            text = render_body(defs[mid])
+            body_text_cache[mid] = text
+        return text
+
+    for mid in sorted(defs, reverse=True):
+        if mid not in defs:
+            continue
+        body = defs[mid]
+        alias = macro_names[mid]
+        nodes = sorted(i for i in macro_occ.get(mid, ()) if alive[i] and kind[i] == "macro" and key[i] == mid)
+        body_text = render_body_cached(mid)
+        delta = -len(f"#define {alias} {body_text}\n".encode())
+        delta += len(nodes) * (len(body_text.encode()) - len(alias.encode()))
+        if nodes:
+            first_sp = spell_tok(body[0])
+            last_sp = spell_tok(body[-1])
+            node_set = set(nodes)
+            bounds: set[tuple[int, int]] = set()
+            for node in nodes:
+                if prv[node] >= 0:
+                    bounds.add((prv[node], node))
+                if nxt[node] >= 0:
+                    bounds.add((node, nxt[node]))
+            for x, y in bounds:
+                if kind[x] == "directive" or kind[y] == "directive":
+                    continue
+                ax = last_sp if x in node_set else spell_node(x)
+                ay = first_sp if y in node_set else spell_node(y)
+                delta += sep(ax, ay) - sep_nodes(x, y)
+        expanded_bodies: dict[int, list[Tok]] = {}
+        for other in sorted(referrers.get(mid, ())):
+            if other == mid or other not in defs:
+                continue
+            obody = defs[other]
+            if ("macro", mid) not in obody:
+                continue
+            new_body: list[Tok] = []
+            for tok in obody:
+                if tok == ("macro", mid):
+                    new_body.extend(body)
+                else:
+                    new_body.append(tok)
+            expanded_bodies[other] = new_body
+            delta += len(render_body(new_body).encode()) - len(render_body_cached(other).encode())
+        if delta >= 0:
+            continue
+        for node in nodes:
+            p, q = prv[node], nxt[node]
+            first_new = -1
+            last_new = -1
+            for tok in body:
+                m = len(kind)
+                kind.append(tok[0])
+                key.append(tok[1])
+                prv.append(p if first_new < 0 else last_new)
+                nxt.append(q)
+                alive.append(1)
+                frozen_arr.append(0)
+                node_spell.append(spell_tok(tok))
+                if first_new < 0:
+                    first_new = m
+                if last_new >= 0:
+                    nxt[last_new] = m
+                last_new = m
+                if tok[0] == "macro":
+                    macro_occ.setdefault(int(tok[1]), set()).add(m)
+            if p >= 0:
+                nxt[p] = first_new
+            if q >= 0:
+                prv[q] = last_new
+            alive[node] = 0
+            macro_occ.get(mid, set()).discard(node)
+        for other, new_body in expanded_bodies.items():
+            for tok in defs[other]:
+                if tok[0] == "macro":
+                    referrers.get(int(tok[1]), set()).discard(other)
+            defs[other] = new_body
+            for tok in new_body:
+                if tok[0] == "macro":
+                    referrers.setdefault(int(tok[1]), set()).add(other)
+            body_text_cache.pop(other, None)
+        del defs[mid]
+        body_text_cache.pop(mid, None)
+        macro_occ.pop(mid, None)
+
     head = next(i for i in range(len(kind)) if alive[i] and prv[i] == -1)
-    out: list[Tok] = []
+    flat: list[Tok] = []
     cur = head
     while cur >= 0:
-        out.append((kind[cur], text[cur]))
+        flat.append((kind[cur], key[cur]))
         cur = nxt[cur]
-    toks[:] = out
-    return prefix
+    retained = [(mid, defs[mid]) for mid in sorted(defs)]
+    return flat, retained, macro_names
 
 
-_STMT_STARTERS = {"return", "if", "else", "while", "for", "switch", "catch", "sizeof", "new", "delete",
-                  "throw", "case", "goto", "do", "co_return", "co_yield"}
-
-
-def _declared(toks: list[Tok]) -> set[str]:
-    """Identifier spellings declared somewhere in the TU, spotted textually:
-    a type-ish token (a type name, a type keyword, `>`, `*`, `&`) followed by
-    the name and then `(`, `;`, `=`, `[` or `:` (range-for)."""
-    declared: set[str] = set()
-    for i, (kind, text) in enumerate(toks):
-        if kind != "ident" or not i:
+def _reallocate(flat: list[Tok], defs: list[tuple[int, list[Tok]]],
+                sym_names: dict[int, str], macro_names: dict[int, str],
+                sym_readable: dict[int, str], excluded: set[str]) -> tuple[dict[int, str], dict[int, str]]:
+    """Reassign short names by total reference count (program plus retained
+    macro definitions), shortest names to the heaviest contributors."""
+    sym_count: Counter = Counter()
+    macro_count: Counter = Counter()
+    for kind, key in flat:
+        if kind == "sym":
+            sym_count[key] += 1
+        elif kind == "macro":
+            macro_count[key] += 1
+    for _, body in defs:
+        for kind, key in body:
+            if kind == "sym":
+                sym_count[key] += 1
+            elif kind == "macro":
+                macro_count[key] += 1
+    # Total size is sum(count * name_length), so the rearrangement-optimal
+    # greedy order is by reference count (then longer current names first).
+    units: list[tuple[int, int, int, int, str]] = []  # (-count, -len, which, id, current)
+    for sid in sym_count:
+        cur = sym_names.get(sid, sym_readable.get(sid, ""))  # type: ignore[arg-type]
+        units.append((-sym_count[sid], -len(cur.encode()), 0, int(sid), cur))
+    for mid in macro_count:
+        cur = macro_names[int(mid)]
+        units.append((-macro_count[mid], -len(cur.encode()), 1, int(mid), cur))
+    units.sort()
+    pool = _Pool(excluded)
+    # Names of symbols that no longer occur anywhere keep their spelling and
+    # must stay reserved, or a macro could be assigned the same alias.
+    used: set[str] = set()
+    counted_syms = {uid for _, _, which, uid, _ in units if which == 0}
+    for sid, name in sym_names.items():
+        if sid not in counted_syms:
+            used.add(name)
+    new_sym = dict(sym_names)
+    new_macro = dict(macro_names)
+    for neg_count, neg_len, which, uid, cur in units:
+        if not cur:
             continue
-        pkind, ptext = toks[i - 1]
-        ntext = toks[i + 1][1] if i + 1 < len(toks) else ""
-        prev_is_type = (ptext in ("class", "struct", "union", "enum", "namespace", "typedef", ">", "*", "&", "&&")
-                        or (pkind == "ident" and ptext not in _STMT_STARTERS))
-        # `extern` declarations name symbols owned by other translation units
-        # (e.g. extern "C" char** environ) and must keep their spelling.
-        is_extern = any(prev_text == "extern" for _, prev_text in toks[max(0, i - 4):i])
-        if prev_is_type and ntext in ("(", ";", "=", "[", ":", "{", ")", ",", "<") and not is_extern:
-            declared.add(text)
-    return declared
-
-
-@functools.lru_cache(maxsize=None)
-def _needs_space(a: Tok, b: Tok) -> bool:
-    if a[0] in ("ident", "number") and b[0] in ("ident", "number"):
-        return True
-    if a[0] == "ident" and b[0] == "string" and a[1] in ("L", "u", "U", "R", "u8"):
-        return True  # would re-lex as an encoding-prefixed literal (u"...", L'x')
-    if a[1][-1] == b[1][0] and a[1][-1] in "+-<>/":
-        return True
-    if a[1][-1] in "<>" and b[1][0] == "=":  # template brackets must not merge into <= / >=
-        return True
-    return a[1].endswith("/") and b[1][0] in "/*"
-
-
-def _emit(prefix: list[str], toks: list[Tok]) -> str:
-    out: list[str] = []
-    prev: Tok | None = None
-    prefix_done = not prefix
-    for tok in toks:
-        if tok[0] == "preproc":
-            if out and not out[-1].endswith("\n"):
-                out.append("\n")
-            out.append(tok[1] + "\n")
-            prev = tok
+        candidate = pool.peek_name()
+        while candidate in used:
+            pool.fresh()
+            candidate = pool.peek_name()
+        if cur not in used and len(candidate.encode()) >= len(cur.encode()):
+            used.add(cur)
             continue
-        if not prefix_done:
-            # Defines and the std alias must come after the leading #include
-            # directives, so system headers are parsed before they take effect.
-            out.extend(line + "\n" for line in prefix)
-            prefix_done = True
-            prev = None
-        if prev is not None and prev[0] != "preproc" and _needs_space(prev, tok):
-            out.append(" ")
-        out.append(tok[1])
-        prev = tok
-    if not prefix_done:
-        out.extend(line + "\n" for line in prefix)
-    text = "".join(out)
-    return text if text.endswith("\n") else text + "\n"
+        pool.fresh()
+        if which == 0:
+            new_sym[uid] = candidate
+        else:
+            new_macro[uid] = candidate
+        used.add(candidate)
+        _ = (neg_count, neg_len)
+    return new_sym, new_macro
+
+
+def _macros_allowed(toks: list[Tok]) -> bool:
+    """Whether alias definitions can be placed safely.
+
+    Definitions are emitted unconditionally just before the first
+    non-directive token. That point must be at conditional depth 0 (code
+    inside a leading #if would otherwise use aliases that are not yet
+    defined when the branch is taken), and every later #include must repeat
+    a header already included unconditionally before that point (a header
+    first included later would be parsed with the aliases active)."""
+    depth = 0
+    seen: set[str] = set()
+    idx = 0
+    while idx < len(toks) and toks[idx][0] == "directive":
+        text = str(toks[idx][1]).lstrip()
+        if text.startswith(("#if", "#ifdef", "#ifndef")):
+            depth += 1
+        elif text.startswith("#endif"):
+            depth = max(0, depth - 1)
+        elif depth == 0 and text.startswith("#include"):
+            seen.add(text[len("#include"):].strip())
+        idx += 1
+    if depth != 0 or idx >= len(toks):
+        return False
+    for tok in toks[idx:]:
+        if tok[0] != "directive":
+            continue
+        text = str(tok[1]).lstrip()
+        if text.startswith("#include") and text[len("#include"):].strip() not in seen:
+            return False
+    return True
 
 
 def golf_text(code: str) -> str:
-    """Minify generated C++ text for size (see the module docstring)."""
-    toks = _int64c(_tokenize(code))
-    prefix, toks = _plan(toks)
-    return _emit(prefix, toks)
+    """Minify generated C++ text for size (see the module docstring).
+
+    The input is the generated subset described in the module docstring.
+    When its directive layout makes alias placement unsafe (see
+    _macros_allowed), only the safe baseline (symbol renaming plus
+    whitespace minimization) is produced."""
+    toks, sym_readable = _scan(code)
+    frozen = _frozen_spans(toks)
+    cache: dict[tuple[str, str], bool] = {}
+    excluded: set[str] = set(KEYWORDS) | {"main"}
+    # A symbol that cannot profitably be shortened keeps its readable name.
+    # Reserve all such possible spellings before allocating any aliases, so
+    # an earlier allocation cannot steal a later symbol's retained name.
+    excluded.update(sym_readable.values())
+    for kind, key in toks:
+        if kind in ("ident", "keyword"):
+            excluded.add(str(key))
+        elif kind == "directive":
+            excluded.update(_IDENT_RE.findall(str(key)))
+    counts: Counter = Counter(key for kind, key in toks if kind == "sym")
+    pool = _Pool(excluded)
+    sym_names: dict[int, str] = {}
+    order = sorted(counts, key=lambda sid: (-counts[sid], -len(sym_readable[sid].encode()), int(sid)))  # type: ignore[arg-type]
+    for sid in order:
+        readable = sym_readable[sid]  # type: ignore[index]
+        short = pool.peek_name()
+        if counts[sid] * (len(readable.encode()) - len(short.encode())) > 0:
+            sym_names[sid] = pool.fresh()  # type: ignore[index]
+        else:
+            sym_names[sid] = readable  # type: ignore[index]
+    baseline = _render(toks, sym_names, {}, [], cache)
+    best = baseline
+    best_bytes = len(baseline.encode())
+    if _macros_allowed(toks):
+        flat, defs, macro_names = _plan(toks, frozen, sym_names, pool, cache)
+    else:
+        flat, defs, macro_names = toks, [], {}
+    if defs:
+        cur_sym, cur_macro = dict(sym_names), dict(macro_names)
+        cur_text = _render(flat, cur_sym, cur_macro, defs, cache)
+        for _ in range(2):
+            new_sym, new_macro = _reallocate(flat, defs, cur_sym, cur_macro, sym_readable, excluded)
+            if new_sym == cur_sym and new_macro == cur_macro:
+                break
+            text = _render(flat, new_sym, new_macro, defs, cache)
+            if len(text.encode()) < len(cur_text.encode()):
+                cur_sym, cur_macro, cur_text = new_sym, new_macro, text
+            else:
+                break
+        if len(cur_text.encode()) < best_bytes:
+            best = cur_text
+    return best

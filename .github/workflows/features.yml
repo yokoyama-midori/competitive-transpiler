@@ -49,9 +49,11 @@ jobs:
                   if a == "pending" and m != "check":
                       continue  # pending/ は、check での期待する失敗を持つ（promote では、通るので、実行しない）
                   include.append({"area": a, "mode": m, "id": f"{m}-{a}"})
-          if "check" in modes:
+          for m in modes:
               for a in areas:
-                  include.append({"area": a, "mode": "check", "compact": True, "id": f"compact-check-{a}"})
+                  if a == "pending" and m != "check":
+                      continue
+                  include.append({"area": a, "mode": m, "compact": True, "id": f"compact-{m}-{a}"})
           print(json.dumps({"include": include}))
           PY
           )

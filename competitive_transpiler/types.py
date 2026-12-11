@@ -636,8 +636,10 @@ def _join(a: Type, b: Type, on_lossy=None, scalars: bool = True, elem_union: boo
     raise JoinError(a, b)
 
 
-def ctype(t: Type) -> str:
-    """The C++ type name for a type."""
+def ctype(t: Type, class_name=None) -> str:
+    """The C++ type name for a type. `class_name` renders a user class name
+    (the code generator passes its symbol reference, so compact renaming
+    stays consistent between declarations and type uses)."""
     if isinstance(t, TOpaque):
         return t.cpp
     if t == INT:
@@ -661,32 +663,32 @@ def ctype(t: Type) -> str:
     if isinstance(t, TRangeFunc):
         return "rt::RangeFunc"
     if isinstance(t, TList):
-        return f"rt::List<{ctype(t.elem)}>"
+        return f"rt::List<{ctype(t.elem, class_name)}>"
     if isinstance(t, TFrozenSet):
-        return f"rt::FrozenSet<{ctype(t.elem)}>"
+        return f"rt::FrozenSet<{ctype(t.elem, class_name)}>"
     if isinstance(t, TSet):
-        return f"rt::Set<{ctype(t.elem)}>"
+        return f"rt::Set<{ctype(t.elem, class_name)}>"
     if isinstance(t, TDeque):
-        return f"rt::Deque<{ctype(t.elem)}>"
+        return f"rt::Deque<{ctype(t.elem, class_name)}>"
     if isinstance(t, TQueue):
-        return f"rt::BasicQueue<{ctype(t.elem)}, {QUEUE_KINDS[t.kind]}>"
+        return f"rt::BasicQueue<{ctype(t.elem, class_name)}, {QUEUE_KINDS[t.kind]}>"
     if isinstance(t, TVTuple):
-        return f"rt::VTuple<{ctype(t.elem)}>"
+        return f"rt::VTuple<{ctype(t.elem, class_name)}>"
     if isinstance(t, TIter):
-        return f"rt::Iter<{ctype(t.elem)}>"
+        return f"rt::Iter<{ctype(t.elem, class_name)}>"
     if isinstance(t, TClass):
-        return f"std::shared_ptr<{t.name}>"
+        return f"std::shared_ptr<{class_name(t.name) if class_name else t.name}>"
     if isinstance(t, TOpt):
-        return f"std::optional<{ctype(t.inner)}>"
+        return f"std::optional<{ctype(t.inner, class_name)}>"
     if isinstance(t, TDict):
-        return f"rt::Dict<{ctype(t.key)}, {ctype(t.val)}>"
+        return f"rt::Dict<{ctype(t.key, class_name)}, {ctype(t.val, class_name)}>"
     if isinstance(t, TTuple):
-        return "std::tuple<" + ", ".join(ctype(e) for e in t.elems) + ">"
+        return "std::tuple<" + ", ".join(ctype(e, class_name) for e in t.elems) + ">"
     if isinstance(t, TUnion):
-        return "rt::UnionValue<" + ", ".join(ctype(a) for a in t.arms) + ">"
+        return "rt::UnionValue<" + ", ".join(ctype(a, class_name) for a in t.arms) + ">"
     if isinstance(t, TFunc):
-        ret = "void" if t.ret == NONE else ctype(t.ret)
-        return f"std::function<{ret}({', '.join(ctype(p) for p in (t.params or ()))})>"
+        ret = "void" if t.ret == NONE else ctype(t.ret, class_name)
+        return f"std::function<{ret}({', '.join(ctype(p, class_name) for p in (t.params or ()))})>"
     raise ValueError(f"type cannot be converted to C++: {t}")
 
 

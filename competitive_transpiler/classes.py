@@ -660,16 +660,16 @@ class ClassCodegen:
             return out
         out.append("// ---- classes")
         for ci in classes:
-            out.append(f"struct {ci.name};")
+            out.append(f"struct {self.cref(ci.name)};")
         for ci in sorted(classes, key=lambda c: len(class_chain(c.name))):  # base classes first
-            heading = f"struct {ci.name}"
+            heading = f"struct {self.cref(ci.name)}"
             if ci.base is not None:
-                heading += f" : {ci.base.name}"
+                heading += f" : {self.cref(ci.base.name)}"
             elif ci.children:  # inheritance root: allow virtual functions (overridden methods) to extract self as shared_ptr
-                heading += f" : std::enable_shared_from_this<{ci.name}>"
+                heading += f" : std::enable_shared_from_this<{self.cref(ci.name)}>"
             out.append(heading + " {")
             if ci.base is None and ci.children:
-                out.append(f"    virtual ~{ci.name}() = default;")
+                out.append(f"    virtual ~{self.cref(ci.name)}() = default;")
             if ci.base is None and ci.children:
                 out.append(f'    virtual const char* PyClassName() const {{ return "{ci.name}"; }}')
             elif ci.base is not None:
@@ -679,10 +679,10 @@ class ClassCodegen:
                     out.append(
                         f"    {self.ct(v.ty, ci.node, f': attribute {name} of class {ci.name}')} {self.field_name(name)}{{}};")
                     if isinstance(v.ty, TFunc) and name in ci.class_vars:
-                        out.append(f"    bool cvset_{name} = false;")
+                        out.append(f"    bool {self.cvset_ref(name)} = false;")
             own_cvs = {n: v for n, v in ci.class_vars.items() if v.cname == f"{ci.name}::cv_{n}"}
             for name, v in own_cvs.items():
-                out.append(f"    static {self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} cv_{name};")
+                out.append(f"    static {self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} {self.cv_ref_of(ci, name)};")
             for name in sorted(ci.own_class_vars):  # accessors for class variables overridden by (or overriding) derived classes
                 if self.cv_in_family(ci, name):
                     kw = "virtual " if ci.base is None or name not in ci.base.class_vars else ""
@@ -697,16 +697,16 @@ class ClassCodegen:
                     out.append(f"    {kw}{ret} {self.vname(fi)}({params}){ov};")
             out.append("};")
             for name, v in own_cvs.items():
-                out.append(f"{self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} {ci.name}::cv_{name}{{}};")
+                out.append(f"{self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} {self.cref(ci.name)}::{self.cv_ref_of(ci, name)}{{}};")
             for name in sorted(ci.own_class_vars):
                 if self.cv_in_family(ci, name):
-                    out.append(f"{self.cv_ctype(ci, name)} {ci.name}::{self.cvname(name)}() const {{ return cv_{name}; }}")
+                    out.append(f"{self.cv_ctype(ci, name)} {self.cref(ci.name)}::{self.cvname(name)}() const {{ return {self.cv_ref_of(ci, name)}; }}")
         hashed = [ci for ci in classes if self.called(ci.methods.get("__hash__"))]
         if hashed:  # Hasher specialization is declared in the runtime namespace (needed before use)
             out.append("}  // namespace user")
             out.append("namespace pyrt {")
             for ci in hashed:
-                p = f"std::shared_ptr<user::{ci.name}>"
+                p = f"std::shared_ptr<user::{self.cref(ci.name)}>"
                 out.append(f"template <> struct Hasher<{p}> {{ size_t operator()(const {p}& p) const; }};")
             out.append("}  // namespace pyrt")
             out.append("namespace user {")
@@ -722,8 +722,8 @@ class ClassCodegen:
             decl = ", ".join(f"{self.ct(p.ty, ci.node, f': argument {p.name} of {n}')} {self.cname(p)}" for p in params)
             if init is None and ci.is_exc:
                 decl = "std::vector<rt::ExcArg> args_"  # without __init__, an exception class constructor takes args
-            out.append(f"std::shared_ptr<{n}> {n}_new({decl}) {{")
-            out.append(f"    auto self = std::make_shared<{n}>();")
+            out.append(f"std::shared_ptr<{self.cref(n)}> {self.factory_ref(n)}({decl}) {{")
+            out.append(f"    auto self = std::make_shared<{self.cref(n)}>();")
             if ci.is_exc:
                 scalar = (INT, BOOL, FLOAT, STR, NONE)
                 if init is None:
@@ -732,17 +732,17 @@ class ClassCodegen:
                     items = ", ".join(f"rt::MakeExcArg({self.cname(p)})" for p in params)
                     out.append(f"    self->args = rt::VTuple<rt::ExcArg>(std::vector<rt::ExcArg>{{{items}}});")
             for name in ci.field_defaults:
-                out.append(f"    self->{self.field_name(name)} = {n}::cv_{name};")
+                out.append(f"    self->{self.field_name(name)} = {self.cref(n)}::{self.cv_ref_of(ci, name)};")
             if self.called(init):
                 args = ", ".join(["self"] + [self.cname(p) for p in params])
-                out.append(f"    {init.cname}({args});")
+                out.append(f"    {self.mname(init)}({args});")
             out.append("    return self;")
             out.append("}")
             for name in sorted(ci.own_methods):  # virtual function definitions dispatch to the runtime type definition
                 fi = ci.methods[name]
                 if self.is_virtual(fi) and self.called(fi):
                     out += self.virtual_thunk(ci, fi)
-            sp = f"const std::shared_ptr<{n}>&"
+            sp = f"const std::shared_ptr<{self.cref(n)}>&"
             default = f'"<__main__.{n} object at 0x" + rt::HexAddr(o.get()) + ">"'
             rep, st = ci.methods.get("__repr__"), ci.methods.get("__str__")
             if ci.is_exc:  # the default string of an exception instance is derived from args
@@ -755,7 +755,6 @@ class ClassCodegen:
             it = ci.methods.get("__iter__")
             if self.called(it):
                 out.append(f"inline auto ObjIter({sp} o) {{ return rt::IterList({self.mcall(it, ['o'])}); }}")
-            self_t = f"std::shared_ptr<{n}>"
 
             def ok(fi) -> bool:  # the argument is a value of the same class (or its base for base definitions) and can be used with the operator
                 return (self.called(fi) and len(fi.params) == 2
@@ -776,7 +775,6 @@ class ClassCodegen:
                 out.append(f"inline bool operator<({sp} a, {sp} b) {{ return {self.mcall(lt, ['a', 'b'])}; }}")
             elif ok(gt):
                 out.append(f"inline bool operator<({sp} a, {sp} b) {{ return {self.mcall(gt, ['b', 'a'])}; }}")
-            del self_t
         return out
 
     def gen_hasher_defs(self) -> list[str]:
@@ -784,8 +782,8 @@ class ClassCodegen:
         for ci in self.live_classes():
             h = ci.methods.get("__hash__")
             if self.called(h):
-                p = f"std::shared_ptr<user::{ci.name}>"
-                call = self.mcall(h, ["p"]) if self.is_virtual(h) else f"user::{h.cname}(p)"
+                p = f"std::shared_ptr<user::{self.cref(ci.name)}>"
+                call = self.mcall(h, ["p"]) if self.is_virtual(h) else f"user::{self.mname(h)}(p)"
                 out.append(f"inline size_t pyrt::Hasher<{p}>::operator()(const {p}& p) const "
                            f"{{ return static_cast<size_t>({call}); }}")
         return out
@@ -798,9 +796,10 @@ class ClassCodegen:
         family = self.inf.family_of(fi)
         return len(family) > 1 and any(m.called for m in family)
 
-    @staticmethod
-    def vname(fi) -> str:
-        return "v_" + fi.node.name.replace("__", "D")
+    def vname(self, fi) -> str:
+        # Keyed by method name alone: every definition in an override family
+        # must keep the same C++ virtual-function name.
+        return self.symbols.ref(("vname", fi.node.name), "v_" + fi.node.name.replace("__", "D"))
 
     def virtual_sig(self, fi) -> tuple[str, str]:
         """C++ argument and return types of a virtual function: the root family argument types and the joined return type of all family definitions."""
@@ -820,20 +819,20 @@ class ClassCodegen:
     def virtual_thunk(self, ci, fi) -> list[str]:
         params, ret = self.virtual_sig(fi)
         root = fi.virtual_root or fi
-        args = ", ".join([f"std::static_pointer_cast<{ci.name}>(shared_from_this())"]
+        args = ", ".join([f"std::static_pointer_cast<{self.cref(ci.name)}>(shared_from_this())"]
                          + [f"a{i}_" for i in range(len(root.params) - 1)])
-        impl = f"{fi.cname}({args})"
+        impl = f"{self.mname(fi)}({args})"
         if fi.ret == NONE and ret != "void":  # abstract method definition (body is only pass or raise): returns no value
             body = f'{impl}; rt::Fatal("NotImplementedError", "");'
         else:
             body = f"return {impl};" if ret != "void" else f"{impl};"
-        return [f"{ret} {ci.name}::{self.vname(fi)}({params}) {{ {body} }}"]
+        return [f"{ret} {self.cref(ci.name)}::{self.vname(fi)}({params}) {{ {body} }}"]
 
     def mcall(self, fi, args: list[str]) -> str:
         """An expression calling method fi with args (the first is the receiver). Overridden methods go through virtual functions."""
         if self.is_virtual(fi):
             return f"{args[0]}->{self.vname(fi)}({', '.join(args[1:])})"
-        return f"{fi.cname}({', '.join(args)})"
+        return f"{self.mname(fi)}({', '.join(args)})"
 
     # ------------------------------------------------------------ helpers
     def called(self, fi) -> bool:
@@ -841,7 +840,23 @@ class ClassCodegen:
 
     def field_name(self, name: str) -> str:
         from .codegen import mangle
-        return mangle(name)
+        # The exception "args" field is read by that spelling from runtime
+        # templates (ExcFromObject), so it is never renamed in either mode.
+        if name == "args":
+            return mangle(name)
+        return self.symbols.ref(("field", name), mangle(name))
+
+    def cv_ref_of(self, ci: ClassInfo, attr: str) -> str:
+        """Reference to a class variable keyed by its declaring class, so an
+        inherited variable accessed through a derived class keeps the symbol
+        of the base-class declaration it actually names."""
+        owner = ci
+        while owner is not None and attr not in owner.own_class_vars:
+            owner = owner.base
+        return self.cv_ref((owner or ci).name, attr)
+
+    def cvset_ref(self, attr: str) -> str:
+        return self.symbols.ref(("cvset", attr), f"cvset_{attr}")
 
     def class_type(self, name: str):
         return TClass(name)
@@ -869,7 +884,7 @@ class ClassCodegen:
                     and self.cv_virtual(ci, e.attr)):  # cls.x (classmethod cls is the defining class, not the called class)
                 raise CompileError(
                     f"class variable {e.attr} is overridden in a derived class and cannot be read from the classmethod's cls", e.lineno)
-            return f"{ci.name}::cv_{e.attr}"
+            return f"{self.cref(ci.name)}::{self.cv_ref_of(ci, e.attr)}"
         if self.type_of(e.value) == NONE:
             return f'rt::NoneAttr("{e.attr}")'
         ci = self.class_of(e.value)
@@ -880,18 +895,18 @@ class ClassCodegen:
             base = self.cg(e.value)
             if attr in ci.class_vars and isinstance(ci.fields[attr].ty, TFunc):
                 obj = self.new_tmp("obj")
-                getter = f"{obj}->{self.cvname(attr)}()" if self.cv_virtual(ci, attr) else f"{ci.name}::cv_{attr}"
+                getter = f"{obj}->{self.cvname(attr)}()" if self.cv_virtual(ci, attr) else f"{self.cref(ci.name)}::{self.cv_ref_of(ci, attr)}"
                 return (f'([&]() {{ auto {obj} = rt::NotNone({base}, "{attr}"); '
-                        f"return {obj}->cvset_{attr} ? {obj}->{self.field_name(attr)} : {getter}; }})()")
+                        f"return {obj}->{self.cvset_ref(attr)} ? {obj}->{self.field_name(attr)} : {getter}; }})()")
             if self.is_self(e.value):
                 return f"{base}->{self.field_name(attr)}"
             return f'rt::Ref({base}, "{attr}").{self.field_name(attr)}'
         if attr in ci.props:
-            return f"{ci.props[attr][0].cname}({self.obj_code(e.value, attr)})"
+            return f"{self.mname(ci.props[attr][0])}({self.obj_code(e.value, attr)})"
         if attr in ci.class_vars:
             obj, fn = self.new_tmp("obj"), self.new_tmp("fn")
             getter = (f'rt::NotNone({obj}, "{attr}")->{self.cvname(attr)}()'
-                      if self.cv_virtual(ci, attr) else f"{ci.name}::cv_{attr}")
+                      if self.cv_virtual(ci, attr) else f"{self.cref(ci.name)}::{self.cv_ref_of(ci, attr)}")
             checked = "" if self.cv_virtual(ci, attr) else f'(void)rt::NotNone({obj}, "{attr}"); '
             t = self.type_of(e)
             if isinstance(t, TFunc) and id(e) in self.inf.bound_class_attributes:
@@ -920,14 +935,15 @@ class ClassCodegen:
         """Whether a class variable read from an instance is overridden in a derived class."""
         return bool(self.inf.cv_overriders(ci, attr))
 
-    @staticmethod
-    def cvname(attr: str) -> str:
-        return f"cvget_{attr}"
+    def cvname(self, attr: str) -> str:
+        # Keyed by attribute name alone: override-family accessors must
+        # keep the same C++ virtual-function name.
+        return self.symbols.ref(("cvget", attr), f"cvget_{attr}")
 
     def assign_class_attr(self, target: ast.Attribute, value: str) -> bool:
         ci = self.inf.class_ref(target.value, self.scope)
         if ci is not None:
-            self.em.emit(f"{ci.name}::cv_{target.attr} = {value};")
+            self.em.emit(f"{self.cref(ci.name)}::{self.cv_ref_of(ci, target.attr)} = {value};")
             return True
         if self.type_of(target.value) == NONE:
             self.em.emit(f'rt::NoneAttr("{target.attr}");')
@@ -936,7 +952,7 @@ class ClassCodegen:
         if ci is None:
             return False
         if target.attr in ci.props:
-            self.em.emit(f"{ci.props[target.attr][1].cname}({self.obj_code(target.value, target.attr)}, {value});")
+            self.em.emit(f"{self.mname(ci.props[target.attr][1])}({self.obj_code(target.value, target.attr)}, {value});")
             return True
         if target.attr in ci.fields and target.attr in ci.class_vars \
                 and isinstance(ci.fields[target.attr].ty, TFunc):
@@ -946,7 +962,7 @@ class ClassCodegen:
             self.em.emit(f"auto {val} = {value};")
             self.em.emit(f"auto {obj} = {self.obj_code(target.value, target.attr)};")
             self.em.emit(f"{obj}->{self.field_name(target.attr)} = {val};")
-            self.em.emit(f"{obj}->cvset_{target.attr} = true;")
+            self.em.emit(f"{obj}->{self.cvset_ref(target.attr)} = true;")
             self.em.level -= 1
             self.em.emit("}")
             return True
@@ -969,10 +985,10 @@ class ClassCodegen:
         init = ci.methods.get("__init__")
         if init is None and ci.is_exc:
             codes = [f"rt::MakeExcArg({self.cg(a)})" for a in bound]
-            return self.ordered(list(bound), codes, lambda c: f"{ci.name}_new(std::vector<rt::ExcArg>{{{', '.join(c)}}})")
+            return self.ordered(list(bound), codes, lambda c: f"{self.factory_ref(ci.name)}(std::vector<rt::ExcArg>{{{', '.join(c)}}})")
         params = init.params[1:] if init is not None else []
         codes = [self.cg(a, p.ty) for a, p in zip(bound, params)]
-        return self.ordered(list(bound), codes, lambda c: f"{ci.name}_new({', '.join(c)})")
+        return self.ordered(list(bound), codes, lambda c: f"{self.factory_ref(ci.name)}({', '.join(c)})")
 
     def cg_class_call(self, e: ast.Call, as_stmt: bool) -> str | None:
         f = e.func
@@ -1006,7 +1022,7 @@ class ClassCodegen:
             exprs, allc = list(bound), codes
         if fi.kind == "method" and not via_class:
             return self.ordered(exprs, allc, lambda c: self.mcall(fi, c))
-        return self.ordered(exprs, allc, lambda c: f"{fi.cname}({', '.join(c)})")
+        return self.ordered(exprs, allc, lambda c: f"{self.mname(fi)}({', '.join(c)})")
 
     # ------------------------------------------------------------ operators
     def class_binop_code(self, op, l: str, lt, r: str, rt) -> str:
