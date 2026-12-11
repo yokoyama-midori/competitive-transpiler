@@ -64,6 +64,7 @@ upper_bound value value_or valueless_by_exception visit eof generate seed discar
 param_type result_type pointer reference const_reference difference_type iterator_category
 first_argument second_argument allocate deallocate construct destroy address min max eq lt
 test flip all any none set to_ulong to_ullong to_string _Find_first _Find_next
+tv_sec tv_usec tv_nsec uc_link uc_stack uc_mcontext uc_sigmask ss_sp ss_size ss_flags
 """.split())
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
