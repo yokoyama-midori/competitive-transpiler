@@ -1,8 +1,9 @@
 prelude
 bigint optional notriggers=BigInt,KARATSUBA_THRESHOLD,Mag
 int_promote optional notriggers=IAdd,ISub,IMul,INeg,IShl,IShr,FloorDiv,Mod,IntPow,Abs,ToStr,RangeNext,RangeContinues,CheckRangeStep,FloorDivK,ModK,BitAt,TrueDiv
+int_promote_div optional triggers=FloorDiv,Mod,FloorDivK,ModK,TrueDiv
 bigint_pow optional triggers=IntPow,PowMod
-bigint_numtheory optional triggers=GcdOf,Gcd,ISqrt
+bigint_numtheory optional triggers=GcdOf,Gcd,ISqrt,BitAt
 containers
 list
 dict optional triggers=Dict,MakeDict
@@ -13,6 +14,7 @@ numbers
 truth
 to_str
 io optional triggers=AsList,Truth
+io_stream optional triggers=StreamMode,StreamClose,BindTextStream,StreamBuffer,StreamFileno,StreamGetvalue,StreamWritelines
 input optional
 spread optional
 index_slice optional triggers=At,AtStore,Slice

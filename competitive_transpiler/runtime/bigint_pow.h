@@ -104,6 +104,19 @@ Int Int::powmod(const Int& a, const Int& e, const Int& m) {
 }
 
 }  // namespace big
+
+inline Int IntPow(const Int& base, const Int& exp) {
+  if (exp.sign() < 0)
+    Fatal("ValueError",
+          "negative exponent is not supported (the result would be float)");
+  if (!exp.is_small()) {
+    if (base.is_small() && (base.to_i64() == 0 || base.to_i64() == 1))
+      return base;
+    Fatal("OverflowError", "exponent too large");
+  }
+  return Int::pow(base, exp);
+}
+
 }  // namespace pyrt
 #endif  // COMPETITIVE_TRANSPILER_INT_PROMOTE
 

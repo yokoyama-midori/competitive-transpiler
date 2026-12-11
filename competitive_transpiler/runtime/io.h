@@ -180,42 +180,12 @@ inline bool StreamClosed(const TextStream& stream) {
   return ops.closed && ops.closed();
 }
 
-inline Str StreamMode(const TextStream& stream) {
-  const auto& ops = RequireTextStream(stream, "mode");
-  return ops.mode;
-}
-
-inline void StreamClose(const TextStream& stream) {
-  const auto& ops = RequireTextStream(stream, "close");
-  if (!ops.close) Fatal("AttributeError", "stream has no attribute 'close'");
-  ops.close();
-}
-
 inline const TextStreamOps& RequireOpenTextStream(const TextStream& stream,
                                                   const char* attr) {
   const auto& ops = RequireTextStream(stream, attr);
   if (ops.standard && ops.closed && ops.closed())
     Fatal("ValueError", "I/O operation on closed file.");
   return ops;
-}
-
-inline TextStream BindTextStream(TextStream stream, const char* attr) {
-  RequireTextStream(stream, attr);
-  return stream;
-}
-
-inline TextStream StreamBuffer(const TextStream& stream,
-                               const TextStream& original) {
-  RequireTextStream(stream, "buffer");
-  if (stream != original)
-    Fatal("AttributeError", "stream has no binary buffer");
-  return stream;
-}
-
-inline int64_t StreamFileno(const TextStream& stream) {
-  const auto& fileno = RequireOpenTextStream(stream, "fileno").fileno;
-  if (!fileno) Fatal("UnsupportedOperation", "fileno");
-  return fileno();
 }
 
 inline Str StreamRead(const TextStream& stream,
@@ -258,10 +228,6 @@ inline int64_t StreamWrite(const TextStream& stream, const Str& text) {
   return write(text);
 }
 
-inline void StreamWritelines(const TextStream& stream, const List<Str>& lines) {
-  for (const auto& line : lines.vec()) StreamWrite(stream, line);
-}
-
 inline void StreamFlush(const TextStream& stream) {
   RequireOpenTextStream(stream, "flush").flush();
 }
@@ -270,12 +236,6 @@ inline void FlushStdio() {
   if (Stdout() && !StreamClosed(Stdout())) StreamFlush(Stdout());
   if (OriginalStderr() && !StreamClosed(OriginalStderr()))
     StreamFlush(OriginalStderr());
-}
-
-inline Str StreamGetvalue(const TextStream& stream) {
-  const auto& getvalue = RequireTextStream(stream, "getvalue").getvalue;
-  if (!getvalue) Fatal("AttributeError", "stream has no attribute 'getvalue'");
-  return getvalue();
 }
 
 inline void Out(const Str& text, bool to_stderr = false) {

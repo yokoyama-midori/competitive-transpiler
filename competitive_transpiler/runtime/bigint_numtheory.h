@@ -55,6 +55,10 @@ Int Int::isqrt(const Int& a) {
 }
 
 }  // namespace big
+
+// (x >> k) & 1 (when codegen detects this form; no allocation).
+inline Int BitAt(const Int& x, const Int& k) { return x.bit_at(k); }
+
 }  // namespace pyrt
 #endif  // COMPETITIVE_TRANSPILER_INT_PROMOTE
 
