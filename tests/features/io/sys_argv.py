@@ -1,4 +1,4 @@
-# sys.argv: 引数なしで実行したとき、長さは 1（argv[0] は、CPython ではスクリプト、C++ では実行ファイルの名前なので、表示しない）。yukicoder no0047、no2621、no5020 由来
+# sys.argv: with no arguments its length is 1 (argv[0] differs between CPython and the generated C++, so it is not printed)
 import sys
 print(len(sys.argv), "LOCAL_DEBUG" in sys.argv, len(sys.argv) == 2)
 args = sys.argv

@@ -1,4 +1,4 @@
-# f 文字列の書式指定の中の {}（幅や精度を、変数で指定する。yukicoder no0107、no0286、no3275 の f"{V:0{N}b}" など）
+# Nested replacement fields in f-string format specs (width/precision given by variables)
 V, N = 5, 8
 print(f"{V:0{N}b}", f"{V:{N}}|", f"{V:<{N}}|", f"{V:>{N}d}|", f"{V:^{N}}|", f"{3.14159:{N}.{3}f}|", f"{'ab':*^{N}}|", f"{V:0{N + 2}b}"[::-1])
 w, p = 10, 2

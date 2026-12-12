@@ -1,6 +1,5 @@
-# 期待する失敗: 変換エラー
-# range の repr と str（CPython の test_range 由来）
-r = range(1)
-print(repr(r), range(2, 5), str(range(0, 10, 3)), repr(range(5, 0, -2)))
-print([range(3)], (range(2), 1), {"k": range(1, 2)})
-print(f"{range(4)}", str(range(0)), repr(range(0, 0)))
+# Display start and stop even for empty ranges; omit a unit step.
+whole = range(9)
+print(repr(whole), str(range(2, 8, 2)), repr(range(8, 2, -3)))
+print([range(6, 1, -2)], (range(11), "x"), {"r": range(3)})
+print(range(3, 3), f"{range(whole.start, whole.stop, 2)}", repr(range(-2, -9, -2)))

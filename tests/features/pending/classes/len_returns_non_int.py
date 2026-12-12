@@ -1,42 +1,39 @@
 # 期待する失敗: 変換エラー
-# __len__ が int 以外を返すと、len() は実行時に TypeError になる。変換器は、この形を、変換エラーにしている（MicroPython の builtin_len_user 由来）
+# Calling __len__ directly returns the raw value. Only len() requires an integer index.
+class Shelf:
+    def __init__(self):
+        self.books = ["a", "b", "c", "d"]
 
-class A:
     def __len__(self):
-        return 3
+        return len(self.books)
 
 
-print(len(A()))
+class Caption:
+    def __len__(self):
+        return "four"
 
 
-class B:
+class Dimensions:
+    def __len__(self):
+        return (2, 2)
+
+
+class Unknown:
     def __len__(self):
         return None
 
 
+print(len(Shelf()))
+print(Caption().__len__(), Dimensions().__len__(), Unknown().__len__())
 try:
-    len(B())
+    print(len(Caption()))
 except TypeError:
-    print("TypeError")
-
-
-class C:
-    def __len__(self):
-        return ""
-
-
+    print("invalid caption")
 try:
-    len(C())
+    print(len(Dimensions()))
 except TypeError:
-    print("TypeError")
-
-
-class D:
-    def __len__(self):
-        return ()
-
-
+    print("invalid dimensions")
 try:
-    len(D())
+    print(len(Unknown()))
 except TypeError:
-    print("TypeError")
+    print("unknown length")

@@ -1,4 +1,4 @@
-# itertools.product(*リストのリスト): 個数が実行時に決まる（yukicoder no1929、no2903）
+# itertools.product(*lists) with a runtime-determined number of iterables
 from itertools import product
 
 lists = [[1, 2], [3], [4, 5]]

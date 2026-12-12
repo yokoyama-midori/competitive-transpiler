@@ -1,5 +1,6 @@
-# 型の違う値の == と !=（結果は、常に False と True になる。CPython の test_unicode、test_dict、test_range 由来）
-print('abc' == b'abc', b'a' != 'a', b'' == '', 'x' != b'x')
-print([1] == (1,), [] == (), (1, 2) != [1, 2], [] != ())
-print('a' == [1], [1] != 'a', 1 == 'a', 'a' != 1, (1,) == 'a')
-print([1, 2] == [1, 2], (1,) == (1,), {1} == {1}, b'a' == b'a')
+# Equal contents do not make str and bytes, or list and tuple, equal.
+word = "seven"
+print(b"seven" != word, word == b"seven", b"" == "", "7" == 7)
+print((2, 4) == [2, 4], [2, 4] != (2, 4), () == [])
+print("x" == [9], [9] != "x", (9,) == "9", 3.5 == "3.5", 7 == "7", "7" != 7)
+print([2, 4] == [2, 4], (2, 4) == (2, 4), {2, 4} == {4, 2}, b"seven" == b"seven")

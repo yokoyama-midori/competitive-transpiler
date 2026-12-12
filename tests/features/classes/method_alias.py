@@ -1,4 +1,4 @@
-# class 本体の `別名 = メソッド名` は、そのメソッドの別名（yukicoder の `__repr__ = __str__`）
+# An alias assigned in the class body (e.g. __repr__ = __str__) refers to the same method
 class P:
     def __init__(self, x):
         self.x = x

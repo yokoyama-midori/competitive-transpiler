@@ -1,4 +1,4 @@
-# math.prod: int の積、float の積、start、list と tuple と range（yukicoder no1936 などの import 由来）
+# math.prod over int/float iterables (list, tuple, range), with and without start=
 import math
 print(math.prod([1, 2, 3, 4]), math.prod((2, 5)), math.prod([1.5, 2.0]), math.prod([2, 3], start=10), math.prod([1, 2], start=1.5), math.prod([0.1] * 3))
 x = [3, 4, 5]

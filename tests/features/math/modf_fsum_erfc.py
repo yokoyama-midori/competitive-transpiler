@@ -1,4 +1,4 @@
-# math.modf、math.fsum、math.erfc（yukicoder no0876、no2425、no2290、no8031 など）
+# math.modf, math.fsum, and math.erfc
 import math
 
 print(math.modf(3.75), math.modf(-3.75), math.modf(5.0), math.modf(-0.5), math.modf(float("inf")), math.modf(0.0))

@@ -1,4 +1,4 @@
-# input(プロンプト): プロンプトを、改行なしで、標準出力へ書く（yukicoder no3501 など）
+# input(prompt) writes the prompt to standard output without a newline
 n = int(input("n = "))
 s = input("s: ")
 print(n, s)

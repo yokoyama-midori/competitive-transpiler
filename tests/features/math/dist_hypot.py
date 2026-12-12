@@ -1,4 +1,4 @@
-# math.dist と math.hypot: CPython 3.12 と同じ、2 倍長の演算で誤差を小さくする手順（yukicoder no1936 など）。ランダムな値で、最後の桁まで一致する
+# Compare math.dist and math.hypot with CPython down to the last digit on random inputs.
 import math, random
 random.seed(5)
 print(math.dist([0, 0], [3, 4]), math.dist((1, 2, 3), (4, 6, 3)), math.dist([1.5, 2.5], [0.5, -1.5]), math.dist((7,), (3,)))

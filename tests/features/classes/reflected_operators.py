@@ -1,6 +1,5 @@
-# 反射演算: 左辺が int / float で、右辺がクラスのとき、右辺のクラスの __radd__、__rsub__、__rmul__ などが呼ばれる
-# 左辺がクラスでも、そのクラスに __add__ などがなければ、右辺のクラスの反射メソッドが呼ばれる（yukicoder no2683 の ModInt）
-# （メソッドの引数は、型が 1 通りの形にしてある。int と M の両方を受ける形は、別の制限）
+# Reflected operators: when a class lacks __add__ etc., the other operand's reflected method (__radd__, __rsub__, ...) is called; likewise for int/float on the left
+# Method arguments accept a single type shape; accepting both int and M is a separate limitation
 MOD = 1000000007
 
 

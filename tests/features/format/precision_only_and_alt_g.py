@@ -1,6 +1,8 @@
-# 型を省いた書式で精度だけを指定する場合（format(x, '.4')）と、% 書式の # 指定（CPython の test_float、test_format 由来）
-print(format(1234.56, '.4'), format(1234.5, '.3'), format(0.0001234, '.2'), format(12345678.0, '.10'))
-print(format(1.0, '.3'), format(100.0, '.1'), format(123456.0, '.2'), format(0.5, '.1'))
-print(f"{1234.56:.4}", f"{1e20:.3}", f"{1.5:10.3}|", f"{12.5:<10.2}|")
-print('%#.3g' % 1505.0, '%#g' % 1.5, '%#.3g' % 0.5, '%#G' % 1e-5, '%#.0f' % 3.0, '%#.0e' % 3.0)
-print('%#x' % 255, '%#o' % 8, '%#X' % 255)
+# Compare precision-only formatting with g and check alternate forms.
+xs = [9876.54, 3.14159, 0.0009876, 250.0]
+for x in xs:
+    print(format(x, '.1'), format(x, '.3'), format(x, '.3g'), format(x, '.5'))
+print(f"{9876.54:.4}", f"{2.5e18:.3}", f"{3.5:>12.4}|", f"{9876.5:<12.3}|")
+for x in [2500.0, 2.5, 0.25, 2.5e-6, 25000.0]:
+    print('%#.4g' % x, '%#g' % x, '%#G' % x, '%#.0f' % x, '%#.0e' % x)
+print('%#x' % 4095, '%#o' % 64, '%#X' % 2748)

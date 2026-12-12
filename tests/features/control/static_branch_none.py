@@ -1,5 +1,4 @@
-# 型から条件の真偽が決まる分岐（None の判定）で、通らない側の本体は、実行されない（型の検査にも回さない）
-# yukicoder No.838 の `LIST(N=None)`（N は常に None）、No.318 の `if self.list:`（self.list は常に None）由来
+# Branches whose outcome is fixed by type (None checks): the untaken side is neither executed nor type-checked
 
 
 def make(n=None):

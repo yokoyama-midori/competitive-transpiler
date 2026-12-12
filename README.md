@@ -106,3 +106,16 @@ The verification job fails on a WA, RE, or MLE verdict. A TLE is reported in the
 - `tests/librarychecker/`: Library Checker solutions and verification scripts.
 - `tools/`: Site bundler (`build_site.py`) and shared test-runner helpers.
 - `build/`, `.cache/`: Generated files and caches (not tracked).
+
+## License
+
+Competitive Transpiler and its C++ runtime are available under the
+[Zero-Clause BSD License (0BSD)](LICENSE). You can submit, modify, and
+redistribute generated C++ without including a license notice or crediting
+Competitive Transpiler. This does not change the license of your input code.
+
+Third-party components of the browser interface retain their own licenses:
+[Primer](site/primer/LICENSE), [Lucide](site/lucide-license.txt),
+[Octicons](site/octicons-license.txt), and the
+[editor dependencies](https://yokoyama-midori.github.io/competitive-transpiler/vendor/third-party-licenses.txt).
+The hosted converter loads [Pyodide](https://github.com/pyodide/pyodide/blob/0.27.7/LICENSE) from a CDN.

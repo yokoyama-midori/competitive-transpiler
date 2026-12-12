@@ -1,4 +1,4 @@
-# Fraction.is_integer と、math.floor、ceil、trunc に Fraction を渡す形（yukicoder no2954、no3307、no3362 など）
+# Fraction.is_integer() and passing Fraction values to math.floor, math.ceil, and math.trunc
 import math
 from fractions import Fraction
 

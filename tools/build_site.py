@@ -3,10 +3,10 @@
 作るもの:
   site/competitive_transpiler.zip   変換器（competitive_transpiler/ の Python ファイル、ランタイムの .h、runtime/ORDER）。ページが、Pyodide の中で展開する
   site/pyodide/     Pyodide 本体（--pyodide を指定したときだけ。ない場合、ページは、CDN（jsDelivr）から読む）
-  site/vendor/codemirror.js  CodeMirror のバンドル（site-src/ から esbuild で生成。Node.js が必要）
+  site/vendor/      Browser editor bundle and third-party licenses (requires Node.js)
 
 使い方:
-  uv run python tools/build_site.py                                  # competitive_transpiler.zip だけ
+  uv run python tools/build_site.py
   uv run python tools/build_site.py --pyodide PATH/node_modules/pyodide   # Pyodide も、site/pyodide/ にコピー
 ローカルで試す: uv run python -m http.server 8000 --directory site  （ブラウザで http://localhost:8000）
 """
@@ -47,6 +47,7 @@ def _write_entry(z: zipfile.ZipFile, name: str, data: bytes) -> None:
 def build_zip(dest: Path) -> int:
     src = ROOT / "competitive_transpiler"
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        _write_entry(z, "competitive_transpiler/LICENSE", (ROOT / "LICENSE").read_bytes())
         for p in sorted(src.rglob("*")):
             # _build_info.py is generated below; never copy a stale file from the source tree.
             if (p.is_file() and "__pycache__" not in p.parts and p.name != "_build_info.py"
@@ -65,9 +66,7 @@ def build_editor_bundle() -> None:
         raise SystemExit("npm が見つかりません: エディタのバンドルには Node.js が必要です")
     subprocess.run([npm, "ci", "--ignore-scripts", "--no-fund", "--no-audit"], cwd=src, check=True)
     dest = SITE / "vendor" / "codemirror.js"
-    dest.parent.mkdir(exist_ok=True)
-    subprocess.run([npm, "exec", "--", "esbuild", "editor.js", "--bundle", "--minify",
-                    "--format=esm", f"--outfile={dest}"], cwd=src, check=True)
+    subprocess.run(["node", "build.js"], cwd=src, check=True)
     print(f"site/vendor/codemirror.js: {dest.stat().st_size} バイト")
 
 

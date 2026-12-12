@@ -1,3 +1,5 @@
-# 書式指定の z（丸めたあとの負のゼロを、正のゼロにする。Python 3.11 以降。CPython の test_format 由来）
-print(f'{0.0:z.1f}', f'{-0.0:z.1f}', f'{-0.0001:z.1f}', f'{-1.5:z.1f}', f'{-0.0001:.1f}')
-print(format(-0.0, 'z'), format(-0.4, 'z.0f'), '{:z.2e}'.format(-1e-9), '{:+z.1f}'.format(-0.01))
+# Suppress a negative sign only if the rounded result is zero.
+for x in [-0.0051, -0.0049, -0.0, 0.0]:
+    print(format(x, 'z'), f'{x:z.2f}', f'{x:.2f}')
+tiny = -0.0049
+print(format(-0.0, 'z.3f'), format(tiny * 10, 'z.0f'), '{:z.3e}'.format(-1e-12), '{:+z.2f}'.format(tiny))

@@ -1,4 +1,4 @@
-# 別名を含むタプルどうしの代入（INF, ipt = float('inf'), sys.stdin.readline）。yukicoder no2924、no2927、no2928 由来
+# Tuple assignment including an alias (INF, ipt = float('inf'), sys.stdin.readline)
 import sys
 INF, LINF, ipt = float('inf'), 1 << 60, sys.stdin.readline
 n = int(ipt())

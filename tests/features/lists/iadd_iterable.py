@@ -1,4 +1,4 @@
-# list += 反復できる値（tuple、str、set、dict、range、ジェネレータ）は、extend と同じ（yukicoder no3386、no3650、no2323 など）
+# list += with an iterable (tuple, str, set, dict, range, generator) behaves like extend()
 a = [1]
 a += (2, 3)
 a += [4]

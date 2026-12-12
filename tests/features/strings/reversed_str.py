@@ -1,4 +1,4 @@
-# reversed(str): 1 文字ずつの文字列を、逆順に取り出す（yukicoder no0436、no3053、no3382 由来）
+# reversed(str) yields the characters of a string in reverse order
 s = "abc123"
 print("".join(reversed(s)), list(reversed("xyz")), [int(c) for c in reversed("123")], list(map(int, reversed("45"))))
 for c in reversed("hey"):

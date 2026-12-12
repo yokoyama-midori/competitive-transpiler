@@ -1,4 +1,4 @@
-# heapq.nsmallest と nlargest（key= 付きを含む。sorted(...)[:n] と同じ結果。yukicoder no5022 など）
+# Select the smallest and largest items with and without a custom key.
 import heapq
 
 a = [5, 1, 4, 2, 3, 2]

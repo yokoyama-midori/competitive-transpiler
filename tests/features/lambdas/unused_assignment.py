@@ -1,4 +1,4 @@
-# どこからも読まれない lambda の代入（関数の中、if の中を含む）は、取り除かれる。読まれるものは残る（yukicoder no3645 由来）
+# Unused lambda assignments (including inside functions and if blocks) are removed; used ones remain
 import sys
 class K:
     def run(self):

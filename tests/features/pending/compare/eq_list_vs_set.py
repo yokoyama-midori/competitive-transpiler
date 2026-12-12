@@ -1,5 +1,9 @@
 # 期待する失敗: 変換エラー
-# list と set の == と !=。dict の keys() と items() は、内部では list として扱っているので、set との比較（Python では True になる）と
-# 区別できず、変換エラーにしている。区別できるようになれば、この test が通る（CPython の test_dict、test_unicode 由来）
-print([1] == {1}, {1} == [1], {1, 2} != [1, 2], [] == set())
-print({1: 1}.keys() == {1}, {1: 1}.items() == {(1, 1)}, {1: 1}.keys() != {2}, {1: 1, 2: 2}.keys() == {2, 1})
+# A list never equals a set with the same elements, in either operand
+# order, while dict views compare as sets (order does not matter).
+# The transpiler represents dict keys()/items() like lists internally, so
+# it cannot distinguish a list/set comparison from a view/set comparison
+# and rejects both with a conversion error; when that is fixed, this passes.
+d = {7: 49, 8: 64}
+print([7, 8] == {7, 8}, {7, 8} != [7, 8], [] == set())
+print(d.keys() == {8, 7}, d.items() == {(7, 49), (8, 64)}, d.keys() != {7}, d.items() != {(8, 64)})

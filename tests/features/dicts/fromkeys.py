@@ -1,4 +1,4 @@
-# dict.fromkeys(反復できる値, 値)（yukicoder no3502 など）。値は、すべてのキーで同じオブジェクト
+# dict.fromkeys(iterable, value); every key shares the same value object
 d = dict.fromkeys([1, 2, 3], 0)
 d[2] += 5
 e = dict.fromkeys(range(2), [0])

@@ -1,5 +1,4 @@
-# 型から条件の真偽が決まる分岐（type(x) == T、isinstance）で、通らない側の本体は、型の検査にも回さない
-# yukicoder の FPS（多項式のクラス）の `__mul__` で、type(other) == int の分岐が、other が FPS のときは通らないことに由来
+# Branches whose outcome is fixed by type (type(x) == T, isinstance): the untaken side is not type-checked
 
 
 class Poly:

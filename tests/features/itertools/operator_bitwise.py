@@ -1,4 +1,4 @@
-# operator.and_、or_、xor、lshift、rshift（直接の呼び出しと、reduce、accumulate、key= に渡す形。yukicoder no2535、no2557、no2894 など）
+# operator.and_, or_, xor, lshift, rshift called directly and passed to reduce, accumulate, and key=
 from functools import reduce
 from itertools import accumulate
 from operator import and_, lshift, or_, rshift, xor

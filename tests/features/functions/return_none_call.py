@@ -1,4 +1,4 @@
-# None を返す関数の呼び出しや print の値を、return で返す（return print(x)、return g(x)、lambda: print(...)。yukicoder no2786、no2871、no3787 由来）
+# Returning the result of a call that returns None (return g(x), return print(x), lambda: print(...))
 def g(x):
     print(x)
 def f(x):

@@ -1,4 +1,8 @@
-# 文字列の書式で、0 を埋め文字として使う（'<'、'>'、'^' の指定つき。CPython の test_unicode 由来）
-print('{0:<08s}'.format('result'), '{0:>08s}'.format('ab'), '{0:^08s}'.format('ab'), '{:08s}'.format('ab'))
-print(f"{'ab':<08}|", f"{'ab':>08}|", f"{'ab':^08}|", f"{'ab':08}|")
-print('%08s|%-8s|' % ('ab', 'cd'))
+# Compare the zero flag with explicit zero fill. The legacy %s uses spaces.
+name = "ACE"
+print('{0:>09s}'.format(name), '{0:<09s}'.format(name), '{0:^09s}'.format(name), '{:09s}'.format(name))
+word = "xy"
+print(f"{word:0<6}|", f"{word:0>6}|", f"{word:0^7}|", f"{word:06}|")
+print(f"{word:<06}|{word:>06}|{word:^07}|")
+print('%07s|%-7s|' % (word, 'end'))
+print('[{:0>4s}]'.format(''))
