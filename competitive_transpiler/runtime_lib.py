@@ -328,11 +328,26 @@ def joined(names: list[str], known: dict[str, bool], replacements: dict[str, str
     mods = [m for m in all_mods if m.name in selected]
     position = {m.name: i for i, m in enumerate(all_mods)}
     parts = []
+    includes = []
     for m in mods:
         # A file's include guard counts as defined exactly when that file precedes this one in the bundle
         # (some headers use another file's guard macro as a feature test).
         guards = {f"COMPETITIVE_TRANSPILER_RUNTIME_{o.name.upper()}_H_":
                   o.name in selected and position[o.name] < position[m.name] for o in all_mods}
         source = replacements[m.name] if m.name in replacements else m.text
-        parts.append(bundled_text(m, {**known, **guards}, source))
-    return "".join(parts)
+        text = bundled_text(m, {**known, **guards}, source)
+        # Keep the standard headers of optional modules ahead of compact
+        # macros. Only lift the initial unconditional include block; never
+        # cross a conditional, a macro definition, or a declaration.
+        if m.name != 'prelude':
+            lines = text.splitlines(keepends=True)
+            for i, line in enumerate(lines):
+                if not line.strip() or line.lstrip().startswith('//'):
+                    continue
+                if not re.fullmatch(r'\s*#include\s*<\w+>\s*', line):
+                    break
+                includes.append(line)
+                lines[i] = ''
+            text = ''.join(lines)
+        parts.append(text)
+    return ''.join(includes + parts)
