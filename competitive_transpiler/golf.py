@@ -186,6 +186,79 @@ def _width(tokens: list[Tok]) -> int:
     return sum(len(t[1].encode()) for t in tokens) + sum(_space(a, b) for a, b in zip(tokens, tokens[1:]))
 
 
+def _eligible(t: Token) -> bool:
+    return isinstance(t, Alias) or (t[0] != 'preproc' and '\n' not in t[1] and t[1] not in ('#', '##', '%:', '%:%:'))
+
+
+def _repeats(body: list[Token]):
+    """Yield repeated prefixes and their occurrences, bounded to 48 tokens."""
+    # Use one code point per token for compact suffix keys. Barriers cannot
+    # participate in a match, even if two directives are identical.
+    ids = {}
+    keys = [ids.setdefault(t, len(ids) + 1) if _eligible(t) else 0 for t in body]
+    if len(ids) > 0x10ffff:
+        return
+    packed = ''.join(map(chr, keys))
+    order = sorted(range(len(keys)), key=lambda i: packed[i:i + 48])
+    stack = []
+    for j in range(1, len(order) + 1):
+        length = 0
+        if j < len(order):
+            a, b = order[j - 1], order[j]
+            limit = min(48, len(keys) - max(a, b))
+            while length < limit and keys[a + length] and keys[a + length] == keys[b + length]:
+                length += 1
+        # An interval ends when the next suffix has a shorter common prefix.
+        start = j - 1
+        while stack and stack[-1][0] > length:
+            width, start = stack.pop()
+            yield width, order[start:j]
+        if length >= 3 and (not stack or stack[-1][0] < length):
+            stack.append((length, start))
+
+
+def _long_macros(body: list[Token], definitions: Definitions) -> list[Token]:
+    """Find profitable repeats even when no individual pair pays for a definition."""
+    tokens = [_estimate(t) for t in body]
+    # Prefix sums make the cost of scoring a repeat independent of its length.
+    widths = [0]
+    for i, t in enumerate(tokens):
+        widths.append(widths[-1] + len(t[1].encode()) + (_space(tokens[i - 1], t) if i else 0))
+    candidates = []
+    for length, starts in _repeats(body):
+        i = starts[0]
+        width = widths[i + length] - widths[i] - (_space(tokens[i - 1], tokens[i]) if i else 0)
+        gain = len(starts) * (width - 2) - (12 + width)
+        if gain > 0:
+            candidates.append((gain, length, width, starts))
+    occupied = bytearray(len(body))
+    replacements = {}
+    for _, length, width, starts in sorted(candidates, key=lambda c: -c[0]):
+        if len(definitions) >= 3000:
+            break
+        selected = []
+        gain = -(12 + width)
+        end = -1
+        for i in sorted(starts):
+            if i < end or any(occupied[i:i + length]):
+                continue
+            left = _PLACEHOLDER if i == end else (tokens[i - 1] if i else None)
+            end = i + length
+            right = tokens[end] if end < len(tokens) else None
+            gain += (width - 2 + _space(left, tokens[i]) + _space(tokens[end - 1], right)
+                     - _space(left, _PLACEHOLDER) - _space(_PLACEHOLDER, right))
+            selected.append(i)
+        if gain <= 0:
+            continue
+        alias = Alias(f'macro{len(definitions)}', '')
+        definitions[alias] = tuple(body[selected[0]:selected[0] + length])
+        for i in selected:
+            occupied[i:i + length] = b'\1' * length
+            tokens[i] = tokens[i + length - 1] = _PLACEHOLDER
+            replacements[i] = alias
+    return [replacements.get(i, t) for i, t in enumerate(body) if not occupied[i] or i in replacements]
+
+
 def _mine_macros(tokens: list[Token]) -> tuple[list[Token], Definitions]:
     """Byte-weighted Re-Pair. Stable list indices preserve source order.
 
@@ -203,17 +276,14 @@ def _mine_macros(tokens: list[Token]) -> tuple[list[Token], Definitions]:
     serial = count()
     versions = {}
 
-    def eligible(t: Token) -> bool:
-        return isinstance(t, Alias) or (t[0] != 'preproc' and '\n' not in t[1] and t[1] not in ('#', '##', '%:', '%:%:'))
-
     def update(i: int, add: bool, *, pair_only: bool = False) -> None:
-        if not 0 <= i < n or not eligible(work[i]):
+        if not 0 <= i < n or not _eligible(work[i]):
             return
         t = work[i]
         j = nxt[i]
         if not pair_only and not isinstance(t, Alias) and len(t[1].encode()) > 2:
             change((t,), i, add)
-        if j < n and eligible(work[j]):
+        if j < n and _eligible(work[j]):
             change((t, work[j]), i, add)
 
     def change(pattern: Pattern, i: int, add: bool) -> None:
@@ -283,6 +353,12 @@ def _mine_macros(tokens: list[Token]) -> tuple[list[Token], Definitions]:
     while i < n:
         result.append(work[i])
         i = nxt[i]
+    # Rebuild the suffix order once to catch repeats formed by the first batch.
+    for _ in range(2):
+        before = len(definitions)
+        result = _long_macros(result, definitions)
+        if len(definitions) == before or len(definitions) >= 3000:
+            break
     return result, definitions
 
 
