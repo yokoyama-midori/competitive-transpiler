@@ -68,34 +68,70 @@ def candidates(parent, source: bytes):
         yield start, end, decl.spelling
 
 
+def binding(target, header):
+    """Return a stable scope and spelling, or None for external/protocol names."""
+    # Constructors, destructors and type references all follow the class.
+    if target.kind in {K.CONSTRUCTOR, K.DESTRUCTOR}:
+        target = target.semantic_parent
+    if not target or not target.spelling.isidentifier():
+        return None
+    word = target.spelling
+    owner = target.semantic_parent
+    if not owner:
+        return None
+    if target.kind in {K.VAR_DECL, K.PARM_DECL} and owner.kind in FUNCTIONS | {K.CONSTRUCTOR, K.DESTRUCTOR}:
+        # A block can shadow another binding in the same function. Group by
+        # declaration location, not function name, AST traversal order or USR.
+        loc = target.location
+        if len(word) > 2 and loc.file and loc.file.name == header:
+            return ('local', Path(header).stem, loc.offset), word
+        return None
+    path = []
+    if owner.kind in RECORDS:
+        if target.kind not in {K.FIELD_DECL, K.CXX_METHOD, K.FUNCTION_TEMPLATE, K.VAR_DECL}:
+            return None
+        if target.kind == K.CXX_METHOD and target.is_virtual_method():
+            return None
+        if word in {'begin', 'end', 'swap', 'get', 'size', 'data', 'empty', 'hash_value', 'generate',
+                    'min', 'max', 'result_type', 'value_type', 'param', 'seed', 'discard', 'first', 'second'}:
+            return None
+        while owner and owner.kind in RECORDS and owner.spelling:
+            path.append('class:' + owner.spelling)
+            owner = owner.semantic_parent
+    while owner and owner.kind == K.NAMESPACE and owner.spelling:
+        path.append(owner.spelling)
+        owner = owner.semantic_parent
+    if path and path[-1] == 'pyrt' and owner and owner.kind == K.TRANSLATION_UNIT:
+        return tuple(reversed(path)), word
+    return None
+
+
 def exported_names(ns, source, positions):
-    """Map runtime namespace declarations and resolved references to overload sets.
+    """Map runtime declarations and resolved references to binding groups.
 
     Never infer ownership of members or dependent calls from spelling. Record
     the end byte of the identifier, not the cursor's (possibly qualified) range.
     """
+    header = ns.location.file.name
     for cursor in ns.walk_preorder():
         if cursor.kind.is_declaration():
             target = cursor
-        elif cursor.kind in {K.DECL_REF_EXPR, K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF, K.OVERLOADED_DECL_REF}:
+        elif cursor.kind in {K.DECL_REF_EXPR, K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF, K.OVERLOADED_DECL_REF,
+                             K.MEMBER_REF, K.MEMBER_REF_EXPR, K.VARIABLE_REF}:
             target = cursor.referenced
         else:
             continue
-        if not target or not target.spelling.isidentifier():
-            continue
-        owner = target.semantic_parent
-        path = []
-        while owner and owner.kind == K.NAMESPACE and owner.spelling:
-            path.append(owner.spelling)
-            owner = owner.semantic_parent
-        if not path or path[-1] != 'pyrt' or not owner or owner.kind != K.TRANSLATION_UNIT:
+        if not target or not (key := binding(target, header)):
             continue
         loc = cursor.location
-        if not loc.file or loc.file.name != ns.location.file.name:
+        if not loc.file or loc.file.name != header:
             continue
-        word = target.spelling.encode()
-        if source.startswith(word, loc.offset):
-            positions[loc.offset + len(word)].add((tuple(reversed(path)), target.spelling))
+        word = key[1].encode()
+        start = loc.offset
+        if target.kind == K.DESTRUCTOR and source.startswith(b'~', start):
+            start += 1
+        if source.startswith(word, start):
+            positions[start + len(word)].add(key)
 
 
 def analyze(headers):
@@ -170,7 +206,7 @@ def main():
     symbols = {name for spans in ranges.values() for _, _, name in spans}
     data = {'version': VERSION, 'sha256': fingerprint(headers), 'parser': 'clang-20 c++17',
             'modules': {n: make_module(ranges[n], words[n], symbols) for n in headers}}
-    namespaces = {('pyrt',): 0}
+    scopes = {('pyrt',): 0}
     for name, module in data['modules'].items():
         # Validate exact token boundaries, including macro expansion locations.
         exports = defaultdict(list)
@@ -180,7 +216,7 @@ def main():
             if targets and len(targets) == 1:
                 path, spelling = next(iter(targets))
                 if word == spelling:
-                    exports[namespaces.setdefault(path, len(namespaces))].append(end)
+                    exports[scopes.setdefault(path, len(scopes))].append(end)
         module['exports'] = exports
     if not any(m['exports'] for m in data['modules'].values()):
         raise ValueError('No runtime symbol positions found')
