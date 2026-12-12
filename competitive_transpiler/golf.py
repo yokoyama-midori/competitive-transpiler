@@ -8,10 +8,11 @@ compress tokens that must retain their original spelling after expansion.
 
 from __future__ import annotations
 
+import heapq
 import re
 from collections import Counter
 from dataclasses import dataclass
-from itertools import product
+from itertools import count, product
 
 from .cpp_tokens import Stream, Tok, needs_space as _needs_space, scan
 
@@ -64,13 +65,6 @@ first_argument second_argument allocate deallocate construct destroy address min
 test flip all any none set to_ulong to_ullong to_string _Find_first _Find_next
 """.split())
 
-def _int64c(toks: list[Tok]) -> list[Tok]:
-    """Rewrite the INT64_C macro name to the type name int64_t (the macro
-    expansion that follows shortens it further, and a functional cast avoids
-    the long-long literal overload ambiguity in promote mode)."""
-    return [("ident", "int64_t") if tok == ("ident", "INT64_C") else tok for tok in toks]
-
-
 def _attribute_spellings(toks: list[Tok]) -> set[str]:
     """Identifier spellings inside attribute specifiers (__attribute__((...))
     and [[...]]). Attribute names are contextual identifiers with external
@@ -110,7 +104,7 @@ def _attribute_spellings(toks: list[Tok]) -> set[str]:
     return out
 
 
-_FIRST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+_FIRST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _REST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
 
@@ -120,34 +114,6 @@ def _name_pool():
         for picked in product(_FIRST, *([_REST] * (length - 1))):
             yield "".join(picked)
         length += 1
-
-
-class _Pool:
-    """Short names in increasing length order, skipping unusable spellings."""
-
-    def __init__(self, spellings: set[str], excluded: set[str]) -> None:
-        self._gen = (name for name in _name_pool()
-                     if name not in spellings and name not in KEYWORDS and name not in excluded)
-        self._buffer: list[str] = []
-        self._index = 0
-        self._peeked_len: int | None = None
-
-    def _ensure(self, index: int) -> None:
-        while len(self._buffer) <= index:
-            self._buffer.append(next(self._gen))
-
-    def fresh(self) -> str:
-        self._ensure(self._index)
-        name = self._buffer[self._index]
-        self._index += 1
-        self._peeked_len = None
-        return name
-
-    def peek_len(self) -> int:
-        if self._peeked_len is None:
-            self._ensure(self._index)
-            self._peeked_len = len(self._buffer[self._index])
-        return self._peeked_len
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,239 +168,241 @@ def direct_rename(stream: Stream) -> list[Tok | Alias]:
     return result
 
 
-def _materialize(tokens: list[Tok | Alias], pool: _Pool) -> list[Tok]:
-    """Bridge to the spelling-based macro miner, which needs concrete names."""
-    counts = Counter(t for t in tokens if isinstance(t, Alias))
-    names = {}
-    for alias, _ in counts.most_common():
-        names[alias] = pool.fresh() if pool.peek_len() < len(alias.original.encode()) else alias.original
-    return [('ident', names[t]) if isinstance(t, Alias) else t for t in tokens]
+Token = Tok | Alias
+Pattern = tuple[Token, ...]
+Definitions = dict[Alias, Pattern]
+_PLACEHOLDER = ('ident', 'xx')
 
 
-def _plan(stream: Stream) -> tuple[list[str], list[Tok]]:
-    spellings = {word for kind, word in stream.tokens if kind == 'ident'}
-    excluded = NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES) | stream.protected
-    pool = _Pool(spellings, excluded)
-    toks = _int64c(_materialize(direct_rename(stream), pool))
-    # Unresolved names can be compressed only by restoring their spelling
-    # through expansion, never by changing their declaration or use.
-    prefix = _mine_macros(toks, pool, (spellings | {'int64_t'}) - stream.protected)
-    return prefix, toks
+def _estimate(token: Token) -> Tok:
+    return _PLACEHOLDER if isinstance(token, Alias) else token
 
 
-def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]:
-    """Greedily macroize by byte saving: single tokens from one_words and
-    repeated adjacent pairs (byte-weighted Re-Pair) compete in one heap.
-    Each pick is validated by its exact delta (boundary spacing included)
-    before committing. Pair bodies may reference earlier aliases, so patterns
-    grow hierarchically without a length cap. `toks` is rewritten in place."""
-    import heapq
-    from itertools import count
+def _space(a: Tok | None, b: Tok | None) -> int:
+    return int(bool(a and b and a[0] != 'preproc' and b[0] != 'preproc' and _needs_space(a, b)))
 
-    n = len(toks)
-    if n < 2:
-        return []
-    kind = [k for k, _ in toks]
-    text = [t for _, t in toks]
-    widths = [len(t.encode('utf-8')) for t in text]
-    prv = [i - 1 for i in range(n)]
-    nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
-    alive = bytearray(b"\x01" * n)
-    occ: dict[tuple[Tok, Tok], set[int]] = {}
-    occ_freq: dict[tuple[Tok, Tok], int] = {}
-    occ1: dict[str, set[int]] = {}
 
-    def pattern_of(l: int, r: int) -> tuple[Tok, Tok]:
-        return ((kind[l], text[l]), (kind[r], text[r]))
+def _width(tokens: list[Tok]) -> int:
+    return sum(len(t[1].encode()) for t in tokens) + sum(_space(a, b) for a, b in zip(tokens, tokens[1:]))
 
-    def add_occ(left: int, right: int) -> None:
-        if kind[left] != "preproc" and kind[right] != "preproc":
-            pat = pattern_of(left, right)
-            positions = occ.setdefault(pat, set())
-            if left not in positions:
-                positions.add(left)
-                occ_freq[pat] = occ_freq.get(pat, 0) + 1
 
-    def drop_occ(pat: tuple[Tok, Tok], left: int) -> None:
-        positions = occ.get(pat)
-        if positions and left in positions:
-            positions.discard(left)
-            occ_freq[pat] -= 1
+def _mine_macros(tokens: list[Token]) -> tuple[list[Token], Definitions]:
+    """Byte-weighted Re-Pair. Stable list indices preserve source order.
 
-    for i in range(n - 1):
-        add_occ(i, i + 1)
+    Store only live occurrences. A merge keeps the left slot, so only pairs
+    touching a changed slot need to be reindexed. Singles compete with pairs.
+    """
+    definitions: Definitions = {}
+    n = len(tokens)
+    prev = list(range(-1, n - 1))
+    nxt = list(range(1, n + 1))
+    work = tokens.copy()
+    positions: dict[Pattern, set[int]] = {}
+    dirty: dict[Pattern, None] = {}
+    heap = []
+    serial = count()
+    versions = {}
+
+    def eligible(t: Token) -> bool:
+        return isinstance(t, Alias) or (t[0] != 'preproc' and '\n' not in t[1] and t[1] not in ('#', '##', '%:', '%:%:'))
+
+    def update(i: int, add: bool, *, pair_only: bool = False) -> None:
+        if not 0 <= i < n or not eligible(work[i]):
+            return
+        t = work[i]
+        j = nxt[i]
+        if not pair_only and not isinstance(t, Alias) and len(t[1].encode()) > 2:
+            change((t,), i, add)
+        if j < n and eligible(work[j]):
+            change((t, work[j]), i, add)
+
+    def change(pattern: Pattern, i: int, add: bool) -> None:
+        if add:
+            positions.setdefault(pattern, set()).add(i)
+        else:
+            positions[pattern].remove(i)
+        dirty[pattern] = None
+
+    def enqueue() -> None:
+        for pattern in dirty:
+            freq = len(positions[pattern])
+            versions.pop(pattern, None)
+            if freq < 2:
+                continue
+            width = _width([_estimate(t) for t in pattern])
+            saving = freq * (width - 2) - (12 + width)
+            if saving > 0:
+                version = versions[pattern] = next(serial)
+                heapq.heappush(heap, (-saving, version, pattern, width))
+        dirty.clear()
+
+    def neighbor(i: int) -> Tok | None:
+        return _estimate(work[i]) if 0 <= i < n else None
+
     for i in range(n):
-        if kind[i] == "ident" and text[i] in one_words:
-            occ1.setdefault(text[i], set()).add(i)
-
-    def spacing(l: int, r: int) -> int:
-        return 1 if _needs_space((kind[l], text[l]), (kind[r], text[r])) else 0
-
-    def sample_live(pattern: tuple[Tok, Tok]) -> int:
-        """Return a live occurrence of the pattern, discarding dead ones."""
-        positions = occ.get(pattern)
-        if not positions:
-            return -1
-        while positions:
-            left = next(iter(positions))
-            r = nxt[left] if alive[left] else -1
-            if r >= 0 and alive[r] and (kind[left], text[left]) == pattern[0] and (kind[r], text[r]) == pattern[1]:
-                return left
-            drop_occ(pattern, left)
-        return -1
-
-    def prune1(word: str) -> int:
-        positions = occ1.get(word)
-        if not positions:
-            return -1
-        found = -1
-        for node in list(positions):
-            if alive[node] and text[node] == word:
-                found = node
-            else:
-                positions.discard(node)
-        return found
-
-    def estimate_pair(pattern: tuple[Tok, Tok], left: int) -> int:
-        r = nxt[left]
-        alias_len = pool.peek_len()
-        body_len = widths[left] + widths[r] + spacing(left, r)
-        per = body_len - alias_len
-        return occ_freq.get(pattern, 0) * per - (alias_len + body_len + 10)
-
-    def estimate_one(word: str) -> int:
-        alias_len = pool.peek_len()
-        width = len(word.encode())
-        return len(occ1[word]) * (width - alias_len) - (alias_len + width + 10)
-
-    def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
-        """Byte delta of replacing every live occurrence, including boundary
-        spacing; dead positions are dropped from the index along the way."""
-        total = -(alias_len + sum(len(t.encode()) for _, t in pattern) + int(_needs_space(*pattern)) + 10)
-        alias_tok: Tok = ("ident", "x" * alias_len)
-        for left in list(occ[pattern]):
-            r = nxt[left] if alive[left] else -1
-            if r < 0 or not alive[r] or (kind[left], text[left]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
-                drop_occ(pattern, left)
-                continue
-            p, q = prv[left], nxt[r]
-            before = widths[left] + spacing(left, r) + widths[r]
-            if p >= 0 and kind[p] != "preproc":
-                before += spacing(p, left)
-            if q >= 0 and kind[q] != "preproc":
-                before += spacing(r, q)
-            after = alias_len
-            if p >= 0 and kind[p] != "preproc" and _needs_space((kind[p], text[p]), alias_tok):
-                after += 1
-            if q >= 0 and kind[q] != "preproc" and _needs_space(alias_tok, (kind[q], text[q])):
-                after += 1
-            total += before - after
-        return total
-
-    heap: list[tuple[int, int, int, object]] = []
-    seq_counter = count()
-
-    def push_pair(pattern: tuple[Tok, Tok]) -> None:
-        left = sample_live(pattern)
-        if left < 0:
-            return
-        s = estimate_pair(pattern, left)
-        if s > 0:
-            heapq.heappush(heap, (-s, next(seq_counter), 1, pattern))
-
-    def push_one(word: str) -> None:
-        if prune1(word) < 0:
-            return
-        s = estimate_one(word)
-        if s > 0:
-            heapq.heappush(heap, (-s, next(seq_counter), 0, word))
-
-    for pattern in list(occ):
-        push_pair(pattern)
-    for word in list(occ1):
-        push_one(word)
-    prefix: list[str] = []
-    merges = 0
-    while heap and merges < 3000:
-        _, _, tag, key = heapq.heappop(heap)
-        if tag == 0:
-            word = key  # type: ignore[assignment]
-            if prune1(word) < 0 or estimate_one(word) <= 0:
-                continue
-            alias = pool.fresh()
-            prefix.append(f"#define {alias} {word}")
-            for node in sorted(list(occ1[word])):
-                if not alive[node] or text[node] != word:
-                    continue
-                p, q = prv[node], nxt[node]
-                if p >= 0 and kind[p] != "preproc":
-                    drop_occ(pattern_of(p, node), p)
-                if q >= 0 and kind[q] != "preproc":
-                    drop_occ(pattern_of(node, q), node)
-                text[node] = alias
-                widths[node] = len(alias)
-                if p >= 0 and kind[p] != "preproc":
-                    add_occ(p, node)
-                    push_pair(pattern_of(p, node))
-                if q >= 0 and kind[q] != "preproc":
-                    add_occ(node, q)
-                    push_pair(pattern_of(node, q))
-            occ1[word] = set()
-            merges += 1
+        update(i, True)
+    enqueue()
+    while heap and len(definitions) < 3000:
+        _, version, pattern, width = heapq.heappop(heap)
+        if versions.get(pattern) != version:
             continue
-        pattern = key  # type: ignore[assignment]
-        if sample_live(pattern) < 0:
+        pair = len(pattern) == 2
+        selected = []
+        saving = -(12 + width)  # '#define ' + two letters + space + body + newline
+        first, last = _estimate(pattern[0]), _estimate(pattern[-1])
+        end = -2
+        for i in sorted(positions[pattern]):
+            if i == end:
+                continue  # overlaps the preceding pair
+            left = _PLACEHOLDER if prev[i] == end else neighbor(prev[i])
+            end = nxt[i] if pair else i
+            right = neighbor(nxt[end])
+            # The left neighbor may already have been replaced in this batch.
+            saving += (width - 2 + _space(left, first) + _space(last, right)
+                       - _space(left, _PLACEHOLDER) - _space(_PLACEHOLDER, right))
+            selected.append(i)
+        if saving <= 0:
             continue
-        if exact_saving(pattern, pool.peek_len()) <= 0:
-            continue  # boundary spacing eats the gain; discard this pattern
-        left = sample_live(pattern)
-        right = nxt[left]
-        alias = pool.fresh()
-        body = text[left] + (" " if spacing(left, right) else "") + text[right]
-        prefix.append(f"#define {alias} {body}")
-        for l in sorted(list(occ[pattern])):
-            if not alive[l]:
+        alias = Alias(f'macro{len(definitions)}', '')
+        definitions[alias] = pattern
+        for i in selected:
+            update(prev[i], False, pair_only=True)
+            update(i, False)
+            if pair:
+                j = nxt[i]
+                update(j, False)
+                nxt[i] = nxt[j]
+                if nxt[i] < n:
+                    prev[nxt[i]] = i
+            work[i] = alias
+            update(prev[i], True, pair_only=True)
+            update(i, True)
+        enqueue()
+    result = []
+    i = 0
+    while i < n:
+        result.append(work[i])
+        i = nxt[i]
+    return result, definitions
+
+
+# Reserved spellings for both macro names and direct renames in C++17.
+_RESERVED = (KEYWORDS | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES)
+             | set('alignas alignof asm likely unlikely assume deprecated fallthrough nodiscard noreturn '
+                   'maybe_unused carries_dependency no_unique_address EIO EOF M_E NAN errno linux unix'.split()))
+
+
+def _assign(body: list[Token], definitions: Definitions, blocked: set[str]) -> dict[Alias, Tok]:
+    counts = Counter(t for t in body if isinstance(t, Alias))
+    for alias, pattern in definitions.items():
+        counts[alias] += 1
+        counts.update(t for t in pattern if isinstance(t, Alias))
+    pool = (w for w in _name_pool() if w not in blocked and w not in _RESERVED and '__' not in w)
+    names = {}
+    for alias in sorted(counts, key=lambda a: (-counts[a], a.symbol)):
+        word = next(pool)
+        if alias.original and len(word) >= len(alias.original.encode()):
+            word = alias.original
+        names[alias] = ('ident', word)
+    return names
+
+
+def _resolve(tokens, names: dict[Alias, Tok]) -> list[Tok]:
+    return [names[t] if isinstance(t, Alias) else t for t in tokens]
+
+
+def _inline_candidates(body: list[Token], definitions: Definitions, names: dict[Alias, Tok],
+                       patterns: dict[Alias, list[Tok]]) -> dict[Alias, Pattern]:
+    """Measure removal of each definition independently at the current spellings."""
+    # Start with the bytes freed by removing each definition line. Charge
+    # each use for the change in width and both surrounding token boundaries.
+    widths = {a: _width(p) for a, p in patterns.items()}
+    saved = {a: 10 + len(names[a][1]) + w for a, w in widths.items()}
+    for seq in (body, *definitions.values()):
+        for i, a in enumerate(seq):
+            if not isinstance(a, Alias) or a not in definitions:
                 continue
-            r = nxt[l]
-            if r < 0 or not alive[r] or (kind[l], text[l]) != pattern[0] or (kind[r], text[r]) != pattern[1]:
-                continue
-            if text[l] in occ1 and l in occ1[text[l]]:
-                occ1[text[l]].discard(l)
-            if text[r] in occ1 and r in occ1[text[r]]:
-                occ1[text[r]].discard(r)
-            sp = spacing(l, r)
-            m = len(kind)
-            kind.append("ident")
-            text.append(alias)
-            widths.append(len(alias))
-            prv.append(prv[l])
-            nxt.append(nxt[r])
-            alive.append(1)
-            p, q = prv[l], nxt[r]
-            if p >= 0:
-                nxt[p] = m
-            if q >= 0:
-                prv[q] = m
-            alive[l] = alive[r] = 0
-            if p >= 0:
-                drop_occ(pattern_of(p, l), p)
-                add_occ(p, m)
-                push_pair(pattern_of(p, m))
-            if q >= 0:
-                drop_occ(pattern_of(r, q), r)
-                add_occ(m, q)
-                push_pair(pattern_of(m, q))
-        occ.pop(pattern, None)
-        occ_freq.pop(pattern, None)
-        merges += 1
-    head = next(i for i in range(len(kind)) if alive[i] and prv[i] == -1)
-    out: list[Tok] = []
-    cur = head
-    while cur >= 0:
-        out.append((kind[cur], text[cur]))
-        cur = nxt[cur]
-    toks[:] = out
-    return prefix
+            left = seq[i - 1] if i else None
+            right = seq[i + 1] if i + 1 < len(seq) else None
+            # For consecutive references, count their common boundary once
+            # in the original state and once in the fully expanded state.
+            if left == a:
+                left = patterns[a][-1]
+            elif isinstance(left, Alias):
+                left = names[left]
+            if isinstance(right, Alias):
+                right = names[right]
+            saved[a] += (len(names[a][1]) - widths[a] + _space(left, names[a]) + _space(names[a], right)
+                         - _space(left, patterns[a][0]) - _space(patterns[a][-1], right))
+    remove = {a: (('ident', a.original),) for a, t in names.items()
+              if a.original and len(t[1]) >= len(a.original.encode())}
+    for a, pattern in definitions.items():
+        if saved[a] > 0:
+            remove[a] = tuple(_expand(pattern, remove))
+    return remove
+
+
+def _expand(seq, remove: dict[Alias, Pattern]) -> list[Token]:
+    result = []
+    for t in seq:
+        if isinstance(t, Alias) and t in remove:
+            result.extend(remove[t])
+        else:
+            result.append(t)
+    return result
+
+
+def _finalize(body: list[Token], definitions: Definitions, blocked: set[str]) -> str:
+    best = None
+    best_size = None
+    for _ in range(8):
+        names = _assign(body, definitions, blocked)
+        patterns = {a: _resolve(p, names) for a, p in definitions.items()}
+        prefix = [f'#define {names[a][1]} ' + _emit([], p).removesuffix('\n') for a, p in patterns.items()]
+        output = _emit(prefix, _resolve(body, names))
+        size = len(output.encode())
+        if best_size is not None and size >= best_size:
+            break
+        best, best_size = output, size
+        remove = _inline_candidates(body, definitions, names, patterns)
+        if not remove:
+            break
+        body = _expand(body, remove)
+        definitions = {a: tuple(_expand(p, remove)) for a, p in definitions.items() if a not in remove}
+    assert best is not None
+    return best
+
+
+def _safe_prefix(tokens: list[Tok]) -> bool:
+    """Insert defines only outside conditionals, after system headers."""
+    depth = 0
+    started = False
+    included = set()
+    for kind, text in tokens:
+        if kind != 'preproc':
+            if depth and not started:
+                return False
+            started = True
+            continue
+        directive = re.match(r'\s*(?:#|%:)\s*(\w+)\s*(.*)', text)
+        if not directive:
+            continue
+        name, rest = directive.groups()
+        if name in ('if', 'ifdef', 'ifndef'):
+            depth += 1
+        elif name == 'endif':
+            depth -= 1
+        elif name == 'define' and re.match(r'\w+\(', rest):
+            # Argument collection precedes expansion: hiding a comma or a
+            # parenthesis in an alias can change a function-like macro call.
+            return False
+        elif name == 'include':
+            header = rest.split()[0] if rest else ''
+            if started and header not in included:
+                return False
+            if not depth and header.startswith('<'):
+                included.add(header)
+    return depth == 0
 
 
 def _emit(prefix: list[str], toks: list[Tok]) -> str:
@@ -449,8 +417,7 @@ def _emit(prefix: list[str], toks: list[Tok]) -> str:
             prev = tok
             continue
         if not prefix_done:
-            # Defines and the std alias must come after the leading #include
-            # directives, so system headers are parsed before they take effect.
+            # System headers must be parsed before the aliases take effect.
             out.extend(line + "\n" for line in prefix)
             prefix_done = True
             prev = None
@@ -475,5 +442,9 @@ def golf_stream(stream: Stream) -> str:
     if any(kind == 'preproc' and re.match(r'\s*(?:#|%:)\s*define\b.*(?:#|%:)', text, re.S)
            for kind, text in stream.tokens):
         return stream.source
-    prefix, toks = _plan(stream)
-    return _emit(prefix, toks)
+    blocked = {word for kind, word in stream.tokens if kind == 'ident'} | stream.protected
+    tokens = direct_rename(stream)
+    # A functional cast avoids overload ambiguity with long-long literals.
+    body = [('ident', 'int64_t') if t == ('ident', 'INT64_C') else t for t in tokens]
+    body, definitions = _mine_macros(body) if _safe_prefix(stream.tokens) else (body, {})
+    return _finalize(body, definitions, blocked)
