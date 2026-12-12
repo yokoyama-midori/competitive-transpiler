@@ -69,7 +69,7 @@ def candidates(parent, source: bytes):
 
 
 def exported_names(ns, source, positions):
-    """Map direct pyrt declarations and resolved references to overload sets.
+    """Map runtime namespace declarations and resolved references to overload sets.
 
     Never infer ownership of members or dependent calls from spelling. Record
     the end byte of the identifier, not the cursor's (possibly qualified) range.
@@ -77,21 +77,25 @@ def exported_names(ns, source, positions):
     for cursor in ns.walk_preorder():
         if cursor.kind.is_declaration():
             target = cursor
-        elif cursor.kind in {K.DECL_REF_EXPR, K.TYPE_REF, K.TEMPLATE_REF, K.OVERLOADED_DECL_REF}:
+        elif cursor.kind in {K.DECL_REF_EXPR, K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF, K.OVERLOADED_DECL_REF}:
             target = cursor.referenced
         else:
             continue
         if not target or not target.spelling.isidentifier():
             continue
         owner = target.semantic_parent
-        if not owner or owner.kind != K.NAMESPACE or owner.spelling != 'pyrt':
+        path = []
+        while owner and owner.kind == K.NAMESPACE and owner.spelling:
+            path.append(owner.spelling)
+            owner = owner.semantic_parent
+        if not path or path[-1] != 'pyrt' or not owner or owner.kind != K.TRANSLATION_UNIT:
             continue
         loc = cursor.location
         if not loc.file or loc.file.name != ns.location.file.name:
             continue
         word = target.spelling.encode()
         if source.startswith(word, loc.offset):
-            positions[loc.offset + len(word)] = target.spelling
+            positions[loc.offset + len(word)].add((tuple(reversed(path)), target.spelling))
 
 
 def analyze(headers):
@@ -100,7 +104,7 @@ def analyze(headers):
     args = ['-std=c++17', f'-resource-dir={resource}', f'-I{DIRECTORY}', '-Wno-c++11-narrowing']
     unit = ''.join(f'#include "{name}.h"\n' for name in headers)
     ranges = defaultdict(set)
-    positions = defaultdict(dict)
+    positions = defaultdict(lambda: defaultdict(set))
     words = {}
     for mode in ('PROMOTE', 'WRAP', 'CHECK'):
         flags = [] if mode == 'CHECK' else [f'-DCOMPETITIVE_TRANSPILER_INT_{mode}']
@@ -166,10 +170,18 @@ def main():
     symbols = {name for spans in ranges.values() for _, _, name in spans}
     data = {'version': VERSION, 'sha256': fingerprint(headers), 'parser': 'clang-20 c++17',
             'modules': {n: make_module(ranges[n], words[n], symbols) for n in headers}}
+    namespaces = {('pyrt',): 0}
     for name, module in data['modules'].items():
         # Validate exact token boundaries, including macro expansion locations.
-        module['exports'] = [i + len(w) for i, w in words[name]
-                             if positions[name].get(i + len(w)) == w]
+        exports = defaultdict(list)
+        for i, word in words[name]:
+            end = i + len(word.encode())
+            targets = positions[name].get(end)
+            if targets and len(targets) == 1:
+                path, spelling = next(iter(targets))
+                if word == spelling:
+                    exports[namespaces.setdefault(path, len(namespaces))].append(end)
+        module['exports'] = exports
     if not any(m['exports'] for m in data['modules'].values()):
         raise ValueError('No runtime symbol positions found')
     # Keep one module per line so a header edit produces a localized diff.

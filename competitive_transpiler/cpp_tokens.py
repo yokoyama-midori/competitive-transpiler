@@ -26,7 +26,11 @@ _TOKEN = re.compile(
 # These tags only exist while composing fragments. Generated literals escape
 # control bytes. Strip the tags before lexing and bind only exact token ends.
 _TAG = re.compile('\x01([a-z]+[0-9]*)\x02')
-EXPORT = b'\x01rt\x02'
+
+
+@functools.cache
+def runtime_tag(namespace: str) -> bytes:
+    return f'\x01rt{namespace}\x02'.encode()
 
 
 class Bindings:
@@ -45,10 +49,12 @@ class Stream:
     # Token index -> binding ID. Missing entries do not assert ownership.
     symbols: dict[int, str]
     protected: set[str]
+    generated_start: int
 
     def append(self, other: Stream) -> None:
         self.source += '\n' + other.source
         offset = len(self.tokens)
+        self.generated_start = min(self.generated_start, offset + other.generated_start)
         self.tokens.extend(other.tokens)
         self.symbols.update((offset + i, symbol) for i, symbol in other.symbols.items())
         self.protected.update(other.protected)
@@ -56,7 +62,7 @@ class Stream:
     def roots(self) -> set[str]:
         # Include unresolved identifiers for ADL, member calls and templates.
         return self.protected | {word for i, (kind, word) in enumerate(self.tokens)
-                                 if kind == 'ident' and (i not in self.symbols or self.symbols[i].startswith('rt:'))}
+                                 if kind == 'ident' and (i not in self.symbols or self.symbols[i].startswith('rt'))}
 
 
 def scan(code: str, *, generated: bool = False) -> Stream:
@@ -95,11 +101,11 @@ def scan(code: str, *, generated: bool = False) -> Stream:
         elif kind == 'ident':
             binding = ends.get(end)
             if generated and len(tokens) >= 2 and tokens[-1][1] == '::' and tokens[-2][1] in ('rt', 'pyrt'):
-                binding = 'rt'
+                binding = 'rt0'
             if binding:
-                symbols[len(tokens)] = f'rt:{text}' if binding == 'rt' else binding
+                symbols[len(tokens)] = f'{binding}:{text}' if binding.startswith('rt') else binding
         tokens.append((kind, text))
-    return Stream(source, tokens, symbols, protected)
+    return Stream(source, tokens, symbols, protected, 0 if generated else len(tokens))
 
 
 @functools.lru_cache(maxsize=65536)

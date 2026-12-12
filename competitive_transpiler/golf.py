@@ -2,17 +2,16 @@
 keywords with macros, and rename identifiers.
 
 The input is code produced by this transpiler (bundled runtime included).
-Renaming replaces whole identifier tokens by spelling using an
-injective map, so every declaration and use stays consistent without scope
-analysis; names owned by the standard library or system macros are left alone.
+Direct renaming requires binding information. Macro aliases can still
+compress tokens that must retain their original spelling after expansion.
 """
 
 from __future__ import annotations
 
-import heapq
 import re
 from collections import Counter
-from itertools import count, product
+from dataclasses import dataclass
+from itertools import product
 
 from .cpp_tokens import Stream, Tok, needs_space as _needs_space, scan
 
@@ -31,7 +30,7 @@ unsigned using virtual void volatile wchar_t while xor xor_eq
 MACRO_TYPES = ("int64_t", "uint64_t", "int32_t", "uint32_t", "int16_t", "uint16_t",
                "int8_t", "uint8_t", "size_t", "ssize_t", "ptrdiff_t")
 
-# Identifier spellings that must never be renamed by the spelling map
+# Identifier spellings that must never be directly renamed
 # (INT64_C is rewritten by pattern instead; main is the entry point).
 NEVER_RENAME = {"main", "INT64_C", "stdin", "stdout", "stderr"}
 
@@ -111,40 +110,6 @@ def _attribute_spellings(toks: list[Tok]) -> set[str]:
     return out
 
 
-def _std_members(toks: list[Tok]) -> set[str]:
-    """Spellings used as members of std:: (never renamed)."""
-    return {toks[k][1] for k in range(1, len(toks))
-            if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and _qualifier_root(toks, k - 1) == "std"}
-
-
-def _qualifier_root(toks: list[Tok], colons: int) -> str | None:
-    """The root spelling of a qualified name whose `::` is at index `colons`:
-    walk back over template arguments and earlier qualifiers (a::b<T>::c -> a)."""
-    pos = colons - 1
-    while pos >= 0:
-        kind, text = toks[pos]
-        if text in (">", ">>", ">>="):
-            depth = 2 if text.startswith(">>") else 1
-            pos -= 1
-            while pos >= 0 and depth:
-                t = toks[pos][1]
-                if t in (">", ">>", ">>="):
-                    depth += 2 if t.startswith(">>") else 1
-                elif t == "<":
-                    depth -= 1
-                pos -= 1
-            if pos < 0:
-                return None
-            continue
-        if kind == "ident":
-            if pos >= 2 and toks[pos - 1] == ("punct", "::"):
-                pos -= 2
-                continue
-            return text
-        return None
-    return None
-
-
 _FIRST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
 _REST = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
@@ -185,55 +150,75 @@ class _Pool:
         return self._peeked_len
 
 
-def _plan(toks: list[Tok], stream: Stream) -> tuple[list[str], list[Tok]]:
-    """Stage 1 renames declared/qualified identifiers. Stage 2 macroizes
-    single tokens (keywords, std, standard-library names) and then repeated
-    token patterns (see _mine_macros), each chosen by estimated byte saving.
-    Returns the prefix lines and the transformed token stream."""
-    freq = Counter(text for kind, text in toks if kind == "ident")
-    spellings = set(freq) | stream.protected
-    std_members = _std_members(toks)
-    excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES) | _attribute_spellings(toks)
-    excluded.update(stream.protected)
-    declared = _declared(toks)
-    # The spelling-based planner can use binding evidence only when every
-    # occurrence belongs to the transpiler. Keep ambiguous names conservative.
-    owned = Counter(toks[i][1] for i in stream.symbols)
-    declared.update(w for w, n in owned.items() if n == freq[w])
-    # Spellings qualified by anything other than our own namespaces or a type
-    # declared in this TU (global ::close, std::char_traits<...>::eof, ...)
-    # belong to external declarations and are never renamed.
-    for k in range(1, len(toks)):
-        if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::"):
-            qual = _qualifier_root(toks, k - 1)
-            if qual not in ("rt", "pyrt", "user", "std") and qual not in declared:
-                excluded.add(toks[k][1])
+@dataclass(frozen=True, slots=True)
+class Alias:
+    """A distinct identifier without a C++ spelling, estimated at two bytes."""
+    symbol: str
+    original: str
+
+
+def direct_rename(stream: Stream) -> list[Tok | Alias]:
+    """Replace entire bindings or none of their occurrences, independent of frequency."""
+    tokens = stream.tokens
+    fixed = stream.protected | _attribute_spellings(tokens) | NEVER_RENAME | KEYWORDS
+    unresolved = set()
+    user_unresolved = set()
+    runtime = set()
+    originals = {}
+    inconsistent = set()
+    for i, (kind, word) in enumerate(tokens):
+        if kind != 'ident':
+            continue
+        symbol = stream.symbols.get(i)
+        if symbol is None:
+            # Explicit std references cannot refer to a generated binding.
+            if i >= 2 and tokens[i - 1][1] == '::' and tokens[i - 2][1] == 'std':
+                continue
+            unresolved.add(word)
+            if i >= stream.generated_start:
+                user_unresolved.add(word)
+        else:
+            if i < stream.generated_start:
+                runtime.add(symbol)
+            if originals.setdefault(symbol, word) != word:
+                inconsistent.add(symbol)
+
+    aliases = {}
+    for symbol, word in originals.items():
+        if symbol in inconsistent or word in fixed or len(word.encode()) <= 2:
+            continue
+        if symbol.startswith('rt'):
+            # A generated rt:: use is not proof of a runtime declaration.
+            if symbol not in runtime or word in unresolved:
+                continue
+        elif word in user_unresolved:
+            # Runtime internals cannot refer to a later user declaration.
+            continue
+        aliases[symbol] = Alias(symbol, word)
+    result: list[Tok | Alias] = list(tokens)
+    for i, symbol in stream.symbols.items():
+        if symbol in aliases:
+            result[i] = aliases[symbol]
+    return result
+
+
+def _materialize(tokens: list[Tok | Alias], pool: _Pool) -> list[Tok]:
+    """Bridge to the spelling-based macro miner, which needs concrete names."""
+    counts = Counter(t for t in tokens if isinstance(t, Alias))
+    names = {}
+    for alias, _ in counts.most_common():
+        names[alias] = pool.fresh() if pool.peek_len() < len(alias.original.encode()) else alias.original
+    return [('ident', names[t]) if isinstance(t, Alias) else t for t in tokens]
+
+
+def _plan(stream: Stream) -> tuple[list[str], list[Tok]]:
+    spellings = {word for kind, word in stream.tokens if kind == 'ident'}
+    excluded = NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES) | stream.protected
     pool = _Pool(spellings, excluded)
-    rename: dict[str, str] = {}
-    # Stage 1: identifier renames. Undeclared spellings are system names
-    # (getcontext, ucontext_t, ...) and stay untouched.
-    qualified: set[str] = set()
-    for k in range(2, len(toks)):
-        if toks[k][0] == "ident" and toks[k - 1] == ("punct", "::") and toks[k - 2][1] in ("rt", "pyrt", "user"):
-            qualified.add(toks[k][1])
-            qualified.add(toks[k - 2][1])
-    candidates = [w for w in spellings
-                  if w not in KEYWORDS and w not in excluded and w not in rename and len(w) >= 2
-                  and (w in qualified or w in declared or re.fullmatch(r"_py_[A-Za-z]+[0-9]+", w))
-                  and not w.startswith("__")  # reserved names: __attribute__, __builtin_*, ...
-                  and not re.fullmatch(r"st_[a-z]+", w)  # struct stat field names (st_size, ...)
-                  and not re.fullmatch(r"[A-Z][A-Z0-9_]*", w)]  # screaming-snake names are macros
-    candidates.sort(key=lambda w: (-freq[w] * len(w), w))
-    for word in candidates:
-        short = pool.fresh()
-        if freq[word] * (len(word) - len(short)) > 0:
-            rename[word] = short
-    toks = [(kind, rename.get(text, text) if kind == "ident" else text) for kind, text in toks]
-    # Stage 2: unified greedy macro selection. One-token candidates
-    # (keywords, std, standard-library names) and repeated token pairs
-    # compete by estimated byte saving in _mine_macros.
-    macro_words = KEYWORDS | set(MACRO_TYPES) | std_members | STD_MEMBERS | {"std"}
-    prefix = _mine_macros(toks, pool, macro_words)
+    toks = _int64c(_materialize(direct_rename(stream), pool))
+    # Unresolved names can be compressed only by restoring their spelling
+    # through expansion, never by changing their declaration or use.
+    prefix = _mine_macros(toks, pool, (spellings | {'int64_t'}) - stream.protected)
     return prefix, toks
 
 
@@ -319,7 +304,8 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
 
     def estimate_one(word: str) -> int:
         alias_len = pool.peek_len()
-        return len(occ1[word]) * (len(word) - alias_len) - (alias_len + len(word) + 10)
+        width = len(word.encode())
+        return len(occ1[word]) * (width - alias_len) - (alias_len + width + 10)
 
     def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
         """Byte delta of replacing every live occurrence, including boundary
@@ -451,30 +437,6 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
     return prefix
 
 
-_STMT_STARTERS = {"return", "if", "else", "while", "for", "switch", "catch", "sizeof", "new", "delete",
-                  "throw", "case", "goto", "do", "co_return", "co_yield"}
-
-
-def _declared(toks: list[Tok]) -> set[str]:
-    """Identifier spellings declared somewhere in the TU, spotted textually:
-    a type-ish token (a type name, a type keyword, `>`, `*`, `&`) followed by
-    the name and then `(`, `;`, `=`, `[` or `:` (range-for)."""
-    declared: set[str] = set()
-    for i, (kind, text) in enumerate(toks):
-        if kind != "ident" or not i:
-            continue
-        pkind, ptext = toks[i - 1]
-        ntext = toks[i + 1][1] if i + 1 < len(toks) else ""
-        prev_is_type = (ptext in ("class", "struct", "union", "enum", "namespace", "typedef", ">", "*", "&", "&&")
-                        or (pkind == "ident" and ptext not in _STMT_STARTERS))
-        # `extern` declarations name symbols owned by other translation units
-        # (e.g. extern "C" char** environ) and must keep their spelling.
-        is_extern = any(prev_text == "extern" for _, prev_text in toks[max(0, i - 4):i])
-        if prev_is_type and ntext in ("(", ";", "=", "[", ":", "{", ")", ",", "<") and not is_extern:
-            declared.add(text)
-    return declared
-
-
 def _emit(prefix: list[str], toks: list[Tok]) -> str:
     out: list[str] = []
     prev: Tok | None = None
@@ -513,6 +475,5 @@ def golf_stream(stream: Stream) -> str:
     if any(kind == 'preproc' and re.match(r'\s*(?:#|%:)\s*define\b.*(?:#|%:)', text, re.S)
            for kind, text in stream.tokens):
         return stream.source
-    toks = _int64c(stream.tokens)
-    prefix, toks = _plan(toks, stream)
+    prefix, toks = _plan(stream)
     return _emit(prefix, toks)

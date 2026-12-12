@@ -6,11 +6,11 @@ import functools
 import hashlib
 import json
 from pathlib import Path
-from .cpp_tokens import EXPORT
+from .cpp_tokens import runtime_tag
 
 DIRECTORY = Path(__file__).with_name('runtime')
 INDEX = DIRECTORY / 'INDEX'
-VERSION = 2
+VERSION = 3
 
 
 def fingerprint(headers: dict[str, bytes]) -> str:
@@ -59,16 +59,18 @@ def prune(names: list[str], roots: set[str], *, annotate: bool) -> dict[str, str
         source = headers[name]
         parts = []
         offset = 0
-        exports = iter(modules[name]['exports'] if annotate else ())
-        position = next(exports, None)
+        groups = modules[name]['exports'] if annotate else {}
+        exports = iter(sorted((end, runtime_tag(ns)) for ns, ends in groups.items() for end in ends))
+        item = next(exports, None)
 
         def keep(start, end):
-            nonlocal position
-            while position is not None and position <= end:
+            nonlocal item
+            while item is not None and item[0] <= end:
+                position, tag = item
                 if position > start:
-                    parts.extend((source[start:position], EXPORT))
+                    parts.extend((source[start:position], tag))
                     start = position
-                position = next(exports, None)
+                item = next(exports, None)
             parts.append(source[start:end])
 
         for start, end, symbol, _ in modules[name]['definitions']:
