@@ -53,6 +53,10 @@ def measure(source: Path, mode: str, expected: Path) -> dict[str, int]:
                                 bounds_check='off', compact=True)
     if result.encode() != expected.read_bytes():
         raise ValueError('Instrumented output differs from the CLI')
+    # The compiler adds its provenance header outside the code generator.
+    sizes['header'] = len(result.encode()) - sizes['final']
+    for stage in ('full', 'pruned', 'whitespace', 'renamed', 'macros', 'final'):
+        sizes[stage] += sizes['header']
     return sizes
 
 
