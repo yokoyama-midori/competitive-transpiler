@@ -735,7 +735,7 @@ class ClassCodegen:
                 out.append(f"    self->{self.field_name(name)} = {n}::cv_{name};")
             if self.called(init):
                 args = ", ".join(["self"] + [self.cname(p) for p in params])
-                out.append(f"    {init.cname}({args});")
+                out.append(f"    {self.fcname(init)}({args});")
             out.append("    return self;")
             out.append("}")
             for name in sorted(ci.own_methods):  # virtual function definitions dispatch to the runtime type definition
@@ -785,7 +785,7 @@ class ClassCodegen:
             h = ci.methods.get("__hash__")
             if self.called(h):
                 p = f"std::shared_ptr<user::{ci.name}>"
-                call = self.mcall(h, ["p"]) if self.is_virtual(h) else f"user::{h.cname}(p)"
+                call = self.mcall(h, ["p"]) if self.is_virtual(h) else f"user::{self.fcname(h)}(p)"
                 out.append(f"inline size_t pyrt::Hasher<{p}>::operator()(const {p}& p) const "
                            f"{{ return static_cast<size_t>({call}); }}")
         return out
@@ -822,7 +822,7 @@ class ClassCodegen:
         root = fi.virtual_root or fi
         args = ", ".join([f"std::static_pointer_cast<{ci.name}>(shared_from_this())"]
                          + [f"a{i}_" for i in range(len(root.params) - 1)])
-        impl = f"{fi.cname}({args})"
+        impl = f"{self.fcname(fi)}({args})"
         if fi.ret == NONE and ret != "void":  # abstract method definition (body is only pass or raise): returns no value
             body = f'{impl}; rt::Fatal("NotImplementedError", "");'
         else:
@@ -833,7 +833,7 @@ class ClassCodegen:
         """An expression calling method fi with args (the first is the receiver). Overridden methods go through virtual functions."""
         if self.is_virtual(fi):
             return f"{args[0]}->{self.vname(fi)}({', '.join(args[1:])})"
-        return f"{fi.cname}({', '.join(args)})"
+        return f"{self.fcname(fi)}({', '.join(args)})"
 
     # ------------------------------------------------------------ helpers
     def called(self, fi) -> bool:
@@ -887,7 +887,7 @@ class ClassCodegen:
                 return f"{base}->{self.field_name(attr)}"
             return f'rt::Ref({base}, "{attr}").{self.field_name(attr)}'
         if attr in ci.props:
-            return f"{ci.props[attr][0].cname}({self.obj_code(e.value, attr)})"
+            return f"{self.fcname(ci.props[attr][0])}({self.obj_code(e.value, attr)})"
         if attr in ci.class_vars:
             obj, fn = self.new_tmp("obj"), self.new_tmp("fn")
             getter = (f'rt::NotNone({obj}, "{attr}")->{self.cvname(attr)}()'
@@ -936,7 +936,7 @@ class ClassCodegen:
         if ci is None:
             return False
         if target.attr in ci.props:
-            self.em.emit(f"{ci.props[target.attr][1].cname}({self.obj_code(target.value, target.attr)}, {value});")
+            self.em.emit(f"{self.fcname(ci.props[target.attr][1])}({self.obj_code(target.value, target.attr)}, {value});")
             return True
         if target.attr in ci.fields and target.attr in ci.class_vars \
                 and isinstance(ci.fields[target.attr].ty, TFunc):
@@ -1006,7 +1006,7 @@ class ClassCodegen:
             exprs, allc = list(bound), codes
         if fi.kind == "method" and not via_class:
             return self.ordered(exprs, allc, lambda c: self.mcall(fi, c))
-        return self.ordered(exprs, allc, lambda c: f"{fi.cname}({', '.join(c)})")
+        return self.ordered(exprs, allc, lambda c: f"{self.fcname(fi)}({', '.join(c)})")
 
     # ------------------------------------------------------------ operators
     def class_binop_code(self, op, l: str, lt, r: str, rt) -> str:

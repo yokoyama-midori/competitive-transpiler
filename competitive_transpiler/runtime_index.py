@@ -6,11 +6,11 @@ import functools
 import hashlib
 import json
 from pathlib import Path
-import re
+from .cpp_tokens import EXPORT
 
 DIRECTORY = Path(__file__).with_name('runtime')
 INDEX = DIRECTORY / 'INDEX'
-VERSION = 1
+VERSION = 2
 
 
 def fingerprint(headers: dict[str, bytes]) -> str:
@@ -32,7 +32,7 @@ def _load():
     return headers, index['modules']
 
 
-def prune(names: list[str], code: str) -> dict[str, str]:
+def prune(names: list[str], roots: set[str], *, annotate: bool) -> dict[str, str]:
     """Return replacement headers, or no replacements if the index is stale."""
     loaded = _load()
     if loaded is None:
@@ -40,7 +40,7 @@ def prune(names: list[str], code: str) -> dict[str, str]:
     headers, modules = loaded
     # Resolve references to every matching definition in the selected modules.
     # This preserves overload sets and dependent template lookups.
-    live = set(re.findall(r'[A-Za-z_]\w*', code))
+    live = roots.copy()
     edges: dict[str, set[str]] = {}
     for name in names:
         module = modules[name]
@@ -59,11 +59,23 @@ def prune(names: list[str], code: str) -> dict[str, str]:
         source = headers[name]
         parts = []
         offset = 0
+        exports = iter(modules[name]['exports'] if annotate else ())
+        position = next(exports, None)
+
+        def keep(start, end):
+            nonlocal position
+            while position is not None and position <= end:
+                if position > start:
+                    parts.extend((source[start:position], EXPORT))
+                    start = position
+                position = next(exports, None)
+            parts.append(source[start:end])
+
         for start, end, symbol, _ in modules[name]['definitions']:
             # Ranges are in source order, enclosing classes before methods.
             if symbol not in live and start >= offset:
-                parts.append(source[offset:start])
+                keep(offset, start)
                 offset = end
-        parts.append(source[offset:])
+        keep(offset, len(source))
         result[name] = b''.join(parts).decode('utf-8')
     return result

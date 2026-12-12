@@ -1,6 +1,14 @@
 name: Compact size
 
 on:
+  workflow_call:
+    inputs:
+      baseline_ref:
+        type: string
+        default: ''
+      problems:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       problems:

@@ -1,21 +1,20 @@
 """Minify generated C++ (--compact): strip comments and whitespace, shorten
 keywords with macros, and rename identifiers.
 
-The input is code produced by this transpiler (bundled runtime included), a
-restricted subset of C++: string literals never span lines, there are no raw
-strings or digraphs, and identifiers are ASCII. A small scanner is therefore
-enough. Renaming replaces whole identifier tokens by spelling using an
+The input is code produced by this transpiler (bundled runtime included).
+Renaming replaces whole identifier tokens by spelling using an
 injective map, so every declaration and use stays consistent without scope
 analysis; names owned by the standard library or system macros are left alone.
 """
 
 from __future__ import annotations
 
-import functools
 import heapq
 import re
 from collections import Counter
 from itertools import count, product
+
+from .cpp_tokens import Stream, Tok, needs_space as _needs_space, scan
 
 KEYWORDS = frozenset("""
 alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t
@@ -65,42 +64,6 @@ param_type result_type pointer reference const_reference difference_type iterato
 first_argument second_argument allocate deallocate construct destroy address min max eq lt
 test flip all any none set to_ulong to_ullong to_string _Find_first _Find_next
 """.split())
-
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_NUMBER_RE = re.compile(r"(?:0[xX][0-9a-fA-F']+|0[bB][01']+|0[oO][0-7']+"
-                        r"|\.[0-9][0-9']*(?:[eEpP][+-]?[0-9']*)?"
-                        r"|[0-9][0-9']*(?:\.[0-9']*)?(?:[eEpP][+-]?[0-9']*)?)[A-Za-z_]*")
-Tok = tuple[str, str]  # (kind, text); kinds: ident, number, string, punct, preproc
-
-
-def _splice(code: str) -> str:
-    """Translation phase 2: remove backslash-newline pairs everywhere."""
-    return code.replace("\\\r\n", "").replace("\\\n", "")
-
-
-_TOKEN_RE = re.compile(
-    r"(?P<preproc>^[ \t]*\#[^\n]*)"
-    r"|(?P<comment>//[^\n]*|/\*.*?\*/)"
-    rf"|(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
-    rf"|(?P<number>{_NUMBER_RE.pattern})"
-    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
-    r"|(?P<punct><<=|>>=|<=>|->\*|\.\.\.|::|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\*|[^\sA-Za-z0-9_])"
-    r"|(?P<ws>\s+)",
-    re.M | re.S,
-)
-
-
-def _tokenize(code: str) -> list[Tok]:
-    code = _splice(code)
-    toks: list[Tok] = []
-    for m in _TOKEN_RE.finditer(code):
-        kind = m.lastgroup
-        if kind == "ws" or kind == "comment":
-            continue
-        text = m.group()
-        toks.append(("preproc", text.strip()) if kind == "preproc" else (kind, text))
-    return toks
-
 
 def _int64c(toks: list[Tok]) -> list[Tok]:
     """Rewrite the INT64_C macro name to the type name int64_t (the macro
@@ -222,21 +185,21 @@ class _Pool:
         return self._peeked_len
 
 
-def _plan(toks: list[Tok]) -> tuple[list[str], list[Tok]]:
+def _plan(toks: list[Tok], stream: Stream) -> tuple[list[str], list[Tok]]:
     """Stage 1 renames declared/qualified identifiers. Stage 2 macroizes
     single tokens (keywords, std, standard-library names) and then repeated
     token patterns (see _mine_macros), each chosen by estimated byte saving.
     Returns the prefix lines and the transformed token stream."""
     freq = Counter(text for kind, text in toks if kind == "ident")
-    spellings = set(freq)
-    # Identifiers inside preprocessor lines are not renamed, but fresh short
-    # names must not collide with them either (macro expansion would hit them).
-    for kind, text in toks:
-        if kind == "preproc":
-            spellings.update(_IDENT_RE.findall(text))
+    spellings = set(freq) | stream.protected
     std_members = _std_members(toks)
     excluded = std_members | NEVER_RENAME | STD_MEMBERS | POSIX_NAMES | set(MACRO_TYPES) | _attribute_spellings(toks)
+    excluded.update(stream.protected)
     declared = _declared(toks)
+    # The spelling-based planner can use binding evidence only when every
+    # occurrence belongs to the transpiler. Keep ambiguous names conservative.
+    owned = Counter(toks[i][1] for i in stream.symbols)
+    declared.update(w for w, n in owned.items() if n == freq[w])
     # Spellings qualified by anything other than our own namespaces or a type
     # declared in this TU (global ::close, std::char_traits<...>::eof, ...)
     # belong to external declarations and are never renamed.
@@ -288,6 +251,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
         return []
     kind = [k for k, _ in toks]
     text = [t for _, t in toks]
+    widths = [len(t.encode('utf-8')) for t in text]
     prv = [i - 1 for i in range(n)]
     nxt = [i + 1 if i + 1 < n else -1 for i in range(n)]
     alive = bytearray(b"\x01" * n)
@@ -349,8 +313,8 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
     def estimate_pair(pattern: tuple[Tok, Tok], left: int) -> int:
         r = nxt[left]
         alias_len = pool.peek_len()
-        body_len = len(text[left]) + len(text[r]) + spacing(left, r)
-        per = len(text[left]) + len(text[r]) + spacing(left, r) - alias_len
+        body_len = widths[left] + widths[r] + spacing(left, r)
+        per = body_len - alias_len
         return occ_freq.get(pattern, 0) * per - (alias_len + body_len + 10)
 
     def estimate_one(word: str) -> int:
@@ -360,7 +324,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
     def exact_saving(pattern: tuple[Tok, Tok], alias_len: int) -> int:
         """Byte delta of replacing every live occurrence, including boundary
         spacing; dead positions are dropped from the index along the way."""
-        total = -(alias_len + len(pattern[0][1]) + len(pattern[1][1]) + 10)
+        total = -(alias_len + sum(len(t.encode()) for _, t in pattern) + int(_needs_space(*pattern)) + 10)
         alias_tok: Tok = ("ident", "x" * alias_len)
         for left in list(occ[pattern]):
             r = nxt[left] if alive[left] else -1
@@ -368,7 +332,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
                 drop_occ(pattern, left)
                 continue
             p, q = prv[left], nxt[r]
-            before = len(text[left]) + spacing(left, r) + len(text[r])
+            before = widths[left] + spacing(left, r) + widths[r]
             if p >= 0 and kind[p] != "preproc":
                 before += spacing(p, left)
             if q >= 0 and kind[q] != "preproc":
@@ -422,6 +386,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
                 if q >= 0 and kind[q] != "preproc":
                     drop_occ(pattern_of(node, q), node)
                 text[node] = alias
+                widths[node] = len(alias)
                 if p >= 0 and kind[p] != "preproc":
                     add_occ(p, node)
                     push_pair(pattern_of(p, node))
@@ -455,6 +420,7 @@ def _mine_macros(toks: list[Tok], pool: _Pool, one_words: set[str]) -> list[str]
             m = len(kind)
             kind.append("ident")
             text.append(alias)
+            widths.append(len(alias))
             prv.append(prv[l])
             nxt.append(nxt[r])
             alive.append(1)
@@ -509,19 +475,6 @@ def _declared(toks: list[Tok]) -> set[str]:
     return declared
 
 
-@functools.lru_cache(maxsize=None)
-def _needs_space(a: Tok, b: Tok) -> bool:
-    if a[0] in ("ident", "number") and b[0] in ("ident", "number"):
-        return True
-    if a[0] == "ident" and b[0] == "string" and a[1] in ("L", "u", "U", "R", "u8"):
-        return True  # would re-lex as an encoding-prefixed literal (u"...", L'x')
-    if a[1][-1] == b[1][0] and a[1][-1] in "+-<>/":
-        return True
-    if a[1][-1] in "<>" and b[1][0] == "=":  # template brackets must not merge into <= / >=
-        return True
-    return a[1].endswith("/") and b[1][0] in "/*"
-
-
 def _emit(prefix: list[str], toks: list[Tok]) -> str:
     out: list[str] = []
     prev: Tok | None = None
@@ -551,6 +504,15 @@ def _emit(prefix: list[str], toks: list[Tok]) -> str:
 
 def golf_text(code: str) -> str:
     """Minify generated C++ text for size (see the module docstring)."""
-    toks = _int64c(_tokenize(code))
-    prefix, toks = _plan(toks)
+    return golf_stream(scan(code))
+
+
+def golf_stream(stream: Stream) -> str:
+    # Stringification and token pasting can observe even whitespace in an
+    # argument. Preserve the complete unit if such macros are present.
+    if any(kind == 'preproc' and re.match(r'\s*(?:#|%:)\s*define\b.*(?:#|%:)', text, re.S)
+           for kind, text in stream.tokens):
+        return stream.source
+    toks = _int64c(stream.tokens)
+    prefix, toks = _plan(toks, stream)
     return _emit(prefix, toks)

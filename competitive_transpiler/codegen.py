@@ -8,7 +8,8 @@ from .ast_utils import is_main_guard
 from .calls import BUILTIN, CLASS, EXCEPTION, METHOD, NATIVE, OPEN_STDIN, SUPER, USER, VALUE, CallTarget
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
-from .golf import golf_text
+from .cpp_tokens import Bindings, scan
+from .golf import golf_stream
 from .stdlib import OS_GETENV, COPYFUNCS, CTORS, GENERIC, ITERTOOLS, SORTED_SLICE_FUNCS, qualified_builtin
 from .classes import SYMBOLS, ClassCodegen
 from .scopes import bound_names
@@ -120,9 +121,6 @@ class Emitter:
         self.lines.append("    " * self.level + s)
 
 
-RUNTIME_PLACEHOLDER = "//@@runtime@@"
-
-
 class CodeGen(ClassCodegen, StrGen, OptGen):
     def __init__(self, inf: Infer, diag: Diagnostics,
                  int_overflow: str = "check", bounds_check: str = "check", compact: bool = False):
@@ -141,12 +139,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.in_handler = 0  # nesting depth of except bodies (for checking bare raise)
         self.break_flags: list[str | None] = []  # per outer loop, the variable recording break (None without else)
         self.tmp = 0
+        self.bindings = Bindings()
         self.expr_overrides: dict[int, str] = {}
 
     # ------------------------------------------------------------ helpers
     def new_tmp(self, prefix: str = "t") -> str:
         self.tmp += 1
-        return f"_py_{prefix}{self.tmp}"
+        return self.bindings.mark(f"_py_{prefix}{self.tmp}", 'tmp', self.tmp)
 
     def type_of(self, e: ast.expr) -> Type:
         t = self.inf.expr_types.get(id(e))
@@ -459,8 +458,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cname(self, v: Var) -> str:
         if v.cname in self.inf.classes:  # variable with the same name as a class: rename so it does not hide the type name (std::shared_ptr<Class>)
-            return v.cname + "_"
-        return mangle(v.cname)
+            name = v.cname + "_"
+        else:
+            name = mangle(v.cname)
+        return self.bindings.mark(name, 'var', id(v))
 
     def lookup(self, node: ast.Name, store: bool = False) -> Var:
         """The variable a Name node refers to (variable splitting may make the same name differ by position)."""
@@ -514,7 +515,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def generate(self) -> str:
         inf = self.inf
         out = [
-            RUNTIME_PLACEHOLDER,  # Replaced after emitting user code with a runtime containing only the used features
             "namespace rt = pyrt;",
         ]
         # global variables
@@ -613,26 +613,31 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         files = list(LIBS.runtime_for(self.inf.used_libs))  # runtime files declared by libs libraries
         if self.int_overflow == "promote":
             files += ["bigint", "int_promote"]  # arbitrary-precision integers and their operations
-        names = select(code, required=files)
+        generated = scan(code, generated=True)
+        roots = generated.roots()
+        names = select(roots, required=files)
         known_macros = {"COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow == "promote",
                         "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
                         "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off"}
-        rt = runtime_text(names, known_macros, code=code)
-        code = code.replace(RUNTIME_PLACEHOLDER, rt, 1)
-        return golf_text(code) if self.compact else code
+        rt = runtime_text(names, known_macros, roots=roots, annotate=self.compact)
+        if not self.compact:
+            return rt + "\n" + generated.source
+        stream = scan(rt)
+        stream.append(generated)
+        return golf_stream(stream)
 
     def fcname(self, fi: FuncInfo) -> str:
         """The C++ name of a function. A nested function is a variable (std::function) in the enclosing function, so use a unique name."""
         if fi.cname is not None:
-            return fi.cname  # method
+            return self.bindings.mark(fi.cname, 'method', id(fi))
         if fi.target_var is not None:
             return self.cname(fi.target_var)
         rep = fi.group[0] if fi.group else fi
         if rep.parent is None and not fi.group:
-            return mangle(fi.name)
+            return self.bindings.mark(mangle(fi.name), 'func', id(rep))
         if id(rep) not in self.nested_names:
             self.nested_names[id(rep)] = f"{mangle(fi.name)}_fn{len(self.nested_names) + 1}"
-        return self.nested_names[id(rep)]
+        return self.bindings.mark(self.nested_names[id(rep)], 'func', id(rep))
 
     def ret_ctype(self, fi: FuncInfo) -> str:
         return "void" if fi.ret == NONE else self.ct(fi.ret, fi.node, f": return value of {fi.name}")
@@ -1077,7 +1082,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if name in ci.methods:
                 fi = ci.methods[name]
                 n = max(fi.n_pos - 1, 0)
-                return f"{fi.cname}({obj}{', ' if n and args else ''}{', '.join(args[:n])})"
+                return f"{self.fcname(fi)}({obj}{', ' if n and args else ''}{', '.join(args[:n])})"
             if name in ci.fields:
                 var = ci.fields[name]
                 params = var.ty.params if isinstance(var.ty, TFunc) else None
@@ -2811,7 +2816,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         bound = self.inf.bound[id(e)]
         codes = [self.cg(a, p.ty) for a, p in zip(bound, fi.params[1:])]
         me = self.cname(self.cur_func.params[0])  # type: ignore[union-attr]
-        return self.ordered(list(bound), codes, lambda c: f"{fi.cname}({', '.join([me] + c)})")
+        return self.ordered(list(bound), codes, lambda c: f"{self.fcname(fi)}({', '.join([me] + c)})")
 
     def exception_code(self, name: str, args: list[ast.expr]) -> str:
         """An expression creating a built-in exception value (rt::PyException)."""

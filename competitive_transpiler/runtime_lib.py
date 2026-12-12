@@ -141,9 +141,9 @@ def triggers() -> dict[str, frozenset[str]]:
             for m in optional}
 
 
-def select(code: str, required: Iterable[str] = ()) -> list[str]:
+def select(code: str | set[str], required: Iterable[str] = ()) -> list[str]:
     """Select runtime files in ORDER, including explicit and embedded dependencies."""
-    words = set(WORD_RE.findall(code))
+    words = set(WORD_RE.findall(code)) if isinstance(code, str) else code
     chosen = {name for name, names in triggers().items() if names & words}
     chosen.update(required)
     by_name = {m.name: m for m in modules()}
@@ -160,11 +160,11 @@ def select(code: str, required: Iterable[str] = ()) -> list[str]:
 
 
 def runtime_text(names: list[str] | None = None, known_macros: dict[str, bool] | None = None,
-                 *, code: str | None = None) -> str:
+                 *, roots: set[str] | None = None, annotate: bool = False) -> str:
     """The runtime concatenating files in names, or all files when None. Branches of preprocessor
     conditionals on the known macros are evaluated away (see evaluate_conditionals)."""
     selected = names if names is not None else [m.name for m in modules()]
-    replacements = prune(selected, code) if code is not None else {}
+    replacements = prune(selected, roots, annotate=annotate) if roots is not None else {}
     return joined(selected, known_macros or {}, replacements)
 
 

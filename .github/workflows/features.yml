@@ -14,11 +14,19 @@ on:
         description: "実行する領域（空白区切り。例: arith lists。空なら全領域）"
         required: false
         default: ""
+      compact_size:
+        description: Measure compact output sizes in parallel
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  compact-size:
+    if: inputs.compact_size
+    uses: ./.github/workflows/compact-size.yml
+
   plan:
     runs-on: ubuntu-24.04
     outputs:

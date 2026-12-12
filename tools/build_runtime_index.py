@@ -68,12 +68,39 @@ def candidates(parent, source: bytes):
         yield start, end, decl.spelling
 
 
+def exported_names(ns, source, positions):
+    """Map direct pyrt declarations and resolved references to overload sets.
+
+    Never infer ownership of members or dependent calls from spelling. Record
+    the end byte of the identifier, not the cursor's (possibly qualified) range.
+    """
+    for cursor in ns.walk_preorder():
+        if cursor.kind.is_declaration():
+            target = cursor
+        elif cursor.kind in {K.DECL_REF_EXPR, K.TYPE_REF, K.TEMPLATE_REF, K.OVERLOADED_DECL_REF}:
+            target = cursor.referenced
+        else:
+            continue
+        if not target or not target.spelling.isidentifier():
+            continue
+        owner = target.semantic_parent
+        if not owner or owner.kind != K.NAMESPACE or owner.spelling != 'pyrt':
+            continue
+        loc = cursor.location
+        if not loc.file or loc.file.name != ns.location.file.name:
+            continue
+        word = target.spelling.encode()
+        if source.startswith(word, loc.offset):
+            positions[loc.offset + len(word)] = target.spelling
+
+
 def analyze(headers):
     clang.Config.set_library_file('/usr/lib/llvm-20/lib/libclang.so')
     resource = subprocess.check_output(['clang++-20', '-print-resource-dir'], text=True).strip()
     args = ['-std=c++17', f'-resource-dir={resource}', f'-I{DIRECTORY}', '-Wno-c++11-narrowing']
     unit = ''.join(f'#include "{name}.h"\n' for name in headers)
     ranges = defaultdict(set)
+    positions = defaultdict(dict)
     words = {}
     for mode in ('PROMOTE', 'WRAP', 'CHECK'):
         flags = [] if mode == 'CHECK' else [f'-DCOMPETITIVE_TRANSPILER_INT_{mode}']
@@ -85,6 +112,7 @@ def analyze(headers):
             if ns.kind == K.NAMESPACE and ns.spelling == 'pyrt':
                 name = Path(ns.location.file.name).stem
                 ranges[name].update(candidates(ns, headers[name]))
+                exported_names(ns, headers[name], positions[name])
         if not words:
             # Lex the original files, including branches inactive on the host.
             for name, source in headers.items():
@@ -94,7 +122,7 @@ def analyze(headers):
                     clang.SourceLocation.from_offset(tu, file, len(source)))
                 words[name] = [(t.location.offset, t.spelling) for t in tu.get_tokens(extent=extent)
                                if t.kind == clang.TokenKind.IDENTIFIER]
-    return ranges, words
+    return ranges, words, positions
 
 
 def make_module(ranges, words, symbols):
@@ -134,10 +162,16 @@ def main():
     headers = {m.name: (DIRECTORY / f'{m.name}.h').read_bytes() for m in modules()}
     if any(b'##' in source for source in headers.values()):
         raise ValueError('Token pasting requires explicit dependency analysis')
-    ranges, words = analyze(headers)
+    ranges, words, positions = analyze(headers)
     symbols = {name for spans in ranges.values() for _, _, name in spans}
     data = {'version': VERSION, 'sha256': fingerprint(headers), 'parser': 'clang-20 c++17',
             'modules': {n: make_module(ranges[n], words[n], symbols) for n in headers}}
+    for name, module in data['modules'].items():
+        # Validate exact token boundaries, including macro expansion locations.
+        module['exports'] = [i + len(w) for i, w in words[name]
+                             if positions[name].get(i + len(w)) == w]
+    if not any(m['exports'] for m in data['modules'].values()):
+        raise ValueError('No runtime symbol positions found')
     # Keep one module per line so a header edit produces a localized diff.
     text = json.dumps(data, separators=(',', ':')).replace('"roots":', '\n"roots":') + '\n'
     if args.check:
