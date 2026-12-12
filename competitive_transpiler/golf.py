@@ -47,7 +47,7 @@ getpid usleep fseek ftell rewind fread fwrite fflush fprintf snprintf malloc cal
 realloc free abort atexit rand srand div labs atof atol atoi strtod strtol strtoul
 strtoll strtoull puts feof ferror clearerr isnan isinf isfinite ilogb erf erfc tgamma lgamma
 sigset_t stack_t mode_t off_t pid_t time_t clock_t ucontext_t environ optind optarg opterr optopt
-j0 j1 y0 y1
+j0 j1 jn y0 y1 yn
 """.split())
 
 # Member names of standard-library types. Renaming these spellings would break
