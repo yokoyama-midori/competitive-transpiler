@@ -88,6 +88,10 @@ def binding(target, header):
         return None
     path = []
     if owner.kind in RECORDS:
+        # Clang exposes constructor templates as FUNCTION_TEMPLATE rather
+        # than CONSTRUCTOR, but they must still use the enclosing type's ID.
+        if target.kind == K.FUNCTION_TEMPLATE and word == owner.spelling:
+            return binding(owner, header)
         if target.kind not in {K.FIELD_DECL, K.CXX_METHOD, K.FUNCTION_TEMPLATE, K.VAR_DECL}:
             return None
         if target.kind == K.CXX_METHOD and target.is_virtual_method():
