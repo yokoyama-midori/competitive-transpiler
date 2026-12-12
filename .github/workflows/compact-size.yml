@@ -43,7 +43,7 @@ jobs:
           PROBLEMS: ${{ inputs.problems }}
           BASELINE_REF: ${{ inputs.baseline_ref }}
         run: |
-          args=()
+          args=(--passes)
           if [[ -n "$BASELINE_REF" ]]; then
             args+=(--baseline-root baseline-transpiler)
           fi

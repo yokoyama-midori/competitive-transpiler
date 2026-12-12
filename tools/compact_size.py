@@ -25,7 +25,7 @@ MODES = ('wrap', 'promote')
 LIMIT = 64 * 1024
 
 
-def measure(root: Path, source: Path, mode: str) -> dict:
+def measure(root: Path, source: Path, mode: str, passes: bool = False) -> dict:
     # Use a fresh interpreter in the selected checkout, not an installed package.
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / 'output.cpp'
@@ -41,7 +41,15 @@ def measure(root: Path, source: Path, mode: str) -> dict:
         if proc.returncode or not output.exists() or not output.stat().st_size:
             detail = proc.stderr.decode(errors='replace').strip()[-2000:]
             return {'error': f'Exit {proc.returncode}, no valid output: {detail}', 'cli_ms': elapsed}
-        return {'bytes': output.stat().st_size, 'cli_ms': elapsed}
+        record = {'bytes': output.stat().st_size, 'cli_ms': elapsed}
+        if passes:
+            command = [sys.executable, '-E', '-S', str(ROOT / 'tools/compact_passes.py'),
+                       str(source), mode, str(output)]
+            proc = subprocess.run(command, cwd=root, capture_output=True, timeout=120)
+            if proc.returncode:
+                return {'error': proc.stderr.decode(errors='replace')[-2000:], 'cli_ms': elapsed}
+            record['passes'] = json.loads(proc.stdout)
+        return record
 
 
 def summarize(results: list[dict]) -> dict:
@@ -76,6 +84,15 @@ def report(data: dict) -> str:
     for mode in MODES:
         rows = data['results'][mode]
         lines += ['', f'## {mode}', '']
+        passes = [row['current']['passes'] for row in rows.values() if 'passes' in row['current']]
+        if passes:
+            lines += ['| Stage | Median bytes | Median saved vs previous |', '|---|---:|---:|']
+            previous = None
+            for key in ('full', 'pruned', 'whitespace', 'renamed', 'macros', 'final'):
+                saved = statistics.median(p[previous] - p[key] for p in passes) if previous else '—'
+                lines.append(f'| {key} | {statistics.median(p[key] for p in passes)} | {saved} |')
+                previous = key
+            lines.append('')
         if 'baseline' in data['revisions']:
             paired = [row for row in rows.values() if 'delta' in row]
             entered = sum(row['current']['bytes'] <= LIMIT < row['baseline']['bytes'] for row in paired)
@@ -104,6 +121,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('problems', nargs='*')
     parser.add_argument('--baseline-root', type=Path, help='Separate Git checkout to compare')
+    parser.add_argument('--passes', action='store_true', help='Also measure intermediate current outputs')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/compact-size')
     parser.add_argument('-j', '--jobs', type=int, default=min(os.cpu_count() or 1, 8))
     args = parser.parse_args()
@@ -129,7 +147,7 @@ def main() -> int:
         'results': results,
     }
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        tasks = {pool.submit(measure, root, available[name], mode): (mode, name, label)
+        tasks = {pool.submit(measure, root, available[name], mode, args.passes and label == 'current'): (mode, name, label)
                  for name in names for mode in MODES for label, root in roots.items()}
         for index, task in enumerate(as_completed(tasks), 1):
             mode, name, label = tasks[task]
