@@ -260,6 +260,43 @@ def _long_macros(body: list[Token], definitions: Definitions) -> list[Token]:
 
 
 def _mine_macros(tokens: list[Token]) -> tuple[list[Token], Definitions]:
+    """Hide possible function-like system macro calls from both mining stages.
+
+    Argument collection happens before expansion: hiding an opening parenthesis,
+    comma or closing parenthesis inside another macro can change the invocation.
+    Treat each complete invocation as an opaque directive until mining ends.
+    """
+    calls = []
+    masked = []
+    start = 0
+    for i, t in enumerate(tokens):
+        if (i < start or isinstance(t, Alias) or t[0] != 'ident' or not t[1].isupper()
+                or i + 1 == len(tokens) or tokens[i + 1] != ('punct', '(')):
+            continue
+        end = i + 2
+        depth = 1
+        while depth and end < len(tokens):
+            depth += (tokens[end] == ('punct', '(')) - (tokens[end] == ('punct', ')'))
+            end += 1
+        masked.extend(tokens[start:i])
+        masked.append(('preproc', ''))  # An empty directive cannot come from the lexer.
+        calls.append(tokens[i:end])
+        start = end
+    if not calls:
+        return _compress(tokens)
+    masked.extend(tokens[start:])
+    body, definitions = _compress(masked)
+    restored = []
+    pending = iter(calls)
+    for t in body:
+        if t == ('preproc', ''):
+            restored.extend(next(pending))
+        else:
+            restored.append(t)
+    return restored, definitions
+
+
+def _compress(tokens: list[Token]) -> tuple[list[Token], Definitions]:
     """Byte-weighted Re-Pair. Stable list indices preserve source order.
 
     Store only live occurrences. A merge keeps the left slot, so only pairs
