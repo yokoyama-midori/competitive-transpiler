@@ -1,0 +1,52 @@
+name: Compact size
+
+on:
+  workflow_dispatch:
+    inputs:
+      problems:
+        description: Problems separated by spaces (empty means all)
+        type: string
+        default: ''
+      baseline_ref:
+        description: Baseline branch, tag or SHA (empty skips comparison)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        if: inputs.baseline_ref != ''
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: baseline-transpiler
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Measure compact outputs
+        env:
+          PROBLEMS: ${{ inputs.problems }}
+          BASELINE_REF: ${{ inputs.baseline_ref }}
+        run: |
+          args=()
+          if [[ -n "$BASELINE_REF" ]]; then
+            args+=(--baseline-root baseline-transpiler)
+          fi
+          read -ra problems <<< "$PROBLEMS"
+          uv run --python 3.12 python tools/compact_size.py "${args[@]}" -- "${problems[@]}"
+      - name: Publish size summary
+        if: always() && hashFiles('build/compact-size/summary.md') != ''
+        run: cat build/compact-size/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compact-size
+          path: build/compact-size/
+          if-no-files-found: warn
