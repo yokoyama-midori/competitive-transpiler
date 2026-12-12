@@ -617,7 +617,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         known_macros = {"COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow == "promote",
                         "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
                         "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off"}
-        rt = runtime_text(names, known_macros)
+        rt = runtime_text(names, known_macros, code=code)
         code = code.replace(RUNTIME_PLACEHOLDER, rt, 1)
         return golf_text(code) if self.compact else code
 

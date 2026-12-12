@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .libs import LIBS
+from .runtime_index import prune
 
 RUNTIME_DIR = Path(__file__).with_name("runtime")
 WORD_RE = re.compile(r"[A-Za-z_]\w*")
@@ -158,10 +159,13 @@ def select(code: str, required: Iterable[str] = ()) -> list[str]:
     return [m.name for m in modules() if not m.optional or m.name in chosen]
 
 
-def runtime_text(names: list[str] | None = None, known_macros: dict[str, bool] | None = None) -> str:
+def runtime_text(names: list[str] | None = None, known_macros: dict[str, bool] | None = None,
+                 *, code: str | None = None) -> str:
     """The runtime concatenating files in names, or all files when None. Branches of preprocessor
     conditionals on the known macros are evaluated away (see evaluate_conditionals)."""
-    return joined(None if names is None else tuple(names), frozenset((known_macros or {}).items()))
+    selected = names if names is not None else [m.name for m in modules()]
+    replacements = prune(selected, code) if code is not None else {}
+    return joined(selected, known_macros or {}, replacements)
 
 
 LOCAL_INCLUDE_RE = re.compile(r'^#include "[^"]+\.h"[ \t]*\n', re.M)
@@ -306,31 +310,29 @@ def _eval_cond(expr: str, known: dict[str, bool]) -> bool | None:
         return None
 
 
-def bundled_text(m: Module, known_macros: dict[str, bool]) -> str:
+def bundled_text(m: Module, known_macros: dict[str, bool], source: str) -> str:
     """The body of one file when building a single-file runtime. Removes `#include "..."` of runtime files
     (the selected files are ordered by ORDER, so the includes are already present earlier), the file's
     include guard, and branches of conditionals on known macros. Comments are kept; removing them is
     part of the opt-in compact output."""
-    text = LOCAL_INCLUDE_RE.sub("", m.text)
+    text = LOCAL_INCLUDE_RE.sub("", source)
     lines = text.splitlines(keepends=True)
     lines = _drop_guard(lines, m.name)
     lines = evaluate_conditionals(lines, known_macros)
     return "".join(lines)
 
 
-@functools.cache
-def joined(names: tuple[str, ...] | None, known: frozenset[tuple[str, bool]] = frozenset()) -> str:
+def joined(names: list[str], known: dict[str, bool], replacements: dict[str, str]) -> str:
     all_mods = modules()
-    mods = all_mods if names is None else [m for m in all_mods if m.name in set(names)]
-    selected = {m.name for m in mods}
+    selected = set(names)
+    mods = [m for m in all_mods if m.name in selected]
     position = {m.name: i for i, m in enumerate(all_mods)}
-    base = dict(known)
     parts = []
     for m in mods:
         # A file's include guard counts as defined exactly when that file precedes this one in the bundle
         # (some headers use another file's guard macro as a feature test).
         guards = {f"COMPETITIVE_TRANSPILER_RUNTIME_{o.name.upper()}_H_":
                   o.name in selected and position[o.name] < position[m.name] for o in all_mods}
-        parts.append(bundled_text(m, {**base, **guards}))
+        source = replacements[m.name] if m.name in replacements else m.text
+        parts.append(bundled_text(m, {**known, **guards}, source))
     return "".join(parts)
-

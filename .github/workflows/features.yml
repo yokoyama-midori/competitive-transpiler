@@ -87,6 +87,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Verify generated runtime index
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 libclang-20-dev
+          uv run --with clang==20.1.5 python tools/build_runtime_index.py --check
       - name: ランタイムヘッダーの単体構文チェック
         run: |
           fail=0

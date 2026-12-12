@@ -1,0 +1,152 @@
+"""Generate runtime/INDEX using libclang 20 and C++17.
+
+    uv run --with clang==20.1.5 python tools/build_runtime_index.py [--check]
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from clang import cindex as clang
+from clang.cindex import CursorKind as K
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from competitive_transpiler.runtime_index import DIRECTORY, INDEX, VERSION, fingerprint
+from competitive_transpiler.runtime_lib import modules
+
+RECORDS = {K.CLASS_DECL, K.STRUCT_DECL, K.CLASS_TEMPLATE, K.CLASS_TEMPLATE_PARTIAL_SPECIALIZATION}
+FUNCTIONS = {K.FUNCTION_DECL, K.FUNCTION_TEMPLATE, K.CXX_METHOD}
+
+
+def candidates(parent, source: bytes):
+    """Yield independently removable whole lines inside runtime namespaces."""
+    for decl in parent.get_children():
+        if decl.kind == K.NAMESPACE:
+            yield from candidates(decl, source)
+            continue
+        if decl.kind in RECORDS:
+            yield from candidates(decl, source)
+            # Static data members can have observable initialization effects.
+            if any(d.kind == K.VAR_DECL for d in decl.get_children()):
+                continue
+        elif decl.kind in FUNCTIONS:
+            # Keep operators, special members, virtual dispatch and library
+            # customization points that may be called without a named use.
+            if not decl.spelling.isidentifier() or decl.spelling.startswith('operator'):
+                continue
+            if decl.kind == K.CXX_METHOD and decl.is_virtual_method():
+                continue
+            # External templates can invoke public protocol members (e.g.
+            # SeedSequence::generate) without naming them in our sources.
+            if (parent.kind in RECORDS and decl.access_specifier != clang.AccessSpecifier.PRIVATE
+                    and decl.spelling[0].islower()):
+                continue
+            if decl.spelling in {'begin', 'end', 'swap', 'get', 'size', 'data', 'empty', 'hash_value'}:
+                continue
+            if decl.semantic_parent != parent:
+                continue
+        else:
+            continue
+        if not decl.spelling or not decl.is_definition():
+            continue
+        lo, hi = decl.extent.start.offset, decl.extent.end.offset
+        start = source.rfind(b'\n', 0, lo) + 1
+        end = source.find(b'\n', hi) + 1
+        if not end or source[start:lo].strip() or not re.fullmatch(rb'\s*;?\s*(?://.*)?\n', source[hi:end]):
+            continue
+        # Do not strand attributes, split directives, or cut through macros.
+        if source[:start].rstrip().endswith((b']]', b'\\', b')', b'>')):
+            continue
+        if re.search(rb'^\s*#', source[start:end], re.M) or b'\\\n' in source[start:end]:
+            continue
+        yield start, end, decl.spelling
+
+
+def analyze(headers):
+    clang.Config.set_library_file('/usr/lib/llvm-20/lib/libclang.so')
+    resource = subprocess.check_output(['clang++-20', '-print-resource-dir'], text=True).strip()
+    args = ['-std=c++17', f'-resource-dir={resource}', f'-I{DIRECTORY}', '-Wno-c++11-narrowing']
+    unit = ''.join(f'#include "{name}.h"\n' for name in headers)
+    ranges = defaultdict(set)
+    words = {}
+    for mode in ('PROMOTE', 'WRAP', 'CHECK'):
+        flags = [] if mode == 'CHECK' else [f'-DCOMPETITIVE_TRANSPILER_INT_{mode}']
+        tu = clang.Index.create().parse('runtime.cc', args=args + flags, unsaved_files=[('runtime.cc', unit)])
+        for diagnostic in tu.diagnostics:
+            if diagnostic.severity >= clang.Diagnostic.Error:
+                raise RuntimeError(str(diagnostic))
+        for ns in tu.cursor.get_children():
+            if ns.kind == K.NAMESPACE and ns.spelling == 'pyrt':
+                name = Path(ns.location.file.name).stem
+                ranges[name].update(candidates(ns, headers[name]))
+        if not words:
+            # Lex the original files, including branches inactive on the host.
+            for name, source in headers.items():
+                file = tu.get_file(str(DIRECTORY / f'{name}.h'))
+                extent = clang.SourceRange.from_locations(
+                    clang.SourceLocation.from_offset(tu, file, 0),
+                    clang.SourceLocation.from_offset(tu, file, len(source)))
+                words[name] = [(t.location.offset, t.spelling) for t in tu.get_tokens(extent=extent)
+                               if t.kind == clang.TokenKind.IDENTIFIER]
+    return ranges, words
+
+
+def make_module(ranges, words, symbols):
+    # Attribute each reference to the innermost definition. Everything else
+    # (including global initializers and implicit operations) is a root.
+    definitions = []
+    roots = set()
+    stack = []
+    tokens = iter(words)
+    token = next(tokens, None)
+    for start, end, name in sorted(ranges) + [(sys.maxsize, 0, '')]:
+        while token and token[0] < start:
+            offset, word = token
+            while stack and stack[-1][1] <= offset:
+                stack.pop()
+            if word in symbols:
+                (stack[-1][3] if stack else roots).add(word)
+            token = next(tokens, None)
+        if not name:
+            break
+        while stack and stack[-1][1] <= start:
+            stack.pop()
+        if stack and end > stack[-1][1]:
+            raise ValueError(f'Overlapping runtime definitions near {name}')
+        refs = {stack[-1][2]} if stack else set()
+        entry = (start, end, name, refs)
+        stack.append(entry)
+        definitions.append(entry)
+    return {'roots': sorted(roots), 'definitions': [
+        [start, end, name, sorted(refs - {name})] for start, end, name, refs in definitions]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    headers = {m.name: (DIRECTORY / f'{m.name}.h').read_bytes() for m in modules()}
+    if any(b'##' in source for source in headers.values()):
+        raise ValueError('Token pasting requires explicit dependency analysis')
+    ranges, words = analyze(headers)
+    symbols = {name for spans in ranges.values() for _, _, name in spans}
+    data = {'version': VERSION, 'sha256': fingerprint(headers), 'parser': 'clang-20 c++17',
+            'modules': {n: make_module(ranges[n], words[n], symbols) for n in headers}}
+    # Keep one module per line so a header edit produces a localized diff.
+    text = json.dumps(data, separators=(',', ':')).replace('"roots":', '\n"roots":') + '\n'
+    if args.check:
+        if INDEX.read_text() != text:
+            raise SystemExit('Stale runtime/INDEX: regenerate with tools/build_runtime_index.py')
+    else:
+        INDEX.write_text(text, encoding='utf-8')
+    print(f'{sum(map(len, ranges.values()))} definitions, {len(text)} bytes')
+
+
+if __name__ == '__main__':
+    main()
