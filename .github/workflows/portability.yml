@@ -39,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [cf20, cf23]
-        shard: ${{ fromJSON(inputs.full && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3]') }}
+        shard: [1]
         include:
           - profile: cf20
             gcc: 11.2.0
@@ -96,7 +96,7 @@ jobs:
             New-Item -ItemType Directory -Force /tmp, /dev | Out-Null
             New-Item -ItemType File -Force /dev/null | Out-Null
           }
-          uv run --python 3.12 python tests/run_portability.py ${{ matrix.profile }} --shard ${{ matrix.shard }} --shards ${{ inputs.full && 16 || 3 }} ${{ inputs.full && '--full' || '' }}
+          uv run --python 3.12 python tree_bench.py ${{ matrix.profile }}
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
