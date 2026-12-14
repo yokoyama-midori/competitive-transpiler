@@ -2453,15 +2453,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if not isinstance(t, kind):
             raise CompileError("internal error: comprehension type", e.lineno)
         lt = self.ct(t, e, ": comprehension")
-        if (kind is TList and isinstance(t.elem, TList) and isinstance(e.elt, ast.List)
-                and not e.elt.elts and len(e.generators) == 1):
-            gen = e.generators[0]
-            it = gen.iter
-            if (isinstance(gen.target, ast.Name) and not gen.ifs and isinstance(it, ast.Call)
-                    and isinstance(it.func, ast.Name) and it.func.id == 'range'
-                    and self.inf.var_of(it.func, self.scope) is None
-                    and self.inf.func_of(it.func.id, self.scope) is None):
-                return f"rt::EmptyRows<{self.ct(t.elem.elem, e)}>(({self.cg(it)}).n)"
         cs = self.inf.comp_scopes[id(e)]
         r = self.new_tmp("r")
         outer = self.scope
