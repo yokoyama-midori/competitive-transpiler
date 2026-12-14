@@ -33,7 +33,8 @@ MACRO_TYPES = ("int64_t", "uint64_t", "int32_t", "uint32_t", "int16_t", "uint16_
 
 # Identifier spellings that must never be directly renamed
 # (INT64_C is rewritten by pattern instead; main is the entry point).
-NEVER_RENAME = {"main", "INT64_C", "stdin", "stdout", "stderr"}
+# allocator_traits also looks up allocator members from outside the runtime.
+NEVER_RENAME = {"main", "INT64_C", "stdin", "stdout", "stderr", "value_type", "allocate", "deallocate"}
 
 # C/POSIX library names called unqualified in the runtime (their declarations
 # live in system headers, so renaming a use would break the reference).
