@@ -16,6 +16,9 @@ class List {
 
   List() : items_(std::make_shared<std::vector<Slot>>()) {}
 
+  explicit List(std::shared_ptr<std::vector<Slot>> items)
+      : items_(std::move(items)) {}
+
   int64_t size() const { return static_cast<int64_t>(items_->size()); }
   std::vector<Slot>& vec() const { return *items_; }
   const void* Id() const { return items_.get(); }
@@ -23,6 +26,24 @@ class List {
  private:
   std::shared_ptr<std::vector<Slot>> items_;
 };
+
+// Numeric rows have distinct, stable vector addresses but can share a control
+// block. Keep blocks small: a surviving row retains its neighbors' storage.
+template <typename T>
+List<List<T>> EmptyRows(int64_t count) {
+  using Row = std::vector<typename List<T>::Slot>;
+  List<List<T>> result;
+  auto& rows = result.vec();
+  rows.reserve(static_cast<size_t>(count));
+  while (count > 0) {
+    const auto n = static_cast<size_t>(std::min<int64_t>(count, 32));
+    auto block = std::make_shared<std::vector<Row>>(n);
+    for (Row& row : *block)
+      rows.emplace_back(std::shared_ptr<Row>(block, &row));
+    count -= static_cast<int64_t>(n);
+  }
+  return result;
+}
 
 // list[int] -> list[float] and the like: a new list with converted elements.
 template <typename T, typename U>
