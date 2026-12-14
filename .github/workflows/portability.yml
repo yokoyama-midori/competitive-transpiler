@@ -47,6 +47,10 @@ jobs:
             gcc: 14.2.0
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: 1fd574ba348e31ffad01672860599488fe76cc84
+          path: baseline
       - uses: actions/download-artifact@v7
         with:
           name: lp64
