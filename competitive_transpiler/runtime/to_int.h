@@ -62,6 +62,41 @@ inline Int ToInt(const Str& original) {
   return static_cast<int64_t>(negative ? 0 - value : value);
 }
 
+// Fixed-size unpacking of map(int, text.split()). Parse ordinary decimal
+// fields in place; keep ToInt's syntax, overflow and error handling otherwise.
+template <size_t N>
+std::array<Int, N> UnpackSplitInts(const Str& text) {
+  std::array<Int, N> result{};
+  const char* p = text.data();
+  const char* end = p + text.size();
+  size_t count = 0;
+  for (;;) {
+    while (p != end && IsSpace(*p)) ++p;
+    if (p == end) break;
+    const char* start = p;
+    int64_t value;
+    const auto parsed = std::from_chars(p, end, value);
+    p = parsed.ptr;
+    if (parsed.ec == std::errc{} && (p == end || IsSpace(*p))) {
+      if (count < N) result[count] = Int(value);
+    } else {
+      while (p != end && !IsSpace(*p)) ++p;
+      // map converts even the first excess field before unpacking fails.
+      Int converted = ToInt(Str(start, p));
+      if (count < N) result[count] = std::move(converted);
+    }
+    if (count == N)
+      Fatal("ValueError",
+            "too many values to unpack (expected " + std::to_string(N) + ")");
+    ++count;
+  }
+  if (count != N)
+    Fatal("ValueError", "not enough values to unpack (expected " +
+                            std::to_string(N) + ", got " +
+                            std::to_string(count) + ")");
+  return result;
+}
+
 // int(s, base): digits in the given base (2..36, or 0 to follow the prefix), an
 // optional sign, and the prefix that matches the base (0x, 0o, 0b). A single
 // underscore is allowed between digits and right after the prefix.

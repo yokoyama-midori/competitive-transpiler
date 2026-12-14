@@ -1117,7 +1117,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 # When the variable became a list[float] but the right side is a list[int] (mixed int/float).
                 # Nested lists and None -> Optional are also converted element by element.
                 src = vt if is_complete(vt) else self.fill(vt, node)
-                if is_complete(src):
+                # Empty literals can already have the destination type after
+                # inference. Preserve their handles instead of cloning every row.
+                if is_complete(src) and src != target_list:
                     value = f"rt::ConvertListDeep<{self.ct(target_list.elem, node, ': list element type')}>({value})"
             self.em.emit(f"{self.cname(v)} = {value};")
         elif isinstance(target, ast.Attribute):
@@ -1185,13 +1187,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     and node.value.func.id == "map" and self.inf.var_of(node.value.func, self.scope) is None
                     and len(node.value.args) == 2 and not node.value.keywords
                     and isinstance(self.type_of(node.value.args[1]), TList)):
-                fn = self.new_tmp("fn")
-                src = self.new_tmp("src")
                 tmp = self.new_tmp("u")
-                func_code = self.callable_code(node.value.args[0], 1)
-                src_code = self.cg(node.value.args[1])
-                self.em.emit(f"auto {tmp} = ([&]() {{ auto {fn} = {func_code}; auto {src} = {src_code}; "
-                             f"return rt::UnpackMap<{len(target.elts)}>({src}, {fn}); }})();")
+                func, seq = node.value.args
+                if (isinstance(func, ast.Name) and func.id == 'int' and self.inf.var_of(func, self.scope) is None
+                        and isinstance(seq, ast.Call) and not seq.args and not seq.keywords
+                        and isinstance(seq.func, ast.Attribute) and seq.func.attr == 'split'
+                        and self.type_of(seq.func.value) == STR):
+                    self.em.emit(f"auto {tmp} = rt::UnpackSplitInts<{len(target.elts)}>({self.cg(seq.func.value)});")
+                else:
+                    fn = self.new_tmp("fn")
+                    src = self.new_tmp("src")
+                    func_code = self.callable_code(func, 1)
+                    src_code = self.cg(seq)
+                    self.em.emit(f"auto {tmp} = ([&]() {{ auto {fn} = {func_code}; auto {src} = {src_code}; "
+                                 f"return rt::UnpackMap<{len(target.elts)}>({src}, {fn}); }})();")
                 for k, el in enumerate(target.elts):
                     self.assign_value(el, f"std::get<{k}>({tmp})", vt.elem, node, raw=True)
                 return
