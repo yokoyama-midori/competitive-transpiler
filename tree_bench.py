@@ -49,11 +49,23 @@ code=compile_source(py,int_overflow='wrap',bounds_check='off',compact=True)
 compile('generated',code)
 compile('manual',cpp)
 variants=['manual','generated']
-if sys.platform=='win32':
-    compile('binary','#include <io.h>\n#include <fcntl.h>\nint binary_mode=_setmode(0,_O_BINARY);\n'+code)
-    variants.append('binary')
+plain=compile_source(py,int_overflow='wrap',bounds_check='off')
+ctor='List() : items_(std::make_shared<std::vector<Slot>>()) {}'
+assert ctor in plain
+compile('pool','#include <memory_resource>\n'+plain.replace(ctor,'''List() {
+  static std::pmr::unsynchronized_pool_resource pool;
+  items_=std::allocate_shared<std::vector<Slot>>(std::pmr::polymorphic_allocator<std::vector<Slot>>(&pool));
+}'''))
+compile('batch',plain.replace(ctor,'''List() {
+  using Block = std::array<std::vector<Slot>, 128>;
+  static std::shared_ptr<Block> owner;
+  static int i=128;
+  if(i==128){owner=std::make_shared<Block>(); i=0;}
+  items_ = std::shared_ptr<std::vector<Slot>>(owner, &(*owner)[i++]);
+}'''))
+variants.extend(['pool','batch'])
 for shape,n,t in [('random',199999,3),('path',199999,3),('small',59,10000)]:
-    for mode,steps in [(0,0),(1,0),(1,2)]:
+    for mode,steps in [(1,0),(1,2)]:
         rng=random.Random(517)
         with open('data.in','wb') as f:
             f.write(f'{t}\r\n'.encode())
