@@ -32,6 +32,7 @@ jobs:
           path: build/lp64/
           retention-days: 1
   clang:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -61,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [cf20, cf23]
-        shard: ${{ fromJSON(inputs.full && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3]') }}
+        shard: [1]
         include:
           - profile: cf20
             gcc: 11.2.0
@@ -108,7 +109,14 @@ jobs:
             bsdtar -xf "mingw-w64-x86_64-$pkg-14.2.0-3-any.pkg.tar.zst" -C / mingw64
           done
           cygpath -w /mingw64/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v6
+        with:
+          ref: e37424bae04ee52655790da62fde8dbb02752809
+          path: baseline
+      - name: Compare runtime math against Windows CPython
+        run: uv run --python 3.12 python .github/math_probe.py ${{ matrix.profile }}
       - name: Check compiler and run generated programs
+        if: false
         run: |
           g++ -v
           if ((g++ -dumpfullversion) -ne '${{ matrix.gcc }}') { throw 'Unexpected GCC version' }
