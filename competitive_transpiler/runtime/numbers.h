@@ -111,26 +111,7 @@ inline double FloatDiv(double a, double b) {
   return a / b;
 }
 
-#ifdef _WIN32
-// MinGW's math library can differ by several ulps from the Universal CRT
-// used by CPython. Resolve only from the system directory, once per function.
-template <class Fn>
-Fn WindowsMath(const char* name, Fn fallback) {
-  static HMODULE crt =
-      LoadLibraryExW(L"ucrtbase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  auto proc = crt ? GetProcAddress(crt, name) : nullptr;
-  return proc ? reinterpret_cast<Fn>(proc) : fallback;
-}
-#endif
-
-inline double RealPow(double base, double exp) {
-#ifdef _WIN32
-  static auto fn = WindowsMath<double (*)(double, double)>("pow", std::pow);
-  return fn(base, exp);
-#else
-  return std::pow(base, exp);
-#endif
-}
+inline double RealPow(double base, double exp) { return std::pow(base, exp); }
 
 inline double FloatPow(double base, double exp) {
   if (base == 0.0 && exp < 0.0)

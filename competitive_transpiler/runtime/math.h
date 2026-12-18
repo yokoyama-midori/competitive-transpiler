@@ -393,22 +393,12 @@ double MathFsum(const L& items) {
 // through volatile (CPython computes with libm at runtime, so the last digit
 // may differ).
 inline double MathErf(double x) {
-#ifdef _WIN32
-  static auto fn = WindowsMath<double (*)(double)>("erf", std::erf);
-  return fn(x);
-#else
   volatile double v = x;
   return std::erf(v);
-#endif
 }
 inline double MathErfc(double x) {
-#ifdef _WIN32
-  static auto fn = WindowsMath<double (*)(double)>("erfc", std::erfc);
-  return fn(x);
-#else
   volatile double v = x;
   return std::erfc(v);
-#endif
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
