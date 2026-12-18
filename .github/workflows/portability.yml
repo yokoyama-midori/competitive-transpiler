@@ -113,6 +113,19 @@ jobs:
         with:
           ref: e37424bae04ee52655790da62fde8dbb02752809
           path: baseline
+      - name: Reproduce failures on both revisions
+        run: |
+          foreach ($dir in @('baseline','.')) {
+            Push-Location $dir
+            Write-Host "REVISION $dir"
+            uv run --python 3.12 python -c "import sys; sys.path.insert(0,'tests'); import run_portability as p; [p.run_case('${{ matrix.profile }}', *case) for case in p.feature_cases() if case[0] in 'exceptions/system_exit_status bytes/stdin_buffer_alias_iter bytes/stdin_buffer_iter bytes/stdin_buffer_sizes math/dist_hypot math/modf_fsum_erfc complex/arithmetic_pow_abs_eq'.split()]"
+            Get-ChildItem -Recurse build/portability -Filter actual.txt | ForEach-Object {
+              $expected = Get-Content (Join-Path $_.DirectoryName 'expected.txt') -Raw
+              $actual = Get-Content $_.FullName -Raw
+              if ($actual -cne $expected) { Write-Host "DIFF $($_.Directory.Name)"; Compare-Object ($expected -split "`n") ($actual -split "`n") | ForEach-Object { Write-Host "VALUE $($_.SideIndicator) $($_.InputObject)" } }
+            }
+            Pop-Location
+          }
       - name: Compare runtime math against Windows CPython
         run: uv run --python 3.12 python .github/math_probe.py ${{ matrix.profile }}
       - name: Check compiler and run generated programs

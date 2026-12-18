@@ -135,24 +135,25 @@ Path("samples.bin").write_bytes(data)
 Path("probe.cpp").write_text(SOURCE)
 flags, libs = p.PROFILES[sys.argv[1]]
 for label, root, extra in [
-    ("standard", ".", []),
-    ("no-builtin", ".", ["-fno-builtin"]),
-    ("baseline", "baseline", []),
+    ("ucrtbase", ".", ["-lucrtbase"]),
+    ("ucrt", ".", ["-lucrt"]),
 ]:
     print("VARIANT", label, flush=True)
-    subprocess.run(
+    build = subprocess.run(
         [
             "g++",
             *flags,
-            *extra,
             "-I" + root,
             "probe.cpp",
             "-o",
             "probe.exe",
+            *extra,
             *libs,
         ],
-        check=True,
     )
+    if build.returncode:
+        print("Link failed", label)
+        continue
     imports = subprocess.check_output(
         ["objdump", "-p", "probe.exe"], text=True, errors="replace"
     )
