@@ -42,7 +42,9 @@ from .types import (
     TUnion,
     TVTuple,
     Type,
+    fill_holes,
     union_merge,
+    union_of,
     unopt,
 )
 
@@ -243,6 +245,16 @@ class UnionInfer:
         def class_ref(self, e: ast.expr, scope: Scope) -> ClassInfo | None: ...
         def descendants(self, ci: ClassInfo) -> list[ClassInfo]: ...
         def stmt(self, s: ast.stmt, scope: Scope) -> None: ...
+        def refine(self, expr: ast.expr, t: Type, scope: Scope) -> None: ...
+
+    def refine_dispatch(
+        self, ud: UnionDispatch | UnionDispatchStmt, scope: Scope
+    ) -> None:
+        """Propagate container types learned on temporary arms to the original operand."""
+        if any(a.var.ty != a.type for a in ud.arms):
+            arms = tuple(fill_holes(a.type, a.var.ty) for a in ud.arms)
+            if arms != ud.key:
+                self.refine(ud.child, union_of(*arms), scope)
 
     # ------------------------------------------------------------ choosing the operand
     def union_child(self, e: ast.expr, scope: Scope) -> ast.expr | None:
@@ -385,6 +397,7 @@ class UnionInfer:
                 getattr(e, "lineno", None),
             )
         ud.rtype = rtype
+        self.refine_dispatch(ud, scope)
         return ud
 
     def copy_webs(self, memo: dict, clone: ast.AST) -> None:
@@ -819,4 +832,5 @@ class UnionInfer:
                 f"none of the arms of union type {ct} supports item assignment",
                 getattr(s, "lineno", None),
             )
+        self.refine_dispatch(ud, scope)
         return ud

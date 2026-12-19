@@ -110,6 +110,7 @@ from .types import (
     Type,
     cap_titer_depth,
     eq_family,
+    fill_holes,
     is_complete,
     is_intlike,
     is_numeric,
@@ -390,7 +391,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         ] = {}  # chained comparison (id) with a union -> expression rewritten as `a < b and b < c`
         self.pending_cond = False  # whether static_truth met an undecided value (read by record_static_cond)
         self.had_pending = False  # whether this iteration skipped analysis while waiting for a type
-        self.open_pending = False  # use fallbacks once no more types can be inferred
+        self.open_pending = (
+            False  # use fallbacks once no more types can be inferred
+        )
         self.static_conds: dict[
             int, bool
         ] = {}  # results for statically decided if/conditional conditions (untaken sides are neither checked nor emitted)
@@ -1215,7 +1218,15 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             and isinstance(expr.func, ast.Name)
             and (fi := self.func_of(expr.func.id, scope)) is not None
             and self.var_of(expr.func, scope) is None
-            and (is_shared_ref(t) or isinstance(t, TFunc))
+            and (
+                is_shared_ref(t)
+                or isinstance(t, TFunc)
+                or (
+                    isinstance(fi.ret, TUnion)
+                    and not is_complete(fi.ret)
+                    and fill_holes(fi.ret, t) == t
+                )
+            )
         ):
             # Propagate the required container or callable type to the function return.
             fi.ret_raw = self.widen(
@@ -2261,10 +2272,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         self, value: ast.expr, target: ast.expr, t: Type, scope: Scope
     ) -> None:
         """list/dict/set are references, so when the target variable type widens, propagate it back to the source."""
-        if self.final or not (
-            is_shared_ref(t)
-            or (isinstance(t, TUnion) and any(is_shared_ref(x) for x in t.arms))
-        ):
+        if self.final or not any(is_shared_ref(a) for a in union_arms(t)):
             return
         if isinstance(
             target, ast.Attribute
@@ -2958,6 +2966,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
 
     def ty_List(self, e: ast.List, scope: Scope) -> Type:
         t = BOTTOM
+        incomplete: list[tuple[ast.expr, TUnion]] = []
         for x in e.elts:
             if isinstance(x, ast.Starred):
                 st = self.ty(x.value, scope)
@@ -2970,6 +2979,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                 xt = BOTTOM if lv is None else lv.elem
             else:
                 xt = self.ty(x, scope)
+                if isinstance(xt, TUnion) and not is_complete(xt):
+                    incomplete.append((x, xt))
             try:
                 join_elem = (
                     self.join_expr
@@ -2982,6 +2993,12 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     f"list elements have incompatible types: {t} and {xt}",
                     e.lineno,
                 )
+        # A shared container in a union must have the same representation at
+        # its source and in the list, even when a later element supplies its type.
+        for expr, original in incomplete:
+            filled = fill_holes(original, t)
+            if filled != original:
+                self.refine(expr, filled, scope)
         return TList(t)
 
     def ty_Tuple(self, e: ast.Tuple, scope: Scope) -> Type:

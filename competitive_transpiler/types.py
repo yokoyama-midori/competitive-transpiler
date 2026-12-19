@@ -592,7 +592,36 @@ def fill_holes(t: Type, ann: Type | None) -> Type:
         return TTuple(
             tuple(fill_holes(x, y) for x, y in zip(t.elems, ann.elems))
         )
+    if isinstance(t, TUnion):
+        arms = []
+        targets = union_arms(ann)
+        for arm in t.arms:
+            match = match_union_arm(arm, targets)
+            arms.append(arm if match is None else match[1])
+        if tuple(arms) == t.arms:
+            return t
+        return union_of(*arms)
     return t
+
+
+def match_union_arm(t: Type, arms: tuple[Type, ...]) -> tuple[int, Type] | None:
+    """Find the arm of a union that type t corresponds to.
+
+    An exact arm is preferred. If there is no exact arm, the unique arm that can be
+    obtained by filling t's undecided positions is chosen. Returns None when no arm
+    matches or when the choice is ambiguous (more than one arm fits).
+    """
+    for i, arm in enumerate(arms):
+        if t == arm:
+            return i, arm
+    matches: list[tuple[int, Type]] = []
+    for i, arm in enumerate(arms):
+        if not is_complete(arm):
+            continue
+        filled = fill_holes(t, arm)
+        if filled != t and filled == arm:
+            matches.append((i, arm))
+    return matches[0] if len(matches) == 1 else None
 
 
 def value_type(t: Type) -> Type:

@@ -85,6 +85,7 @@ from .types import (
     is_intlike,
     is_subclass,
     join,
+    match_union_arm,
     union_arms,
     union_of,
     unopt,
@@ -293,6 +294,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.tmp = 0
         self.bindings = Bindings()
         self.expr_overrides: dict[int, str] = {}
+        # Literal and conditional emitters can fill holes from the expected
+        # type. Consume the actual emitted type before wrapping it in a union.
+        self.resolved_types: dict[int, Type] = {}
         self.join_plans = plan_join_builders(analysis)
         self.line_views: dict[ast.expr, str] = {}
 
@@ -340,6 +344,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def ct(self, t: Type, node: ast.AST | None = None, what: str = "") -> str:
         return ctype(self.fill(t, node, what))
+
+    @staticmethod
+    def settled(t: Type) -> Type:
+        """The type whose C++ form is emitted for t: undecided container elements are assumed int."""
+        filled = fill_default(t)
+        return t if filled is None else filled
 
     # ------------------------------------------------------------ global constants
     CONST_BINOPS = (
@@ -2153,10 +2163,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 and vt != v.ty
                 and not isinstance(vt, TOpt)
             ):
-                if (
-                    vt in v.ty.arms
-                    or any(fill_holes(vt, a) == a for a in v.ty.arms)
-                ):  # an undecided empty literal (e.g. set()) also matches an arm
+                arm_match = match_union_arm(vt, v.ty.arms)
+                if arm_match is not None:
                     value = f"rt::UnionAdopt<{self.ct(v.ty, node)}>({value})"  # accepted as an arm value or an already-converted union value
                 else:
                     value = self.union_code(value, vt, v.ty, node)  # type: ignore[arg-type]
@@ -3207,6 +3215,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             )
         target = unopt(expected) if expected is not None else None
         src = self.analysis.expr_types.get(id(e))
+        emitted = self.resolved_types.pop(id(e), src)
         if (
             isinstance(target, TList)
             and isinstance(e, ast.Call)
@@ -3222,7 +3231,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             ):
                 code = f"rt::UnionOptionalAdopt<{self.ct(expected.inner, e)}>({code})"
             else:
-                code = self.union_code(code, src, target, e)
+                code = self.union_code(code, emitted, target, e)
         if isinstance(target, TVTuple) and isinstance(src, TTuple):
             code = f"rt::ToVTuple<{self.ct(target.elem, e)}>({code})"  # tuples are immutable, so they can be rebuilt as tuple[T, ...]
         elif (
@@ -3256,12 +3265,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return code
         du = self.ct(dst, e)
         if isinstance(src, TUnion):
-            if not all(a in dst.arms for a in src.arms):
-                raise CompileError(
-                    f"internal error: union conversion {src} -> {dst}",
-                    getattr(e, "lineno", None),
-                )
-            return f"rt::UnionConvert<{du}>({code}, std::array<size_t, {len(src.arms)}>{{{', '.join(str(dst.arms.index(a)) for a in src.arms)}}})"
+            indices = []
+            for arm in src.arms:
+                match = match_union_arm(arm, dst.arms)
+                if match is None:
+                    raise CompileError(
+                        f"internal error: union conversion {src} -> {dst}",
+                        getattr(e, "lineno", None),
+                    )
+                if self.settled(arm) != self.settled(match[1]):
+                    raise CompileError(
+                        f"cannot convert {src} to {dst}: the source arm {arm} "
+                        f"is undecided (assumed {self.settled(arm)}); add a type "
+                        "annotation or insert elements before using the container",
+                        getattr(e, "lineno", None),
+                    )
+                indices.append(match[0])
+            return f"rt::UnionConvert<{du}>({code}, std::array<size_t, {len(src.arms)}>{{{', '.join(str(i) for i in indices)}}})"
         if src in dst.arms:
             return f"{du}::Of<{dst.arms.index(src)}>({code})"
         if src in (INT, FLOAT, BOOL) and COMPLEX in dst.arms:
@@ -3285,15 +3305,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             ]
             if len(compatible) == 1:
                 return f"{du}::Of<{compatible[0]}>({code})"
-        fits = [
-            a for a in dst.arms if fill_holes(src, a) == a
-        ]  # undecided empty literals (resolve_type emits them as the arm type)
-        if len(fits) == 1:
-            arm = fits[0]
+        match = match_union_arm(src, dst.arms)
+        if match is not None:
+            index, arm = match
+            if self.settled(src) != self.settled(arm):
+                raise CompileError(
+                    f"cannot convert {src} to {dst}: the source is undecided "
+                    f"(assumed {self.settled(src)}); add a type annotation or "
+                    "insert elements before using the container",
+                    getattr(e, "lineno", None),
+                )
             if isinstance(src, TList) and isinstance(arm, TList) and src != arm:
                 et = self.ct(arm.elem, e, ": element of a union list")
                 code = f"rt::ConvertList<{et}>({code})"
-            return f"{du}::Of<{dst.arms.index(arm)}>({code})"
+            return f"{du}::Of<{index}>({code})"
         return code
 
     def poly_narrow_code(self, code: str, n: tuple[Type, Type, str]) -> str:
@@ -4194,6 +4219,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ):  # condition statically decided: do not emit the untaken side
             return self.cg(e.body if live else e.orelse, expected)
         t = self.raw_type_of(e)
+        if isinstance(t, TUnion) and expected is not None:
+            t = fill_holes(t, expected)
         # A lambda's return type can be inferred from uses of the destination
         # after the conditional itself was typed. Preserve it in both casts.
         if (
@@ -4204,6 +4231,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and isinstance(expected.inner, TFunc)
         ):
             t = expected
+        self.resolved_types[id(e)] = t
         ct = self.ct(t, e)
         return f"({self.cond(e.test)} ? ({ct})({self.cg(e.body, t)}) : ({ct})({self.cg(e.orelse, t)}))"
 
@@ -4215,6 +4243,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             expected = (
                 expected.inner
             )  # match the Optional inner type (None is handled by cg_Constant)
+        result = self._resolve_type(own, expected, node)
+        if isinstance(node, ast.expr):
+            self.resolved_types[id(node)] = result
+        return result
+
+    def _resolve_type(
+        self, own: Type, expected: Type | None, node: ast.AST | None = None
+    ) -> Type:
         if is_complete(own):
             # When the type can widen to expected ([None] * n, None -> class, int -> float), use expected
             if (
@@ -4232,13 +4268,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(
             expected, TUnion
         ):  # assign to a union: an empty literal takes an arm type that can fill it
-            fits = [
-                a
-                for a in expected.arms
-                if is_complete(fill_holes(own, a)) and fill_holes(own, a) == a
-            ]
-            if len(fits) == 1:
-                return fits[0]
+            match = match_union_arm(own, expected.arms)
+            if match is not None and is_complete(match[1]):
+                return match[1]
         if expected is not None and is_complete(expected):
             return expected
         if isinstance(expected, (TList, TSet, TDeque, TDict)) and type(
@@ -4291,6 +4323,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             t, TVTuple
         ):  # destination is tuple[T, ...]: build with its own type (cg rebuilds it)
             t = self.type_of(e)
+        self.resolved_types[id(e)] = t
         if isinstance(t, TVTuple):
             # A starred element makes the length dynamic: build a list first.
             et = self.ct(t.elem, e, ": tuple element type")
