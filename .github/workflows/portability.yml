@@ -8,15 +8,29 @@ on:
         type: boolean
         default: false
   push:
-    branches: [windows-portability, main]
-    paths:
+    branches: [main]
+    paths: &portability-paths
       - .github/workflows/portability.yml
       - tests/run_portability.py
+      - tests/run_tests.py
+      - tools/progress.py
       - competitive_transpiler/**
       - tests/features/**
+      - pyproject.toml
+      - uv.lock
+  pull_request:
+    branches: [main]
+    paths: *portability-paths
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TEST_ARGS: ${{ (github.event_name == 'pull_request' || inputs.full) && '--shards 16 --full' || '--shards 3' }}
 
 jobs:
   lp64:
@@ -37,14 +51,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.full && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3]') }}
+        shard: &shards ${{ fromJSON((github.event_name == 'pull_request' || inputs.full) && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v10.4.0
       - name: Build and run generated submissions with Clang
         run: |
           clang++ --version
-          uv run --python 3.12 python tests/run_portability.py clang --shard ${{ matrix.shard }} --shards ${{ inputs.full && 16 || 3 }} ${{ inputs.full && '--full' || '' }}
+          uv run --python 3.12 python tests/run_portability.py clang --shard ${{ matrix.shard }} ${{ env.TEST_ARGS }}
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
@@ -61,7 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [cf20, cf23]
-        shard: ${{ fromJSON(inputs.full && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3]') }}
+        shard: *shards
         include:
           - profile: cf20
             gcc: 11.2.0
@@ -113,12 +127,12 @@ jobs:
           g++ -v
           if ((g++ -dumpfullversion) -ne '${{ matrix.gcc }}') { throw 'Unexpected GCC version' }
           if ((g++ -dumpmachine) -ne 'x86_64-w64-mingw32') { throw 'Unexpected GCC target' }
-          if ('${{ inputs.full }}' -eq 'true') {
+          if ($env:TEST_ARGS -match '--full') {
             # Existing file tests use absolute paths on the current drive.
             New-Item -ItemType Directory -Force /tmp, /dev | Out-Null
             New-Item -ItemType File -Force /dev/null | Out-Null
           }
-          uv run --python 3.12 python tests/run_portability.py ${{ matrix.profile }} --shard ${{ matrix.shard }} --shards ${{ inputs.full && 16 || 3 }} ${{ inputs.full && '--full' || '' }}
+          uv run --python 3.12 python tests/run_portability.py ${{ matrix.profile }} --shard ${{ matrix.shard }} ${{ env.TEST_ARGS }}
       - uses: actions/upload-artifact@v6
         if: failure()
         with:

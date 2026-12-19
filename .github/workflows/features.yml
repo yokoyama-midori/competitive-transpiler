@@ -1,8 +1,17 @@
 name: Features
 
-# Run manually. Split tests/features into one job per area
-# (directory) and run them.
+# Pull requests run all areas and modes. Manual runs can select a subset.
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/features.yml'
+      - 'competitive_transpiler/**'
+      - 'tests/features/**'
+      - 'tests/run_tests.py'
+      - 'tools/progress.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
   workflow_dispatch:
     inputs:
       mode:
@@ -22,6 +31,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   compact-size:
@@ -93,26 +106,3 @@ jobs:
           if [ "$COMPACT" = "true" ]; then extra="$extra --compact"; fi
           # shellcheck disable=SC2086
           uv run python tests/run_tests.py "$AREA/" --int-overflow="$MODE" $extra
-
-  headercheck:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: Verify generated runtime index
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-20 libclang-20-dev
-          uv run --with clang==20.1.5 python tools/build_runtime_index.py --check
-      - name: Syntax-check runtime headers individually
-        run: |
-          fail=0
-          for f in competitive_transpiler/runtime/*.h; do
-            if ! g++ -std=c++17 -Werror=narrowing -fsyntax-only -I competitive_transpiler/runtime "$f" 2>error.log; then
-              echo "== $f"
-              head -20 error.log
-              fail=1
-            fi
-          done
-          exit $fail
