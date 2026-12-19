@@ -69,7 +69,7 @@ from .stdlib import (
     star_names,
 )
 from .stream_types import is_text_stream_type, supports_text_stream_identity
-from .strings import FormatPlan, StrInfer
+from .strings import FormatPlan, StrInfer, is_str_maketrans
 from .types import (
     BOOL,
     BOTTOM,
@@ -6524,6 +6524,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
     def call_method(self, e: ast.Call, scope: Scope) -> Type:
         f = e.func
         assert isinstance(f, ast.Attribute)
+        if is_str_maketrans(f, scope, self.var_of, self.funcs, self.classes):
+            return self.str_maketrans(e, scope)
         if self.is_dict_fromkeys(e, scope):
             return self.dict_fromkeys(e, scope)
         if (

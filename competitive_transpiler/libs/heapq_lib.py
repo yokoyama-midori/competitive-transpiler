@@ -8,13 +8,30 @@ from __future__ import annotations
 
 import ast
 
-from ..types import BOTTOM, INT, NONE, TList, Type
+from ..types import (
+    BOTTOM,
+    INT,
+    NONE,
+    TDeque,
+    TList,
+    TTuple,
+    TVTuple,
+    Type,
+)
 from .registry import INT_KIND, LIBS, Kind, P, _plain
 
 LIBS.module("heapq", runtime=("heapq_bisect",))
 
 LIST_KIND = Kind("list", lambda t: isinstance(t, TList), _plain)
 ANY_KIND = Kind("value", lambda t: True, _plain)
+SEQUENCE_KIND = Kind(
+    "list, tuple, or deque",
+    lambda t: isinstance(t, (TList, TTuple, TVTuple, TDeque)),
+    _plain,
+)
+MUTABLE_SEQUENCE_KIND = Kind(
+    "list or deque", lambda t: isinstance(t, (TList, TDeque)), _plain
+)
 
 
 def elem_of(heap: str, item: str | None):
@@ -34,6 +51,25 @@ def refine_list(heap: str, item: str):
 
     def check(infer, args, types, e: ast.Call, scope) -> None:
         infer.refine(args[heap], TList(types[item]), scope)
+
+    return check
+
+
+def refine_sequence(seq: str, item: str):
+    """Decide the element type of a mutable sequence from the inserted value."""
+
+    def check(infer, args, types, e: ast.Call, scope) -> None:
+        t = types[seq]
+        elem = types[item]
+        if isinstance(t, TDeque):
+            target: Type = TDeque(elem)
+        elif isinstance(t, TList):
+            target = infer.like_list(t, elem)
+        elif t == BOTTOM:
+            target = TList(elem)
+        else:
+            return
+        infer.refine(args[seq], target, scope)
 
     return check
 
@@ -90,7 +126,7 @@ for name, fn in (
     LIBS.func(
         f"bisect.{name}",
         [
-            P("a", LIST_KIND),
+            P("a", SEQUENCE_KIND),
             P("x", ANY_KIND),
             P("lo", INT_KIND, ""),
             P("hi", INT_KIND, ""),
@@ -107,13 +143,13 @@ for name, fn in (
     LIBS.func(
         f"bisect.{name}",
         [
-            P("a", LIST_KIND),
+            P("a", MUTABLE_SEQUENCE_KIND),
             P("x", ANY_KIND),
             P("lo", INT_KIND, ""),
             P("hi", INT_KIND, ""),
         ],
         NONE,
         "",
-        refine_list("a", "x"),
+        refine_sequence("a", "x"),
         bisect_build(fn),
     )

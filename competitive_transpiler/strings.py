@@ -20,6 +20,7 @@ from .types import (
     FLOAT,
     INT,
     STR,
+    TDict,
     TIter,
     TList,
     TOpt,
@@ -173,6 +174,20 @@ RUNTIME_FUNCS = {
 }
 
 
+def is_str_maketrans(f: ast.expr, scope, var_of, funcs, classes) -> bool:
+    """Whether f is the built-in str.maketrans (not a shadowed name)."""
+    if not (isinstance(f, ast.Attribute) and f.attr == "maketrans"):
+        return False
+    v = f.value
+    return (
+        isinstance(v, ast.Name)
+        and v.id == "str"
+        and var_of(v, scope) is None
+        and "str" not in funcs
+        and "str" not in classes
+    )
+
+
 def is_none(e: ast.expr) -> bool:
     return isinstance(e, ast.Constant) and e.value is None
 
@@ -220,6 +235,38 @@ class StrInfer:
         ) -> Type: ...
 
     # ------------------------------------------------------------ methods
+    def str_maketrans(self, e: ast.Call, scope: Scope) -> Type:
+        """str.maketrans(x[, y[, z]]): a dict table for str.translate."""
+        a = e.args
+        if e.keywords or any(isinstance(x, ast.Starred) for x in a):
+            raise CompileError(
+                "str.maketrans takes positional arguments only", e.lineno
+            )
+        if not 1 <= len(a) <= 3:
+            raise CompileError("str.maketrans takes 1 to 3 arguments", e.lineno)
+        if len(a) == 1:
+            t = self.ty(a[0], scope)
+            if t == BOTTOM:
+                return TDict(INT, BOTTOM)
+            if not isinstance(t, TDict):
+                raise CompileError(
+                    f"str.maketrans expects a dict ({t})", e.lineno
+                )
+            key = t.key
+            arms = key.arms if isinstance(key, TUnion) else (key,)
+            if key != BOTTOM and not all(
+                x in (INT, BOOL, STR, BOTTOM) for x in arms
+            ):
+                raise CompileError(
+                    f"str.maketrans expects dict keys that are str or int ({t})",
+                    e.lineno,
+                )
+            return TDict(INT, t.val)
+        for x in a:
+            t = self.ty(x, scope)
+            self.check_str_arg("s", x, t, "maketrans")
+        return TDict(INT, INT if len(a) == 2 else TOpt(INT))
+
     def str_method(self, e: ast.Call, scope: Scope, name: str) -> Type:
         a = e.args
         if (
@@ -234,6 +281,22 @@ class StrInfer:
             return BYTES
         if name == "format":
             return self.str_format(e, scope)
+        if name == "translate":
+            if e.keywords or len(a) != 1 or isinstance(a[0], ast.Starred):
+                raise CompileError("str.translate takes 1 argument", e.lineno)
+            t = self.ty(a[0], scope)
+            if t == BOTTOM:
+                return STR
+            if not isinstance(t, TDict):
+                raise CompileError(
+                    f"str.translate expects a dict table ({t})", e.lineno
+                )
+            if t.key != BOTTOM and t.key != INT:
+                raise CompileError(
+                    f"str.translate expects a dict with int keys ({t})",
+                    e.lineno,
+                )
+            return STR
         if name == "join":
             if e.keywords:
                 raise CompileError(
@@ -676,6 +739,13 @@ class StrGen:
         if n == "encode":
             return f"rt::Bytes({self.cg(f.value)})"
         recv = self.recv_code(f)
+        if n == "translate":
+            src = e.args[0]
+            return self.ordered(
+                [f.value, src],
+                [recv, self.cg(src)],
+                lambda c: f"rt::StrTranslate({c[0]}, {c[1]})",
+            )
         if n == "join":
             src = e.args[0]
             raw = self.type_of(src)
@@ -741,6 +811,17 @@ class StrGen:
             return f"rt::{RUNTIME_FUNCS[n]}({', '.join([r] + full)})"
 
         return self.ordered([f.value] + present, [recv] + codes, build)
+
+    def cg_str_maketrans(self, e: ast.Call) -> str:
+        a = e.args
+        if len(a) == 1:
+            return f"rt::StrMaketrans({self.cg(a[0])})"
+        codes = [self.str_arg_code(x, "s") for x in a]
+        return self.ordered(
+            list(a),
+            codes,
+            lambda c: f"rt::StrMaketrans({', '.join(c)})",
+        )
 
     # ------------------------------------------------------------ formatting
     def format_piece(

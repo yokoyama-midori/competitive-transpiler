@@ -156,7 +156,7 @@ OPERATOR_COMPARE = {
     "operator.eq": "Eq",
     "operator.ne": "NotEq",
 }
-OPERATOR_OTHER = {"operator.neg", "operator.itemgetter"}
+OPERATOR_OTHER = {"operator.neg", "operator.itemgetter", "operator.attrgetter"}
 
 # functions rewritten to sorted(...)[:n] (heapq.nsmallest(n, it, key=k) equals sorted(it, key=k)[:n]; nlargest uses reverse=True)
 SORTED_SLICE_FUNCS = {"heapq.nsmallest", "heapq.nlargest"}

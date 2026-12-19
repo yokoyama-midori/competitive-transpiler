@@ -31,7 +31,7 @@ from .imports import (
     lower_static_import_calls,
 )
 from .iowrap import rewrite_io
-from .itemgetter import lower_itemgetter
+from .itemgetter import lower_attrgetter, lower_itemgetter
 from .lambda_def import rewrite_lambda_assignments
 from .local_class_closure import lift_local_class_closures
 from .match_desugar import desugar_match
@@ -106,6 +106,12 @@ PASSES: list[Pass] = [
         lambda t, g, f: lower_itemgetter(t, g),
         "none",
         "`operator.itemgetter(...)` becomes a lambda that returns the indexed item",
+    ),
+    Pass(
+        "lower_attrgetter",
+        lambda t, g, f: lower_attrgetter(t, g),
+        "none",
+        "`operator.attrgetter(...)` becomes a lambda that returns the attribute value(s)",
     ),
     Pass(
         "lower_star_minmax",

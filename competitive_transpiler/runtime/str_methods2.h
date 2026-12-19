@@ -4,8 +4,10 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS2_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS2_H_
 #include "prelude.h"
+#include "charord.h"
 #include "conversion.h"
 #include "exceptions.h"
+#include "int_arith.h"
 #include "vtuple.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
@@ -431,6 +433,202 @@ inline Str SwapCase(const Str& s) {
   Str r = s;
   for (char& c : r) c = IsAsciiUpper(c) ? AsciiLower(c) : AsciiUpper(c);
   return r;
+}
+
+template <typename... Ts>
+class UnionValue;
+
+// Decodes one UTF-8 code point from p (n bytes available) and stores its
+// byte length in width. Invalid bytes are kept as single-byte code points.
+inline int64_t TranslateDecode(const unsigned char* p, size_t n,
+                               size_t* width) {
+  const unsigned char c = p[0];
+  if (c < 0x80) {
+    *width = 1;
+    return c;
+  }
+  if ((c & 0xE0) == 0xC0 && n >= 2 && (p[1] & 0xC0) == 0x80) {
+    *width = 2;
+    return ((c & 0x1F) << 6) | (p[1] & 0x3F);
+  }
+  if ((c & 0xF0) == 0xE0 && n >= 3 && (p[1] & 0xC0) == 0x80 &&
+      (p[2] & 0xC0) == 0x80) {
+    *width = 3;
+    return ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+  }
+  if ((c & 0xF8) == 0xF0 && n >= 4 && (p[1] & 0xC0) == 0x80 &&
+      (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+    *width = 4;
+    return ((c & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) |
+           (p[3] & 0x3F);
+  }
+  *width = 1;
+  return c;
+}
+
+template <typename T, std::enable_if_t<IsInt<T>, int> = 0>
+inline Idx TranslateAsIdx(const T& value) {
+  if constexpr (std::is_same_v<std::decay_t<T>, Int>) {
+    return IdxOf(value);
+  } else {
+    return static_cast<int64_t>(value);
+  }
+}
+
+inline void TranslateMapValue(const Str& value, bool* keep, Str* out) {
+  *keep = true;
+  *out = value;
+}
+
+inline void TranslateMapValue(const NoneType&, bool* keep, Str*) {
+  *keep = false;
+}
+
+template <typename T, std::enable_if_t<IsInt<T>, int> = 0>
+inline void TranslateMapValue(const T& value, bool* keep, Str* out) {
+  *keep = true;
+  *out = Chr(TranslateAsIdx(value));
+}
+
+template <typename... Ts>
+inline void TranslateMapValue(const UnionValue<Ts...>& value, bool* keep,
+                              Str* out) {
+  std::visit([&](const auto& v) { TranslateMapValue(v, keep, out); }, value.v);
+}
+
+template <typename T>
+inline void TranslateMapValue(const std::optional<T>& value, bool* keep,
+                              Str* out) {
+  if (!value) {
+    *keep = false;
+  } else {
+    TranslateMapValue(*value, keep, out);
+  }
+}
+
+template <typename T, std::enable_if_t<!IsInt<T>, int> = 0>
+inline void TranslateMapValue(const T&, bool*, Str*) {
+  Fatal("TypeError", "character mapping must return integer, None or str");
+}
+
+inline void TranslateKeyToInt(const Str& key, Int* out) {
+  if (key.empty())
+    Fatal("ValueError", "string keys in translate table must be of length 1");
+  size_t width = 0;
+  const int64_t cp = TranslateDecode(
+      reinterpret_cast<const unsigned char*>(key.data()), key.size(), &width);
+  if (width != key.size())
+    Fatal("ValueError", "string keys in translate table must be of length 1");
+  *out = Int(cp);
+}
+
+template <typename T, std::enable_if_t<IsInt<T>, int> = 0>
+inline void TranslateKeyToInt(const T& key, Int* out) {
+  if constexpr (std::is_same_v<std::decay_t<T>, Int>) {
+    *out = key;
+  } else {
+    *out = Int(static_cast<int64_t>(key));
+  }
+}
+
+template <typename... Ts>
+inline void TranslateKeyToInt(const UnionValue<Ts...>& key, Int* out) {
+  std::visit([&](const auto& k) { TranslateKeyToInt(k, out); }, key.v);
+}
+
+template <typename T, std::enable_if_t<!IsInt<T>, int> = 0>
+inline void TranslateKeyToInt(const T&, Int*) {
+  Fatal("TypeError", "keys in translate table must be strings or integers");
+}
+
+// str.maketrans(mapping): converts one-character str keys to ordinals.
+template <typename K, typename V>
+inline Dict<Int, V> StrMaketrans(const Dict<K, V>& table) {
+  Dict<Int, V> result;
+  table.ForEach([&](const typename Dict<K, V>::Entry& entry) {
+    Int key;
+    TranslateKeyToInt(entry.first, &key);
+    result.Upsert(key, entry.second) = entry.second;
+  });
+  return result;
+}
+
+// Visits code point pairs of the first two maketrans arguments.
+template <typename F>
+inline void ForEachMaketransPair(const Str& x, const Str& y, F visit) {
+  size_t xi = 0;
+  size_t yi = 0;
+  while (xi < x.size() && yi < y.size()) {
+    size_t xw = 0;
+    size_t yw = 0;
+    const int64_t xc =
+        TranslateDecode(reinterpret_cast<const unsigned char*>(x.data()) + xi,
+                        x.size() - xi, &xw);
+    const int64_t yc =
+        TranslateDecode(reinterpret_cast<const unsigned char*>(y.data()) + yi,
+                        y.size() - yi, &yw);
+    visit(Int(xc), Int(yc));
+    xi += xw;
+    yi += yw;
+  }
+  if (xi != x.size() || yi != y.size())
+    Fatal("ValueError",
+          "the first two maketrans arguments must have equal length");
+}
+
+// str.maketrans(x, y): maps each code point of x to the code point of y.
+inline Dict<Int, Int> StrMaketrans(const Str& x, const Str& y) {
+  Dict<Int, Int> result;
+  ForEachMaketransPair(x, y, [&](const Int& from, const Int& to) {
+    result.Upsert(from, to) = to;
+  });
+  return result;
+}
+
+// str.maketrans(x, y, z): maps x to y and maps every code point of z to
+// None (deletion).
+inline Dict<Int, std::optional<Int>> StrMaketrans(const Str& x, const Str& y,
+                                                  const Str& z) {
+  Dict<Int, std::optional<Int>> result;
+  ForEachMaketransPair(x, y, [&](const Int& from, const Int& to) {
+    result.Upsert(from, std::optional<Int>(to)) = to;
+  });
+  size_t zi = 0;
+  while (zi < z.size()) {
+    size_t zw = 0;
+    const int64_t zc =
+        TranslateDecode(reinterpret_cast<const unsigned char*>(z.data()) + zi,
+                        z.size() - zi, &zw);
+    result.Upsert(Int(zc), std::optional<Int>()) = std::optional<Int>();
+    zi += zw;
+  }
+  return result;
+}
+
+// str.translate(table): table maps code points to code points (int), str
+// values, or None (deletion). Keys absent from table leave the text unchanged.
+template <typename K, typename V>
+inline Str StrTranslate(const Str& s, const Dict<K, V>& table) {
+  Str result;
+  result.reserve(s.size());
+  const auto* data = reinterpret_cast<const unsigned char*>(s.data());
+  size_t pos = 0;
+  while (pos < s.size()) {
+    size_t width = 0;
+    const int64_t cp = TranslateDecode(data + pos, s.size() - pos, &width);
+    const Int key(cp);
+    auto* entry = table.Find(key);
+    if (entry == nullptr) {
+      result.append(s.data() + pos, width);
+    } else {
+      bool keep = true;
+      Str mapped;
+      TranslateMapValue(entry->second, &keep, &mapped);
+      if (keep) result += mapped;
+    }
+    pos += width;
+  }
+  return result;
 }
 
 }  // namespace pyrt

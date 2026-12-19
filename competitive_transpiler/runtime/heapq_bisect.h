@@ -82,18 +82,74 @@ typename List<T>::Slot HeapPushPop(const List<T>& heap, const U& x) {
   return x;
 }
 
+template <typename T>
+class Deque;
+template <typename T>
+class VTuple;
+
+template <typename V>
+int64_t SeqSize(const V& values) {
+  return static_cast<int64_t>(values.size());
+}
+
+template <typename... Ts>
+int64_t SeqSize(const std::tuple<Ts...>&) {
+  return static_cast<int64_t>(sizeof...(Ts));
+}
+
+template <typename V, typename Before>
+bool SeqBefore(const V& values, int64_t index, Before&& before) {
+  return before(values.vec()[static_cast<size_t>(index)]);
+}
+
+template <size_t I = 0, typename Tuple, typename Before>
+bool TupleBefore(const Tuple& values, int64_t index, Before&& before) {
+  if constexpr (I == std::tuple_size_v<Tuple>) {
+    return false;
+  } else {
+    if (index == static_cast<int64_t>(I)) return before(std::get<I>(values));
+    return TupleBefore<I + 1>(values, index, before);
+  }
+}
+
+template <typename... Ts, typename Before>
+bool SeqBefore(const std::tuple<Ts...>& values, int64_t index,
+               Before&& before) {
+  return TupleBefore(values, index, before);
+}
+
+template <typename T>
+void SeqIndexError(const List<T>&) {
+  Fatal("IndexError", "list index out of range");
+}
+
+template <typename T>
+void SeqIndexError(const Deque<T>&) {
+  Fatal("IndexError", "deque index out of range");
+}
+
+template <typename T>
+void SeqIndexError(const VTuple<T>&) {
+  Fatal("IndexError", "tuple index out of range");
+}
+
+template <typename... Ts>
+void SeqIndexError(const std::tuple<Ts...>&) {
+  Fatal("IndexError", "tuple index out of range");
+}
+
 template <typename V, typename Before>
 int64_t BisectPartition(const V& values, int64_t first, int64_t last,
                         Before before) {
   if (first < 0) Fatal("ValueError", "lo must be non-negative");
-  const auto size = static_cast<int64_t>(values.size());
+  const auto size = SeqSize(values);
   if (last < 0) last = size;
   int64_t count = last > first ? last - first : 0;
   while (count != 0) {
     const int64_t half = count / 2;
     const int64_t probe = first + half;
-    if (probe >= size) Fatal("IndexError", "list index out of range");
-    if (!before(values[static_cast<size_t>(probe)])) {
+    if (probe >= size) SeqIndexError(values);
+    if (!SeqBefore(values, probe, before)) {
       count = half;
       continue;
     }
@@ -103,15 +159,15 @@ int64_t BisectPartition(const V& values, int64_t first, int64_t last,
   return first;
 }
 
-template <typename T, typename U>
-int64_t BisectLeft(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
-  return BisectPartition(list.vec(), lo, hi,
+template <typename V, typename U>
+int64_t BisectLeft(const V& values, const U& x, Idx lo = 0, Idx hi = -1) {
+  return BisectPartition(values, lo, hi,
                          [&](const auto& value) { return value < x; });
 }
 
-template <typename T, typename U>
-int64_t BisectRight(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
-  return BisectPartition(list.vec(), lo, hi,
+template <typename V, typename U>
+int64_t BisectRight(const V& values, const U& x, Idx lo = 0, Idx hi = -1) {
+  return BisectPartition(values, lo, hi,
                          [&](const auto& value) { return !(x < value); });
 }
 
@@ -124,11 +180,21 @@ void InsortLeft(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
 }
 
 template <typename T, typename U>
+void InsortLeft(const Deque<T>& deque, const U& x, Idx lo = 0, Idx hi = -1) {
+  DequeInsert(deque, BisectLeft(deque, x, lo, hi), x);
+}
+
+template <typename T, typename U>
 void InsortRight(const List<T>& list, const U& x, Idx lo = 0, Idx hi = -1) {
   int64_t i = BisectRight(list, x, lo, hi);
   auto& values = list.vec();
   values.insert(
       values.begin() + std::min(i, static_cast<int64_t>(values.size())), x);
+}
+
+template <typename T, typename U>
+void InsortRight(const Deque<T>& deque, const U& x, Idx lo = 0, Idx hi = -1) {
+  DequeInsert(deque, BisectRight(deque, x, lo, hi), x);
 }
 
 }  // namespace pyrt

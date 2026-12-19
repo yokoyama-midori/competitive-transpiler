@@ -47,7 +47,7 @@ from .stdlib import (
     qualified_builtin,
 )
 from .stream_types import is_text_stream_type, supports_text_stream_identity
-from .strings import StrGen, is_none
+from .strings import StrGen, is_none, is_str_maketrans
 from .types import (
     BOOL,
     BOTTOM,
@@ -6613,6 +6613,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         action = self.join_plans.calls.get(e)
         if action is not None:
             return self.cg_join_call(e, action)
+        if is_str_maketrans(
+            f,
+            self.scope,
+            self.analysis.var_of,
+            self.analysis.funcs,
+            self.analysis.classes,
+        ):
+            return self.cg_str_maketrans(e)
         if self.analysis.is_dict_fromkeys(
             e, self.scope
         ):  # dict.fromkeys(keys, value)
