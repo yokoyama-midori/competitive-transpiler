@@ -32,9 +32,11 @@ from ..types import (
     TFunc,
     TOpaque,
     TOpt,
+    TUnion,
     Type,
     is_intlike,
     is_numeric,
+    union_arms,
     unopt,
 )
 
@@ -57,6 +59,9 @@ class Kind:
     ]  # (CodeGen, expression, C++ code, expression type) -> C++ code
     # Argument that accepts a typeless standard-library name (sys.stdout, etc.) as-is; neither typed nor emitted; the name itself is the C++ expression
     natives: tuple[str, ...] = ()
+    # A union argument is accepted when at least one arm is accepted; invalid
+    # arms raise this TypeError at runtime instead of failing at transpile time.
+    union_error: Callable[[Type], str] | None = None
 
 
 def _plain(gen: Any, e: ast.expr, code: str, t: Type) -> str:
@@ -70,10 +75,32 @@ def _int_emit(gen: Any, e: ast.expr, code: str, t: Type) -> str:
     return gen.as_int(code, t)
 
 
-INT_KIND = Kind("int", lambda t: is_intlike(t), _int_emit)
+def _type_name(t: Type) -> str:
+    from ..unions import py_type_name
+
+    return py_type_name(t)
+
+
+def _int_union_error(t: Type) -> str:
+    return f"'{_type_name(t)}' object cannot be interpreted as an integer"
+
+
+def _num_union_error(t: Type) -> str:
+    return f"must be real number, not {_type_name(t)}"
+
+
+INT_KIND = Kind(
+    "int",
+    lambda t: is_intlike(t),
+    _int_emit,
+    union_error=_int_union_error,
+)
 # Argument of functions accepting arbitrary-precision integers (the runtime has an Int overload)
 INT_FULL_KIND = Kind(
-    "int", lambda t: is_intlike(t), lambda gen, e, code, t: gen.as_int(code, t)
+    "int",
+    lambda t: is_intlike(t),
+    lambda gen, e, code, t: gen.as_int(code, t),
+    union_error=_int_union_error,
 )
 STR_KIND = Kind("str", lambda t: t == STR, _plain)
 BYTES_KIND = Kind("bytes", lambda t: t == BYTES, _plain)
@@ -158,6 +185,7 @@ class Registry:
             set()
         )  # names whose attribute chains resolve as paths (e.g. "datetime.date")
         self.funcs: dict[str, FuncSpec] = {}
+        self.union_checked_modules: set[str] = set()
         self.methods: dict[tuple[Type, str], FuncSpec] = {}
         self.attrs: dict[tuple[Type, str], AttrSpec] = {}
         self.binops: list[tuple[str, OpSpec]] = []
@@ -189,14 +217,21 @@ class Registry:
 
     # ------------------------------------------------------------ registration
     def module(
-        self, name: str, *paths: str, runtime: tuple[str, ...] = ()
+        self,
+        name: str,
+        *paths: str,
+        runtime: tuple[str, ...] = (),
+        checks_unions: bool = False,
     ) -> None:
         """Begin a library declaration.
 
         runtime lists runtime files emitted when used (names from runtime/ORDER).
         Files listed here are not selected by generated C++ names; they are selected only when this library's functions/methods are used.
+        checks_unions delegates union validation to each function's parameter kinds.
         """
         self.current = name
+        if checks_unions:
+            self.union_checked_modules.add(name)
         self.runtime[name] = tuple(runtime)
         if name not in self.modules:
             self.modules.append(name)
@@ -410,9 +445,18 @@ class Registry:
                 continue  # e.g. sys.stdout (no type)
             t = infer.tyv(a, scope)
             types[name] = t
-            if t != BOTTOM and not kinds[name].accepts(t):
+            kind = kinds[name]
+            ok = t == BOTTOM or kind.accepts(t)
+            if (
+                not ok
+                and t != BOTTOM
+                and isinstance(t, TUnion)
+                and kind.union_error is not None
+            ):
+                ok = any(kind.accepts(arm) for arm in union_arms(t))
+            if not ok:
                 raise CompileError(
-                    f"argument {name} of {what} must be {kinds[name].name} ({t} was passed)",
+                    f"argument {name} of {what} must be {kind.name} ({t} was passed)",
                     e.lineno,
                 )
         if spec.check is not None:
@@ -448,12 +492,13 @@ class Registry:
                 p = gen.analysis.native_path(x, gen.scope)
                 if p in kinds[n].natives:
                     return p  # type: ignore[return-value]
+            t = gen.type_of(x)
             if kinds[n] in (INT_KIND, INT_FULL_KIND):
-                if gen.type_of(x) == NONE:
+                if t == NONE:
                     return f"(static_cast<void>({gen.cg(x)}), std::optional<rt::Int>())"
-                if isinstance(gen.type_of(x), TOpt):
+                if isinstance(t, TOpt):
                     return gen.cg(x)
-            return kinds[n].emit(gen, x, gen.cg(x), gen.type_of(x))
+            return _emit_arg(gen, x, gen.cg(x), t, kinds[n])
 
         codes = [arg_code(x, n) for x, n in zip(exprs, given)]
         defaults = {
@@ -491,8 +536,12 @@ class Registry:
                             "TypeError",
                             "'NoneType' object cannot be interpreted as an integer",
                         )
-                        cs[i] = kinds[name].emit(
-                            gen, expr, value, INT if typ == NONE else unopt(typ)
+                        cs[i] = _emit_arg(
+                            gen,
+                            expr,
+                            value,
+                            INT if typ == NONE else unopt(typ),
+                            kinds[name],
                         )
             values.update(zip(given, cs))
             values["*"] = ", ".join(
@@ -566,4 +615,34 @@ NUM_KIND = Kind(
     "number",
     lambda t: is_numeric(t) or ("float", t) in LIBS.unaries,
     lambda gen, e, code, t: gen.as_double(code),
+    union_error=_num_union_error,
 )
+
+
+def _emit_arg(
+    gen: "CodeGen", x: ast.expr, code: str, t: Type, kind: Kind
+) -> str:
+    """Apply the parameter conversion after any optional argument is unwrapped."""
+    from ..codegen import cpp_str
+
+    error = kind.union_error
+    if not isinstance(t, TUnion) or error is None:
+        return kind.emit(gen, x, code, t)
+    result = (
+        "double"
+        if kind is NUM_KIND
+        else "rt::Int"
+        if kind is INT_FULL_KIND
+        else "int64_t"
+    )
+
+    def convert(arm: Type, value: str) -> str:
+        if not kind.accepts(arm):
+            return (
+                f'(rt::Fatal("TypeError", {cpp_str(error(arm))}), {result}{{}})'
+            )
+        if kind is INT_KIND and arm == BOOL:
+            return f"static_cast<int64_t>({value})"
+        return kind.emit(gen, x, value, arm)
+
+    return gen.visit_union(code, t, result, convert)

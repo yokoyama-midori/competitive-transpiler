@@ -120,6 +120,7 @@ from .types import (
     scalar_arms,
     titer_depth,
     type_depth,
+    union_arms,
     union_merge,
     union_of,
     unopt,
@@ -2767,10 +2768,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         for op, c in zip(e.ops, e.comparators):
             ct = operand(c)
             left_t = prev
-            union_membership = (
-                isinstance(op, (ast.In, ast.NotIn))
-                and isinstance(left_t, TUnion)
-                and isinstance(ct, (TList, TTuple, TVTuple, TSet, TDict))
+            union_membership = isinstance(op, (ast.In, ast.NotIn)) and (
+                isinstance(unopt(left_t), TUnion)
+                or isinstance(unopt(ct), TUnion)
             )
             if (
                 (
@@ -2784,29 +2784,6 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     f"comparison {type(op).__name__} on a union value is not supported ({left_t} and {ct})",
                     e.lineno,
                 )
-            if (
-                isinstance(op, (ast.In, ast.NotIn))
-                and isinstance(left_union := unopt(left_t), TUnion)
-                and not union_membership
-            ):
-                container = unopt(ct)
-                lv = (
-                    TList(container.key)
-                    if isinstance(container, TDict)
-                    else self.as_list_type(container)
-                )
-                if (
-                    lv is not None
-                    and lv.elem not in (BOTTOM,)
-                    and not (
-                        isinstance(lv.elem, TUnion)
-                        and all(a in lv.elem.arms for a in left_union.arms)
-                    )
-                ):
-                    raise CompileError(
-                        f"a union value cannot be the left operand of in for {unopt(ct)} (containers with a fixed element type are not supported)",
-                        e.lineno,
-                    )
             if isinstance(op, (ast.Is, ast.IsNot)):
                 containers = isinstance(prev, (TList, TDict, TSet)) and type(
                     prev
@@ -2844,7 +2821,14 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     "ordering comparisons between variable-length tuples (e.g. permutations) and fixed-length tuples are not supported",
                     e.lineno,
                 )
-            self.class_compare(op, prev, ct, e)
+            if isinstance(op, (ast.In, ast.NotIn)) and isinstance(
+                unopt(ct), TUnion
+            ):
+                for arm in union_arms(unopt(ct)):
+                    if arm != BOTTOM:
+                        self.class_compare(op, prev, arm, e)
+            else:
+                self.class_compare(op, prev, ct, e)
             if isinstance(op, (ast.Eq, ast.NotEq)) and {
                 eq_family(unopt(prev)),
                 eq_family(unopt(ct)),
@@ -2857,7 +2841,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             prev = ct
             if isinstance(op, (ast.In, ast.NotIn)):
                 if (
-                    ct not in (BOTTOM, STR, BYTES)
+                    not isinstance(unopt(ct), TUnion)
+                    and ct not in (BOTTOM, STR, BYTES)
                     and not isinstance(ct, (TList, TDict, TSet, TClass))
                     and self.as_list_type(ct) is None
                 ):
@@ -4337,7 +4322,14 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                         node.lineno,
                     )
                 t = arg_types[0]
-                if (
+                if f.id == "int" and isinstance(t, TUnion):
+                    if not any(
+                        a in (INT, BOOL, FLOAT, STR, BYTES) for a in t.arms
+                    ):
+                        raise CompileError(
+                            f"int({t}) is not supported", node.lineno
+                        )
+                elif (
                     f.id in ("int", "float")
                     and t not in (BOTTOM, INT, BOOL, FLOAT, STR, BYTES)
                     and (f.id, t) not in LIBS.unaries
@@ -4950,8 +4942,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         if (
             self.union_seen
             and path not in ("builtins.input", "collections.defaultdict")
+            and path.partition(".")[0] not in LIBS.union_checked_modules
             and path not in self.UNION_OK_NATIVES
-            and any(  # union values cannot be passed to standard-library functions (type undecidable)
+            and any(
                 self.has_union(self.ty(a, scope))
                 for a in list(e.args) + [k.value for k in e.keywords]
             )
@@ -5431,7 +5424,13 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         base = self.int_base_arg(e)
         if base is not None:
             t0 = self.tyv(e.args[0], scope)
-            if t0 not in (BOTTOM, STR, BYTES):
+            if isinstance(t0, TUnion):
+                if not any(a in (STR, BYTES) for a in t0.arms):
+                    raise CompileError(
+                        f"int({t0}, base) is not supported (only str accepts base)",
+                        e.lineno,
+                    )
+            elif t0 not in (BOTTOM, STR, BYTES):
                 raise CompileError(
                     f"int({t0}, base) is not supported (only str accepts base)",
                     e.lineno,
@@ -5444,6 +5443,14 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             return self.class_conversion(
                 e, t, ("__int__", "__index__"), INT, scope
             )
+        if isinstance(t, TUnion):
+            if not any(
+                a in (INT, BOOL, FLOAT, STR, BYTES)
+                or ("int", a) in LIBS.unaries
+                for a in t.arms
+            ):
+                raise CompileError(f"int({t}) is not supported", e.lineno)
+            return INT
         if (
             t not in (BOTTOM, INT, BOOL, FLOAT, STR, BYTES)
             and ("int", t) not in LIBS.unaries
@@ -5621,6 +5628,20 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                 e.lineno,
             )
         t = self.tyv(e.args[0], scope)
+        if isinstance(t, TUnion):
+            results: list[Type] = []
+            for arm in t.arms:
+                if arm in (INT, BOOL):
+                    results.append(INT)
+                elif arm == FLOAT:
+                    results.append(FLOAT if len(e.args) == 2 else INT)
+                elif len(e.args) == 1 and ("round", arm) in LIBS.unaries:
+                    results.append(LIBS.unaries[("round", arm)].returns)
+            if not results:
+                raise CompileError(f"round({t}) is not supported", e.lineno)
+            if len(e.args) == 2:
+                self.expect_int(self.tyv(e.args[1], scope), e.args[1])
+            return union_of(*results)
         lib_round = LIBS.unaries.get(
             ("round", t)
         )  # library-type round (one argument only)

@@ -8,7 +8,7 @@ from __future__ import annotations
 from ..types import BOOL, FLOAT, INT, TList, TRange, TTuple, TVTuple
 from .registry import INT_FULL_KIND, LIBS, NUM_KIND, Kind, P
 
-LIBS.module("math")
+LIBS.module("math", checks_unions=True)
 
 X = [P("x", NUM_KIND)]
 

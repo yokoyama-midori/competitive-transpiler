@@ -8,15 +8,24 @@ from __future__ import annotations
 
 import ast
 
+from ..errors import CompileError
 from ..types import (
+    BOOL,
     BOTTOM,
+    BYTES,
+    FLOAT,
     INT,
     NONE,
+    STR,
+    TClass,
     TDeque,
     TList,
+    TSet,
     TTuple,
+    TUnion,
     TVTuple,
     Type,
+    union_arms,
 )
 from .registry import INT_KIND, LIBS, Kind, P, _plain
 
@@ -74,6 +83,85 @@ def refine_sequence(seq: str, item: str):
     return check
 
 
+ORDERED_SCALARS = (INT, FLOAT, BOOL, STR, BYTES)
+
+
+def is_ordered(t: Type, infer, e: ast.Call) -> bool:
+    """Whether values of t have an ordering that the runtime comparisons support."""
+    if t in ORDERED_SCALARS:
+        return True
+    if isinstance(t, TClass):
+        infer.touch_cmp(t, "__lt__", e, required=True)
+        return True
+    if isinstance(t, (TList, TVTuple)):
+        return t.elem == BOTTOM or is_ordered(t.elem, infer, e)
+    if isinstance(t, TTuple):
+        return all(x == BOTTOM or is_ordered(x, infer, e) for x in t.elems)
+    return isinstance(t, TSet)
+
+
+def require_ordered(t: Type, infer, e: ast.Call) -> None:
+    if t != BOTTOM and not is_ordered(t, infer, e):
+        raise CompileError(
+            f"bisect cannot compare union arms of type {t}", e.lineno
+        )
+
+
+def sequence_elem_types(t: Type) -> tuple[Type, ...]:
+    if isinstance(t, TTuple):
+        return t.elems
+    return (t.elem,)  # type: ignore[attr-defined]
+
+
+def check_bisect(infer, args, types, e: ast.Call, scope) -> None:
+    """Allow a union element or search value when every possible comparison is ordered."""
+    elems = sequence_elem_types(types["a"])
+    x = types["x"]
+    if not (any(isinstance(t, TUnion) for t in elems) or isinstance(x, TUnion)):
+        return
+    for t in elems:
+        for arm in union_arms(t):
+            require_ordered(arm, infer, e)
+    for arm in union_arms(x):
+        require_ordered(arm, infer, e)
+
+
+def check_insort(seq: str, item: str):
+    """Keep insort insertions representable in the sequence's element type."""
+    refine = refine_sequence(seq, item)
+
+    def check(infer, args, types, e: ast.Call, scope) -> None:
+        elem = types[seq].elem
+        x = types[item]
+        if x != BOTTOM and (isinstance(elem, TUnion) or isinstance(x, TUnion)):
+            if isinstance(elem, TUnion) and isinstance(x, TUnion):
+                if x != elem:
+                    raise CompileError(
+                        f"insort into {types[seq]} requires a value of its "
+                        f"union element type ({x} was passed)",
+                        e.lineno,
+                    )
+            elif isinstance(elem, TUnion):
+                if x not in elem.arms:
+                    raise CompileError(
+                        f"insort of {x} into {types[seq]} is not supported",
+                        e.lineno,
+                    )
+            elif elem != BOTTOM:
+                raise CompileError(
+                    f"insort of a union value {x} into {types[seq]} is not "
+                    "supported",
+                    e.lineno,
+                )
+            for arm in union_arms(elem):
+                require_ordered(arm, infer, e)
+            for arm in union_arms(x):
+                require_ordered(arm, infer, e)
+        refine(infer, args, types, e, scope)
+
+    return check
+
+
 LIBS.func(
     "heapq.heappush",
     [P("heap", LIST_KIND), P("item", ANY_KIND)],
@@ -103,7 +191,7 @@ LIBS.func(
     refine_list("heap", "item"),
 )
 
-LIBS.module("bisect", runtime=("heapq_bisect",))
+LIBS.module("bisect", runtime=("heapq_bisect",), checks_unions=True)
 
 
 def bisect_build(fn: str):
@@ -133,6 +221,7 @@ for name, fn in (
         ],
         INT,
         "",
+        check=check_bisect,
         build=bisect_build(fn),
     )
 for name, fn in (
@@ -150,6 +239,6 @@ for name, fn in (
         ],
         NONE,
         "",
-        refine_sequence("a", "x"),
+        check_insort("a", "x"),
         bisect_build(fn),
     )

@@ -85,6 +85,7 @@ from .types import (
     is_intlike,
     is_subclass,
     join,
+    union_arms,
     union_of,
     unopt,
 )
@@ -891,6 +892,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             decls.append(f"{bind} {t} = {codes[index]};")
             names[index] = t
         return "([&]() { " + " ".join(decls) + f" return {build(names)}; }})()"
+
+    def visit_union(self, code: str, t: TUnion, result: str, emit) -> str:
+        """Emit one expression per arm, evaluating the tagged value only once."""
+        name = self.new_tmp("arm")
+        branches = []
+        for i, arm in enumerate(t.arms):
+            test = ""
+            if i + 1 < len(t.arms):
+                test = (
+                    f"if constexpr (std::is_same_v<std::decay_t<decltype({name})>, "
+                    f"{self.ct(arm)}>) "
+                )
+            branches.append(f"{test}{{ return {emit(arm, name)}; }}")
+        return (
+            f"rt::VisitValue({code}, [&](const auto& {name}) -> {result} {{ "
+            + " else ".join(branches)
+            + " })"
+        )
 
     @staticmethod
     def as_int(code: str, t: Type) -> str:
@@ -3901,6 +3920,30 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         }
         operands = [e.left] + list(e.comparators)
 
+        def range_member(a: str, at: Type, b: str) -> str:
+            def arm_range(code: str, t: Type) -> str:
+                if t in (INT, BOOL):
+                    return f"rt::RangeContains({b}, rt::Int({code}))"
+                if t == FLOAT:
+                    return (
+                        f"([&]() {{ rt::Int __k; return "
+                        f"rt::IntegralFloatKey(static_cast<double>({code}), "
+                        f"__k) && rt::RangeContains({b}, __k); }})()"
+                    )
+                if t == COMPLEX:
+                    return (
+                        f"([&]() {{ rt::Int __k; return "
+                        f"rt::ComplexKey({code}, __k) && "
+                        f"rt::RangeContains({b}, __k); }})()"
+                    )
+                return f"(static_cast<void>({code}), false)"
+
+            if isinstance(at, TUnion):
+                return self.visit_union(
+                    a, at, "bool", lambda arm, code: arm_range(code, arm)
+                )
+            return arm_range(a, at)
+
         def one(op, a: str, at: Type, b: str, bt: Type) -> str:
             if isinstance(
                 op, (ast.Is, ast.IsNot)
@@ -3971,6 +4014,38 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 code = self.class_compare_code(op, a, at, b, bt)
                 if code is not None:
                     return code
+            if isinstance(op, (ast.In, ast.NotIn)) and (
+                isinstance(at, TUnion) or isinstance(bt, TUnion)
+            ):
+                from .unions import py_type_name
+
+                def arm_member(arm: Type, code: str) -> str:
+                    if isinstance(arm, TClass):
+                        res = self.class_compare_code(
+                            ast.In(), a, at, code, arm
+                        )
+                        if res is not None:
+                            return res
+                        msg = f"argument of type '{py_type_name(arm)}' is not iterable"
+                        return (
+                            f"(static_cast<void>({code}), "
+                            f'rt::Fatal("TypeError", {cpp_str(msg)}), false)'
+                        )
+                    if isinstance(arm, TRange):
+                        return range_member(a, at, code)
+                    return f"rt::UnionIn({a}, {code})"
+
+                if isinstance(bt, TUnion):
+                    arms = union_arms(bt)
+                    if any(isinstance(arm, (TClass, TRange)) for arm in arms):
+                        has = self.visit_union(b, bt, "bool", arm_member)
+                    else:
+                        has = f"rt::UnionIn({a}, {b})"
+                elif isinstance(bt, TRange) and isinstance(at, TUnion):
+                    has = range_member(a, at, b)
+                else:
+                    has = f"rt::UnionIn({a}, {b})"
+                return has if isinstance(op, ast.In) else f"(!{has})"
             if (
                 isinstance(op, (ast.Is, ast.IsNot))
                 and isinstance(at, (TList, TDict, TSet))
@@ -4012,13 +4087,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 unopt(bt), TRange
             ):
                 has = f"rt::RangeContains({b}, {a})"
-                return has if isinstance(op, ast.In) else f"(!{has})"
-            if (
-                isinstance(op, (ast.In, ast.NotIn))
-                and isinstance(at, TUnion)
-                and isinstance(bt, (TList, TTuple, TVTuple, TSet, TDict))
-            ):
-                has = f"rt::UnionIn({a}, {b})"
                 return has if isinstance(op, ast.In) else f"(!{has})"
             if isinstance(op, (ast.In, ast.NotIn)) and isinstance(
                 bt, (TList, TSet, TDict)
@@ -5548,7 +5616,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             for name, op in UNARY_CONVERSIONS.items()
         },
         "abs": "rt::Abs(v_)",
-        "round": "rt::Round((double)(v_))",
+        "round": "rt::UnionRound(v_)",
         "repr": "rt::Str(rt::Repr(v_))",
         "list": "rt::ListCall(v_)",
         "sum": "rt::SumOf(rt::IterList(v_))",
@@ -6190,6 +6258,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if name == "int":
             base = self.analysis.int_base_arg(e)
             if base is not None:
+                if isinstance(self.type_v(a[0]), TUnion):
+                    return self.ordered(
+                        [a[0], base],
+                        [cgv(a[0]), self.as_int(cgv(base), self.type_v(base))],
+                        lambda c: f"rt::UnionToIntBase({c[0]}, {c[1]})",
+                    )
                 return self.ordered(
                     [a[0], base],
                     [cgv(a[0]), self.as_int(cgv(base), self.type_v(base))],
@@ -6294,6 +6368,37 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return LIBS.emit_unary("abs", cgv(a[0]), self.type_v(a[0]))
             return f"rt::Abs({self.as_int(cgv(a[0]), self.type_v(a[0]))})"  # Fraction keeps its own overload
         if name == "round":
+            t0 = self.type_v(a[0])
+            if isinstance(t0, TUnion):
+                from .unions import py_type_name
+
+                ret = self.ct(self.type_of(e), e, ": round value")
+
+                def union_round(c: list[str]) -> str:
+                    def rounded(arm: Type, v: str) -> str:
+                        if arm in (INT, BOOL):
+                            call = self.as_int(v, arm)
+                            if len(c) == 2:
+                                call = f"rt::RoundIntDigits({call}, {c[1]})"
+                        elif arm == FLOAT:
+                            call = (
+                                f"rt::RoundDigits({v}, {c[1]})"
+                                if len(c) == 2
+                                else f"rt::Round({v})"
+                            )
+                        elif len(c) == 1 and ("round", arm) in LIBS.unaries:
+                            call = LIBS.unaries[("round", arm)].cpp.format(x=v)
+                        else:
+                            message = f"type {py_type_name(arm)} doesn't define __round__ method"
+                            return f'(rt::Fatal("TypeError", {cpp_str(message)}), {ret}{{}})'
+                        return f"{ret}({call})"
+
+                    return self.visit_union(c[0], t0, ret, rounded)
+
+                codes = [cgv(a[0])]
+                if len(a) == 2:
+                    codes.append(self.as_int(cgv(a[1]), self.type_v(a[1])))
+                return self.ordered(list(a), codes, union_round)
             if len(a) == 2:
                 digits = self.as_int(cgv(a[1]), self.type_v(a[1]))
                 if self.type_v(a[0]) == FLOAT:

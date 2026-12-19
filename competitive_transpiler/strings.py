@@ -622,7 +622,13 @@ class StrInfer:
                     node.lineno,
                 )
             t = types[used]
-            if ty in "diouxXeEfFgG" and t not in (BOTTOM, INT, BOOL, FLOAT):
+            if ty in "diouxXeEfFgG" and not (
+                t in (BOTTOM, INT, BOOL, FLOAT)
+                or (
+                    isinstance(t, TUnion)
+                    and all(a in (INT, BOOL, FLOAT) for a in t.arms)
+                )
+            ):
                 raise CompileError(
                     f"%{ty} format cannot use {t} (TypeError)", node.lineno
                 )
@@ -957,7 +963,9 @@ class StrGen:
             elif ty == "c":
                 v = f"rt::Str(rt::Chr({v}))" if t != STR else v
             elif ty in "diu":
-                if (
+                if isinstance(t, TUnion):
+                    v = f"rt::ToInt({v})"
+                elif (
                     self.int_overflow == "promote"
                 ):  # float truncates toward zero; int stays Int (preserving huge values)
                     v = f"rt::ToInt({v})" if t == FLOAT else f"((rt::Int)({v}))"

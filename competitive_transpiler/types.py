@@ -232,11 +232,16 @@ class TUnion(Type):
         return "union[" + " | ".join(str(a) for a in self.arms) + "]"
 
 
+def union_arms(t: Type) -> tuple[Type, ...]:
+    """Return the alternatives at the top level, preserving optional and container types."""
+    return t.arms if isinstance(t, TUnion) else (t,)
+
+
 def union_of(*types: Type) -> Type:
     """Union of types. Union types are split into arms, deduplicated, and ordered by type name. One arm means that type."""
     arms: list[Type] = []
     for t in types:
-        for a in t.arms if isinstance(t, TUnion) else (t,):
+        for a in union_arms(t):
             if a not in arms:
                 arms.append(a)
     arms.sort(key=str)

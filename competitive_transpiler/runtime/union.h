@@ -5,6 +5,8 @@
 #include "io.h"
 #include "str_methods.h"
 #include "dict.h"
+#include "numbers.h"
+#include "to_int.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"
@@ -40,6 +42,21 @@ class UnionValue {
   }
   size_t index() const { return v.index(); }
 };
+
+template <typename T>
+struct IsUnionValue : std::false_type {};
+template <typename... Ts>
+struct IsUnionValue<UnionValue<Ts...>> : std::true_type {};
+
+// Apply the same operation to plain values and active union arms.
+template <typename T, typename F>
+decltype(auto) VisitValue(const T& x, F&& f) {
+  if constexpr (IsUnionValue<T>::value) {
+    return std::visit(std::forward<F>(f), x.v);
+  } else {
+    return f(x);
+  }
+}
 
 template <typename T, typename... Ts>
 T UnionGet(const UnionValue<Ts...>& u) {
@@ -218,59 +235,178 @@ struct UnionHashCheck<VTuple<T>> {
   }
 };
 
-template <typename... Ts, typename T>
-bool UnionIn(const UnionValue<Ts...>& value, const List<T>& list) {
-  for (const auto& item : list.vec())
-    if (UnionEq(value, item)) return true;
-  return false;
+template <typename T>
+struct UnionInIsList : std::false_type {};
+template <typename T>
+struct UnionInIsList<List<T>> : std::true_type {};
+template <typename T>
+struct UnionInIsDict : std::false_type {};
+template <typename K, typename V>
+struct UnionInIsDict<Dict<K, V>> : std::true_type {};
+template <typename T>
+struct UnionInIsSet : std::false_type {};
+template <typename T>
+struct UnionInIsSet<Set<T>> : std::true_type {};
+template <typename T>
+struct UnionInIsVTuple : std::false_type {};
+template <typename T>
+struct UnionInIsVTuple<VTuple<T>> : std::true_type {};
+template <typename T>
+struct UnionInIsStdTuple : std::false_type {};
+template <typename... Ts>
+struct UnionInIsStdTuple<std::tuple<Ts...>> : std::true_type {};
+
+template <typename T>
+struct UnionInIsBytes {
+  using U = std::decay_t<T>;
+  static constexpr bool value =
+      !std::is_same_v<U, Str> && std::is_base_of_v<Str, U>;
+};
+
+template <typename T, typename = void>
+struct UnionInHasVec : std::false_type {};
+template <typename T>
+struct UnionInHasVec<T, std::void_t<decltype(std::declval<const T&>().vec())>>
+    : std::true_type {};
+
+template <typename T>
+std::string UnionArmName() {
+  using U = std::decay_t<T>;
+  if constexpr (std::is_same_v<U, bool> || std::is_same_v<U, Bool8>)
+    return "bool";
+  else if constexpr (IsInt<U> || std::is_same_v<U, Int>)
+    return "int";
+  else if constexpr (std::is_floating_point_v<U>)
+    return "float";
+  else if constexpr (std::is_same_v<U, Complex>)
+    return "complex";
+  else if constexpr (std::is_same_v<U, Str>)
+    return "str";
+  else if constexpr (UnionInIsBytes<U>::value)
+    return "bytes";
+  else if constexpr (UnionInIsList<U>::value)
+    return "list";
+  else if constexpr (UnionInIsDict<U>::value)
+    return "dict";
+  else if constexpr (UnionInIsSet<U>::value)
+    return "set";
+  else if constexpr (UnionInIsVTuple<U>::value || UnionInIsStdTuple<U>::value)
+    return "tuple";
+  else if constexpr (UnionInHasVec<U>::value)
+    return "deque";
+  else
+    return "object";
 }
-template <typename... Ts, typename... Us>
-bool UnionIn(const UnionValue<Ts...>& value, const std::tuple<Us...>& tuple) {
-  return std::apply(
-      [&](const auto&... items) { return (UnionEq(value, items) || ...); },
-      tuple);
+
+template <typename A, typename B>
+bool UnionInEq(const A& a, const B& b) {
+  return VisitValue(b, [&](const auto& y) { return AnyEq(a, y); });
 }
-template <typename... Ts, typename T>
-bool UnionIn(const UnionValue<Ts...>& value, const VTuple<T>& tuple) {
-  for (const auto& item : tuple.vec())
-    if (UnionEq(value, item)) return true;
-  return false;
+
+template <typename X, typename C>
+bool UnionInVec(const X& value, const C& container) {
+  return VisitValue(value, [&](const auto& x) {
+    for (const auto& item : container.vec())
+      if (UnionInEq(x, item)) return true;
+    return false;
+  });
 }
-template <typename... Ts, typename T>
-bool UnionIn(const UnionValue<Ts...>& value, const Set<T>& set) {
-  return std::visit(
-      [&](const auto& key) {
-        using Key = std::decay_t<decltype(key)>;
-        UnionHashCheck<Key>::Check(key);
-        if constexpr (std::is_same_v<Key, T>) {
-          return set.Contains(key);
-        } else {
-          bool found = false;
-          set.ForEach([&](const auto& item) {
-            if (!found) found = UnionEq(value, item);
-          });
-          return found;
-        }
-      },
-      value.v);
+
+template <typename X, typename T>
+bool UnionInSetValue(const X& value, const Set<T>& set) {
+  return VisitValue(value, [&](const auto& key) {
+    using Key = std::decay_t<decltype(key)>;
+    if constexpr (!UnionInIsSet<Key>::value) {
+      UnionHashCheck<Key>::Check(key);
+    }
+    if constexpr (std::is_same_v<Key, T>) {
+      return set.Contains(key);
+    } else {
+      bool found = false;
+      set.ForEach([&](const auto& item) {
+        if (!found) found = UnionInEq(key, item);
+      });
+      return found;
+    }
+  });
 }
-template <typename... Ts, typename K, typename V>
-bool UnionIn(const UnionValue<Ts...>& value, const Dict<K, V>& dict) {
-  return std::visit(
-      [&](const auto& key) {
-        using Key = std::decay_t<decltype(key)>;
-        UnionHashCheck<Key>::Check(key);
-        if constexpr (std::is_same_v<Key, K>) {
-          return dict.Find(key) != nullptr;
-        } else {
-          bool found = false;
-          dict.ForEach([&](const auto& item) {
-            if (!found) found = UnionEq(value, item.first);
-          });
-          return found;
-        }
-      },
-      value.v);
+
+template <typename X, typename K, typename V>
+bool UnionInDictValue(const X& value, const Dict<K, V>& dict) {
+  return VisitValue(value, [&](const auto& key) {
+    using Key = std::decay_t<decltype(key)>;
+    UnionHashCheck<Key>::Check(key);
+    if constexpr (std::is_same_v<Key, K>) {
+      return dict.Find(key) != nullptr;
+    } else {
+      bool found = false;
+      dict.ForEach([&](const auto& item) {
+        if (!found) found = UnionInEq(key, item.first);
+      });
+      return found;
+    }
+  });
+}
+
+template <typename X, typename C>
+bool UnionIn(const X& value, const C& container) {
+  if constexpr (IsUnionValue<C>::value) {
+    return VisitValue(container,
+                      [&](const auto& c) { return UnionIn(value, c); });
+  } else if constexpr (UnionInIsStdTuple<C>::value) {
+    return VisitValue(value, [&](const auto& x) {
+      return std::apply(
+          [&](const auto&... items) { return (UnionInEq(x, items) || ...); },
+          container);
+    });
+  } else if constexpr (UnionInIsList<C>::value || UnionInIsVTuple<C>::value ||
+                       UnionInHasVec<C>::value) {
+    return UnionInVec(value, container);
+  } else if constexpr (UnionInIsSet<C>::value) {
+    return UnionInSetValue(value, container);
+  } else if constexpr (UnionInIsDict<C>::value) {
+    return UnionInDictValue(value, container);
+  } else if constexpr (std::is_same_v<C, Str>) {
+    return VisitValue(value, [&](const auto& v) -> bool {
+      using V = std::decay_t<decltype(v)>;
+      if constexpr (std::is_same_v<V, Str>) {
+        return container.find(v) != std::string::npos;
+      } else {
+        Fatal("TypeError",
+              "'in <string>' requires string as left operand, not " +
+                  UnionArmName<V>());
+        return false;
+      }
+    });
+  } else if constexpr (UnionInIsBytes<C>::value) {
+    return VisitValue(value, [&](const auto& v) -> bool {
+      using V = std::decay_t<decltype(v)>;
+      if constexpr (UnionInIsBytes<V>::value) {
+        return container.find(v) != std::string::npos;
+      } else if constexpr (IsInt<V> || std::is_same_v<V, Bool8>) {
+        Idx key = [&]() {
+          if constexpr (std::is_same_v<V, Bool8>)
+            return Idx(static_cast<int64_t>(static_cast<bool>(v)));
+          else if constexpr (std::is_same_v<V, bool>)
+            return Idx(static_cast<int64_t>(v));
+          else
+            return Idx(v);
+        }();
+        const int64_t byte = static_cast<int64_t>(key);
+        if (byte < 0 || byte > 255)
+          Fatal("ValueError", "byte must be in range(0, 256)");
+        return container.find(static_cast<char>(byte)) != std::string::npos;
+      } else {
+        Fatal("TypeError", "a bytes-like object is required, not '" +
+                               UnionArmName<V>() + "'");
+        return false;
+      }
+    });
+  } else {
+    Fatal("TypeError",
+          "argument of type '" + UnionArmName<C>() + "' is not iterable");
+    return false;
+  }
 }
 
 // A Union as another Union that has all of its arms: map[i] is the index in Dst
@@ -303,11 +439,6 @@ template <typename T>
 struct IsList : std::false_type {};
 template <typename T>
 struct IsList<List<T>> : std::true_type {};
-
-template <typename T>
-struct IsUnionValue : std::false_type {};
-template <typename... Ts>
-struct IsUnionValue<UnionValue<Ts...>> : std::true_type {};
 
 template <typename X, typename V, size_t K = 0>
 constexpr size_t UnionIndexOf() {
@@ -450,26 +581,58 @@ List<E> UnionToList(const UnionValue<Ts...>& u) {
 // comparison).
 template <typename T>
 std::string ArmTypeName(const T&) {
-  if constexpr (std::is_same_v<T, bool>)
-    return "bool";
-  else if constexpr (IsInt<T> || std::is_same_v<T, Int>)
-    return "int";
-  else if constexpr (std::is_floating_point_v<T>)
-    return "float";
-  else if constexpr (std::is_same_v<T, Str>)
-    return "str";
-  else if constexpr (IsList<T>::value)
-    return "list";
-  else
-    return "object";
+  return UnionArmName<T>();
+}
+
+// Exact ordering of an integer and a double as Python compares them.
+inline bool IntLessDouble(int64_t i, double d) {
+  if (std::isnan(d)) return false;
+  if (d >= 9223372036854775808.0) return true;
+  if (d < -9223372036854775808.0) return false;
+  const int64_t t = static_cast<int64_t>(d);
+  if (i != t) return i < t;
+  return d > static_cast<double>(t);
+}
+inline bool DoubleLessInt(double d, int64_t i) {
+  if (std::isnan(d)) return false;
+  if (d >= 9223372036854775808.0) return false;
+  if (d < -9223372036854775808.0) return true;
+  const int64_t t = static_cast<int64_t>(d);
+  if (t != i) return t < i;
+  return d < static_cast<double>(t);
+}
+
+// Numbers compare by value without losing integer precision.
+template <typename A, typename B>
+bool NumericLess(const A& a, const B& b) {
+  using CA = std::decay_t<A>;
+  using CB = std::decay_t<B>;
+  if constexpr (std::is_same_v<CA, Bool8> || std::is_same_v<CB, Bool8>) {
+    if constexpr (std::is_same_v<CA, Bool8> && std::is_same_v<CB, Bool8>) {
+      return static_cast<bool>(a) < static_cast<bool>(b);
+    } else if constexpr (std::is_same_v<CA, Bool8>) {
+      const bool av = static_cast<bool>(a);
+      return NumericLess(av, b);
+    } else {
+      const bool bv = static_cast<bool>(b);
+      return NumericLess(a, bv);
+    }
+  } else if constexpr (std::is_integral_v<CA> && std::is_floating_point_v<CB>) {
+    return IntLessDouble(static_cast<int64_t>(a), b);
+  } else if constexpr (std::is_floating_point_v<CA> && std::is_integral_v<CB>) {
+    return DoubleLessInt(a, static_cast<int64_t>(b));
+  } else {
+    return a < b;
+  }
 }
 
 // a < b for values of arms: numbers by value, the same type by its <, anything
 // else is a TypeError.
 template <typename A, typename B>
 bool AnyLess(const A& a, const B& b) {
-  if constexpr (IsNum<A> && IsNum<B>) {
-    return a < b;
+  if constexpr ((IsNum<A> || std::is_same_v<A, Bool8>) &&
+                (IsNum<B> || std::is_same_v<B, Bool8>)) {
+    return NumericLess(a, b);
   } else if constexpr (std::is_same_v<A, B>) {
     return a < b;
   } else {
@@ -478,13 +641,14 @@ bool AnyLess(const A& a, const B& b) {
   }
 }
 
-template <typename... Ts>
-bool operator<(const UnionValue<Ts...>& a, const UnionValue<Ts...>& b) {
-  return std::visit(
-      [&](const auto& x) {
-        return std::visit([&](const auto& y) { return AnyLess(x, y); }, b.v);
-      },
-      a.v);
+// The sequence element and search key can have different sets of arms.
+template <
+    typename A, typename B,
+    std::enable_if_t<IsUnionValue<A>::value || IsUnionValue<B>::value, int> = 0>
+bool operator<(const A& a, const B& b) {
+  return VisitValue(a, [&](const auto& x) {
+    return VisitValue(b, [&](const auto& y) { return AnyLess(x, y); });
+  });
 }
 
 // Optional[union] == value: None is not equal to any value.
@@ -697,15 +861,6 @@ R AnyAdd(const A& a, const B& b) {
 
 // sum(list of Union, start): the sum is a Union R of the types that the
 // additions can give.
-template <typename T, typename F>
-decltype(auto) VisitValue(const T& x, F&& f) {
-  if constexpr (IsUnionValue<T>::value) {
-    return std::visit(std::forward<F>(f), x.v);
-  } else {
-    return f(x);
-  }
-}
-
 template <typename R, typename... Ts, typename S>
 R SumUnion(const List<UnionValue<Ts...>>& xs, const S& start) {
   R acc = ElemConvert<R>(start);
@@ -743,6 +898,55 @@ R TupleAtUnion(const std::tuple<Ts...>& t, Idx i) {
       },
       t);
   return result;
+}
+
+// int(x) on a union: bool, int, float, str, and bytes are converted, and
+// other arms raise TypeError.
+template <typename... Ts>
+Int ToInt(const UnionValue<Ts...>& u) {
+  return VisitValue(u, [](const auto& x) -> Int {
+    using T = std::decay_t<decltype(x)>;
+    if constexpr (std::is_same_v<T, bool> || IsInt<T> ||
+                  std::is_floating_point_v<T> ||
+                  std::is_base_of_v<std::string, T>) {
+      return ToInt(x);
+    } else {
+      Fatal("TypeError",
+            "int() argument must be a string, a bytes-like object or a real "
+            "number, not '" +
+                ArmTypeName(x) + "'");
+    }
+  });
+}
+
+// round(x) when the argument type is only known at the call site (map/filter).
+template <typename T>
+Int UnionRound(const T& value) {
+  return VisitValue(value, [](const auto& x) -> Int {
+    using U = std::decay_t<decltype(x)>;
+    if constexpr (std::is_same_v<U, bool> || std::is_floating_point_v<U>) {
+      return Round(static_cast<double>(x));
+    } else if constexpr (IsInt<U>) {
+      return static_cast<Int>(x);
+    } else {
+      Fatal("TypeError",
+            "type " + ArmTypeName(x) + " doesn't define __round__ method");
+    }
+  });
+}
+
+// int(x, base) on a union: strings and bytes parse with the base, and other
+// arms raise TypeError.
+template <typename... Ts>
+Int UnionToIntBase(const UnionValue<Ts...>& u, Idx base) {
+  return VisitValue(u, [&](const auto& x) -> Int {
+    using T = std::decay_t<decltype(x)>;
+    if constexpr (std::is_base_of_v<std::string, T>) {
+      return ToIntBase(static_cast<const std::string&>(x), base);
+    } else {
+      Fatal("TypeError", "int() can't convert non-string with explicit base");
+    }
+  });
 }
 
 }  // namespace pyrt
