@@ -389,8 +389,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             int, ast.expr
         ] = {}  # chained comparison (id) with a union -> expression rewritten as `a < b and b < c`
         self.pending_cond = False  # whether static_truth met an undecided value (read by record_static_cond)
-        self.had_pending = False  # whether this iteration skipped branch analysis while waiting for a type
-        self.open_pending = False  # True: analyze both branches even for conditions whose type stays undecided
+        self.had_pending = False  # whether this iteration skipped analysis while waiting for a type
+        self.open_pending = False  # use fallbacks once no more types can be inferred
         self.static_conds: dict[
             int, bool
         ] = {}  # results for statically decided if/conditional conditions (untaken sides are neither checked nor emitted)
@@ -1026,6 +1026,13 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         return None
 
     # ------------------------------------------------------------ iteration
+    def defer_pending(self) -> bool:
+        """Request another inference pass unless fallbacks are already active."""
+        if self.open_pending or self.final:
+            return False
+        self.had_pending = True
+        return True
+
     def run(self) -> None:
         for _ in range(200):
             self.changed = False
@@ -1033,7 +1040,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             self.analyze_all()
             if not self.changed:
                 if self.had_pending and not self.open_pending:
-                    # A condition waiting for a type remained at convergence (e.g. checking an undecidable variable): analyze both branches
+                    # Analyze both branches of undecided conditions and allow container defaults.
                     self.open_pending = True
                     continue
                 break
@@ -1433,6 +1440,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                         target.lineno,
                     )
                 if lv is not None:
+                    if bt == BOTTOM and self.defer_pending():
+                        return
                     self.refine(
                         target.value,
                         self.like_list(self.tyv(target.value, scope), lv.elem),
@@ -1449,6 +1458,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                 return
             if isinstance(bt, TDict):
                 self.refine(target.value, TDict(it_raw, t), scope)
+                return
+            if bt == BOTTOM and self.defer_pending():
+                # The container kind is not decided yet; defer instead of assuming a list.
                 return
             self.expect_int(it, target.slice, "index")
             if bt == STR:

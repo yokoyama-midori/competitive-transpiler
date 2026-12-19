@@ -107,15 +107,12 @@ def require_ordered(t: Type, infer, e: ast.Call) -> None:
         )
 
 
-def sequence_elem_types(t: Type) -> tuple[Type, ...]:
-    if isinstance(t, TTuple):
-        return t.elems
-    return (t.elem,)  # type: ignore[attr-defined]
-
-
 def check_bisect(infer, args, types, e: ast.Call, scope) -> None:
     """Allow a union element or search value when every possible comparison is ordered."""
-    elems = sequence_elem_types(types["a"])
+    seq = types["a"]
+    if seq == BOTTOM:
+        return
+    elems = seq.elems if isinstance(seq, TTuple) else (seq.elem,)
     x = types["x"]
     if not (any(isinstance(t, TUnion) for t in elems) or isinstance(x, TUnion)):
         return
@@ -131,6 +128,11 @@ def check_insort(seq: str, item: str):
     refine = refine_sequence(seq, item)
 
     def check(infer, args, types, e: ast.Call, scope) -> None:
+        if types[seq] == BOTTOM:
+            # Do not infer a list before a deque argument has resolved.
+            if not infer.defer_pending():
+                refine(infer, args, types, e, scope)
+            return
         elem = types[seq].elem
         x = types[item]
         if x != BOTTOM and (isinstance(elem, TUnion) or isinstance(x, TUnion)):
