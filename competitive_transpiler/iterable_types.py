@@ -58,9 +58,10 @@ def iterable_type(
         return TList(LIBS.iterables[t])
     if t == BYTES:
         return TList(INT)
-    if isinstance(t, TTuple) and t.elems:
-        # Ignore unresolved elements when testing tuple homogeneity.
-        known = [e for e in t.elems if e != BOTTOM]
-        if not known or all(e == known[0] for e in known):
-            return TList(known[0] if known else BOTTOM)
+    if isinstance(t, TTuple):
+        elem: Type = BOTTOM
+        for e in t.elems:
+            if e != BOTTOM:
+                elem = e if elem == BOTTOM else union_merge(elem, e)
+        return TList(elem)
     return None

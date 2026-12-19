@@ -54,6 +54,15 @@ List<T> AsList(const std::tuple<T, Ts...>& tuple) {
              tuple);
   return result;
 }
+template <typename Out, typename... Ts, typename Convert>
+List<Out> TupleToList(const std::tuple<Ts...>& tuple, Convert convert) {
+  List<Out> result;
+  result.vec().reserve(sizeof...(Ts));
+  std::apply(
+      [&](const auto&... v) { (result.vec().push_back(convert(v)), ...); },
+      tuple);
+  return result;
+}
 
 }  // namespace pyrt
 
