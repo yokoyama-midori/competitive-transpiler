@@ -12,6 +12,7 @@ on:
       - 'uv.lock'
       - '.github/workflows/python-quality.yml'
   pull_request:
+    branches: [main]
     paths: *quality-paths
   workflow_dispatch:
 
