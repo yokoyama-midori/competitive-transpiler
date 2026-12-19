@@ -2991,8 +2991,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(ta, TUnion):
                 return f"rt::UnionToList<{self.ct(self.analysis.as_list_type(ta).elem, a)}>({code})"  # type: ignore[union-attr]
             if isinstance(ta, TTuple):
-                elem_t = self.analysis.as_list_type(ta).elem  # type: ignore[union-attr]
-                return f"rt::AsList<{self.ct(elem_t, a)}>({code})"
+                return self.as_list_code(code, ta)
             if (
                 isinstance(ta, (TSet, TDict, TDeque, TVTuple, TIter))
                 or ta in LIBS.iterables
@@ -5843,8 +5842,22 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(t, TUnion):
             return f"rt::UnionToList<{self.ct(self.analysis.as_list_type(t).elem, None)}>({code})"  # type: ignore[union-attr]
         if isinstance(t, TTuple):
-            elem_t = self.analysis.as_list_type(t).elem  # type: ignore[union-attr]
-            return f"rt::AsList<{self.ct(elem_t, None)}>({code})"
+            seq = self.analysis.as_list_type(t)
+            assert seq is not None
+            elem = seq.elem
+            if t.elems and all(x == elem for x in t.elems):
+                return f"rt::AsList({code})"
+            out = self.ct(elem, None)
+            if isinstance(unopt(elem), TUnion):
+                adopt = (
+                    "UnionOptionalAdopt"
+                    if isinstance(elem, TOpt)
+                    else "UnionAdopt"
+                )
+                convert = f"rt::{adopt}<{self.ct(unopt(elem), None)}>(v)"
+            else:
+                convert = f"{out}(v)"
+            return f"rt::TupleToList<{out}>({code}, [](const auto& v) {{ return {convert}; }})"
         return code if isinstance(t, TList) else f"rt::AsList({code})"
 
     def type_is_code(self, e: ast.Call) -> str:

@@ -337,6 +337,11 @@ auto UnionAdopt(X&& x) {
   }
 }
 
+template <typename U>
+std::optional<U> UnionOptionalAdopt(NoneType) {
+  return std::nullopt;
+}
+
 template <typename U, typename X>
 std::optional<U> UnionOptionalAdopt(const X& x) {
   return UnionAdopt<U>(x);
