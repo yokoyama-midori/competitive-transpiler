@@ -298,9 +298,22 @@ std::string UnionArmName() {
     return "object";
 }
 
+template <typename T, typename F>
+bool VisitMember(const T& value, F&& f) {
+  return VisitValue(value, std::forward<F>(f));
+}
+
+template <typename T, typename F>
+bool VisitMember(const std::optional<T>& value, F&& f) {
+  if (!value) return f(NoneType{});
+  return VisitValue(*value, std::forward<F>(f));
+}
+
 template <typename A, typename B>
 bool UnionInEq(const A& a, const B& b) {
-  return VisitValue(b, [&](const auto& y) { return AnyEq(a, y); });
+  return VisitMember(a, [&](const auto& x) {
+    return VisitMember(b, [&](const auto& y) { return AnyEq(x, y); });
+  });
 }
 
 template <typename X, typename C>

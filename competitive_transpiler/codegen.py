@@ -3108,7 +3108,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def converts_to_union_list(
         self, e: ast.expr, src: Type, expected: Type
     ) -> bool:
-        """Whether e is a call that returns a newly built list[T] (`s.split()`, `sorted(...)`, etc.) and the destination is a list whose element union has T as an arm.
+        """Whether e produces a fresh list[T] and the destination element union has T as an arm.
 
         The new list has no other references, so it can be copied to a list with union elements (`rt::ToUnionList`).
         """
@@ -3118,11 +3118,30 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and isinstance(expected, TList)
             and isinstance(expected.elem, TUnion)
             and src.elem in expected.elem.arms
-            and isinstance(e, ast.Call)
         ):
+            return False
+        if isinstance(e, ast.Subscript):
+            return isinstance(e.slice, ast.Slice) and isinstance(
+                self.type_of(e.value), TList
+            )
+        if isinstance(e, ast.BinOp):
+            return isinstance(e.op, ast.Add) or (
+                isinstance(e.op, ast.Mult) and not self.is_fresh_repeat(e)
+            )
+        if not isinstance(e, ast.Call):
             return False
         f = e.func
         if isinstance(f, ast.Attribute):
+            if f.attr == "readlines":
+                if (
+                    self.analysis.native_path(f.value, self.scope)
+                    in STREAM_SLOTS
+                ):
+                    return True
+                receiver = self.analysis.expr_types.get(id(f.value))
+                return receiver is not None and (
+                    is_text_stream_type(receiver) or receiver == BINARY_STREAM
+                )
             return f.attr in self.FRESH_LIST_METHODS
         return (
             isinstance(f, ast.Name)
@@ -3163,9 +3182,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 and isinstance(src, TDeque)
                 and join(src, expected, elem_union=True) == expected
             )
-        if not isinstance(e, (ast.List, ast.ListComp, ast.BinOp, ast.Tuple)):
+        if not isinstance(
+            e, (ast.List, ast.ListComp, ast.BinOp, ast.Tuple, ast.Dict)
+        ):
             return False
-        if isinstance(e, ast.BinOp) and not self.is_fresh_repeat(e):
+        if isinstance(e, ast.BinOp) and not (
+            self.is_fresh_repeat(e)
+            or (
+                isinstance(e.op, ast.Add)
+                and isinstance(src, TList)
+                and isinstance(expected, TList)
+            )
+        ):
             return False
         try:
             return join(unopt(src), unopt(expected), elem_union=True) == unopt(
@@ -3218,7 +3246,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         emitted = self.resolved_types.pop(id(e), src)
         if (
             isinstance(target, TList)
-            and isinstance(e, ast.Call)
             and src is not None
             and self.converts_to_union_list(e, src, target)
         ):
@@ -3270,7 +3297,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 match = match_union_arm(arm, dst.arms)
                 if match is None:
                     raise CompileError(
-                        f"internal error: union conversion {src} -> {dst}",
+                        f"cannot convert {src} to {dst}: no unique compatible arm for {arm}",
                         getattr(e, "lineno", None),
                     )
                 if self.settled(arm) != self.settled(match[1]):
@@ -3677,6 +3704,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return (0, divisor - 1) if divisor > 0 else (divisor + 1, 0)
         return None
 
+    def copied_list_operand(self, e: ast.expr, expected: Type | None) -> str:
+        """Concatenation and extend convert individual elements, not the input handle."""
+        if isinstance(expected, TList) and isinstance(expected.elem, TUnion):
+            src = self.type_of(e)
+            if isinstance(src, TList) and src.elem in expected.elem.arms:
+                return self.cg(e)
+        return self.cg(e, expected)
+
     def cg_BinOp(self, e: ast.BinOp, expected) -> str:
         if id(e) in self.analysis.percent_plans:
             return self.percent_code(e)
@@ -3767,6 +3802,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 )
         lt, rt = unopt(lt0), unopt(rt0)
         res = self.analysis.expr_types.get(id(e))
+        if (
+            isinstance(res, TList)
+            and isinstance(expected, TList)
+            and self.converts_to_union_list(e, res, expected)
+        ):
+            # The result is converted after evaluation; never widen the input lists.
+            expected = None
+        elif (
+            isinstance(e.op, ast.Add)
+            and isinstance(res, TList)
+            and isinstance(expected, TList)
+            and is_complete(expected)
+        ):
+            res = expected
         if isinstance(expected, (TList, TSet)) and is_complete(expected):
             exp_side = expected  # when it can widen to the expected type ([None] * n), use the expected type
         else:
@@ -3802,9 +3851,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 SYMBOLS.get(type(e.op), "?"), c[0], lt0, c[1], rt0, inner
             )
 
+        operand = (
+            self.copied_list_operand if isinstance(e.op, ast.Add) else self.cg
+        )
         return self.ordered(
             [e.left, e.right],
-            [self.cg(e.left, exp_side), self.cg(e.right, exp_side)],
+            [operand(e.left, exp_side), operand(e.right, exp_side)],
             build,
         )
 
@@ -6858,8 +6910,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         f"but a value of {have} is passed (insert elements into the receiver first or add a type annotation)",
                         e.lineno,
                     )
+        emit_arg = self.copied_list_operand if n == "extend" else self.cg
         codes = [
-            self.cg(x, self.method_arg_expected(rt, n, i))
+            emit_arg(x, self.method_arg_expected(rt, n, i))
             for i, x in enumerate(a)
         ]
         if n not in STORING_METHODS:

@@ -1205,6 +1205,28 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             f"type conflict for variable {var.name}",
         )
 
+    @staticmethod
+    def holds_reference(t: Type) -> bool:
+        return is_shared_ref(t) or (
+            isinstance(t, TTuple)
+            and any(Infer.holds_reference(a) for a in t.elems)
+        )
+
+    def refine_shared(
+        self, expr: ast.expr, src: Type, dst: Type, scope: Scope
+    ) -> None:
+        """Only propagate widening of an existing handle, not a change of value type."""
+        if self.final or src == dst or type(src) is not type(dst):
+            return
+        if not self.holds_reference(src):
+            return
+        try:
+            widened = join(src, dst, elem_union=True)
+        except JoinError:
+            return
+        if widened == dst:
+            self.refine(expr, dst, scope)
+
     def refine(self, expr: ast.expr, t: Type, scope: Scope) -> None:
         """Require the type of expr to be at least t (e.g. deciding an empty container's element type)."""
         if self.final:
@@ -1213,6 +1235,40 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             v = self.var_of(expr, scope)
             if v is not None:
                 self.join_var(v, t, expr)
+        elif isinstance(expr, ast.List) and isinstance(t, TList):
+            if self.holds_reference(t.elem):
+                for item in expr.elts:
+                    if not isinstance(item, ast.Starred):
+                        self.refine_shared(
+                            item, self.ty(item, scope), t.elem, scope
+                        )
+        elif isinstance(expr, ast.Dict) and isinstance(t, TDict):
+            if self.holds_reference(t.val):
+                for item in expr.values:
+                    self.refine_shared(item, self.ty(item, scope), t.val, scope)
+        elif isinstance(expr, ast.Tuple) and isinstance(t, TTuple):
+            if len(expr.elts) == len(t.elems):
+                for item, want in zip(expr.elts, t.elems):
+                    if self.holds_reference(want):
+                        self.refine_shared(
+                            item, self.ty(item, scope), want, scope
+                        )
+        elif (
+            isinstance(t, TList)
+            and isinstance(expr, ast.BinOp)
+            and isinstance(expr.op, (ast.Mult, ast.Add))
+        ):
+            # Concatenation and repetition copy the outer list, not its items.
+            if self.holds_reference(t.elem):
+                for part in (expr.left, expr.right):
+                    self.refine_shared(part, self.ty(part, scope), t, scope)
+        elif isinstance(expr, ast.Subscript) and isinstance(
+            expr.slice, ast.Slice
+        ):
+            if isinstance(t, TList) and self.holds_reference(t.elem):
+                self.refine_shared(
+                    expr.value, self.ty(expr.value, scope), t, scope
+                )
         elif (
             isinstance(expr, ast.Call)
             and isinstance(expr.func, ast.Name)
@@ -2233,6 +2289,18 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             s.body.insert(0, unpack)
         self.assign_target(s.target, et, scope, s)
         self.stmts(s.body, scope)
+        if (
+            not self.final
+            and isinstance(s.target, ast.Name)
+            and is_shared_ref(et)
+        ):
+            v = self.var_of(s.target, scope, store=True)
+            if v is not None and v.ty != et:
+                seq = self.ty(s.iter, scope)
+                if isinstance(seq, TList):
+                    self.refine_shared(s.iter, seq, TList(v.ty), scope)
+                elif isinstance(seq, TDeque):
+                    self.refine_shared(s.iter, seq, TDeque(v.ty), scope)
         self.stmts(s.orelse, scope)
 
     def st_Return(self, s: ast.Return, scope: Scope) -> None:
@@ -2272,7 +2340,34 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         self, value: ast.expr, target: ast.expr, t: Type, scope: Scope
     ) -> None:
         """list/dict/set are references, so when the target variable type widens, propagate it back to the source."""
-        if self.final or not any(is_shared_ref(a) for a in union_arms(t)):
+        if self.final:
+            return
+        if (
+            isinstance(target, (ast.List, ast.Tuple))
+            and isinstance(value, ast.Tuple)
+            and isinstance(t, TTuple)
+            and len(target.elts) == len(value.elts) == len(t.elems)
+            and not any(isinstance(x, ast.Starred) for x in target.elts)
+        ):
+            for item, dest, part in zip(value.elts, target.elts, t.elems):
+                if self.holds_reference(part):
+                    self.alias_back(item, dest, part, scope)
+            return
+        if isinstance(t, TTuple) and isinstance(target, ast.Name):
+            v = self.var_of(target, scope, store=True)
+            if v is not None:
+                self.refine_shared(value, t, v.ty, scope)
+            return
+        if not any(is_shared_ref(a) for a in union_arms(t)):
+            return
+        if isinstance(target, ast.Subscript) and not isinstance(
+            target.slice, ast.Slice
+        ):
+            base = self.ty(target.value, scope)
+            if isinstance(base, TDict):
+                self.refine_shared(value, t, base.val, scope)
+            elif isinstance(base, (TList, TDeque)):
+                self.refine_shared(value, t, base.elem, scope)
             return
         if isinstance(
             target, ast.Attribute
@@ -6741,7 +6836,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             return TIter(rt.elem)
         if name == "append":
             self.args_exact(e, 1, "append")
-            self.refine(f.value, mk(self.ty(a[0], scope)), scope)
+            item = self.ty(a[0], scope)
+            self.refine(f.value, mk(item), scope)
+            self.refine_shared(a[0], item, rt.elem, scope)
             return NONE
         if name == "extend":
             self.args_exact(e, 1, "extend")
@@ -6759,7 +6856,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         if name == "insert":
             self.args_exact(e, 2, "insert")
             self.expect_int(self.ty(a[0], scope), a[0])
-            self.refine(f.value, mk(self.ty(a[1], scope)), scope)
+            item = self.ty(a[1], scope)
+            self.refine(f.value, mk(item), scope)
+            self.refine_shared(a[1], item, rt.elem, scope)
             return NONE
         if name == "pop":
             if len(a) > 1 or e.keywords:
