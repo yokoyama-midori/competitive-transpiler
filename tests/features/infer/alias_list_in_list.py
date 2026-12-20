@@ -1,4 +1,3 @@
-# Expected failure: conversion error
 a = []
 b = [a]
 b[0].append("x")

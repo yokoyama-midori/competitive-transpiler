@@ -1,4 +1,3 @@
-# Expected failure: conversion error
 a = []
 d = {"k": a}
 d["k"].append("x")

@@ -1,4 +1,3 @@
-# Expected failure: conversion error
 a = []
 for lst in [a]:
     lst.append("x")
