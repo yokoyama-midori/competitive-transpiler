@@ -35,7 +35,7 @@ from .libs.sys_lib import (
 from .optional import OptGen
 from .order import OrderPlan
 from .representation import Representation
-from .runtime_lib import runtime_text, select
+from .runtime_lib import clean_runtime, runtime_text, select
 from .scopes import count_binds
 from .stdlib import (
     COPYFUNCS,
@@ -1094,7 +1094,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             names, known_macros, roots=roots, annotate=self.compact
         )
         if not self.compact:
-            return rt + "\n" + generated.source
+            return clean_runtime(rt) + "\n" + generated.source
         stream = scan(rt)
         stream.append(generated)
         return golf_stream(stream)

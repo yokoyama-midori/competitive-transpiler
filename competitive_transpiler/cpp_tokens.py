@@ -43,12 +43,15 @@ _PUNCT = (
     "%:",
 )
 _PREFIX = {p[:i] for p in (*_PUNCT, "//", "/*") for i in range(2, len(p) + 1)}
+LITERAL_PATTERN = (
+    r'(?P<string>(?:u8|u|U|L)?(?:R"(?P<delim>[^ ()\\\s]{0,16})\(.*?\)(?P=delim)"'
+    r"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')(?:[A-Za-z_]\w*)?)"""
+)
 _TOKEN = re.compile(
     r"(?P<preproc>^[ \t]*(?:#|%:)[^\n]*)"
-    r"|(?P<comment>//[^\n]*|/\*.*?\*/)"
-    r'|(?P<string>(?:u8|u|U|L)?(?:R"(?P<delim>[^ ()\\\s]{0,16})\(.*?\)(?P=delim)"'
-    r"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')(?:[A-Za-z_]\w*)?)"""
-    r"|(?P<number>\.?[0-9](?:[eEpP][+-]|[\w.]|'\w)*)"
+    r"|(?P<comment>//[^\n]*|/\*.*?\*/)|"
+    + LITERAL_PATTERN
+    + r"|(?P<number>\.?[0-9](?:[eEpP][+-]|[\w.]|'\w)*)"
     r"|(?P<ident>[^\W\d]\w*)"
     # In C++ <::X starts with < rather than the digraph <:.
     r"|(?P<punct><(?=::(?![:>]))|" + "|".join(map(re.escape, _PUNCT)) + r"|\S)"

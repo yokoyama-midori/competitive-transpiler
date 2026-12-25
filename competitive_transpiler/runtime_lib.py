@@ -33,6 +33,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .cpp_tokens import LITERAL_PATTERN
 from .libs import LIBS
 from .runtime_index import prune
 
@@ -396,7 +397,7 @@ def bundled_text(m: Module, known_macros: dict[str, bool], source: str) -> str:
     """Prepare one header for the single-file runtime.
 
     Drop local includes (already present in ORDER), the include guard, and
-    inactive branches of known conditionals. Only compact mode drops comments.
+    inactive branches of known conditionals.
     """
     text = LOCAL_INCLUDE_RE.sub("", source)
     lines = text.splitlines(keepends=True)
@@ -449,3 +450,35 @@ def joined(
             text = "".join(lines)
         parts.append(text)
     return "".join(includes + parts)
+
+
+# Match only the canonical header boundary, not arbitrary closing braces.
+# Consume literals intact so comment markers and blank lines inside them survive.
+_RUNTIME_EDIT = re.compile(
+    LITERAL_PATTERN
+    + r"|(?P<boundary>^}  // namespace rt\n(?:[ \t]*(?://[^\n]*)?\n)*namespace rt \{\n)"
+    r"|(?P<standalone>^[ \t]*//[^\n]*(?:\n|$))"
+    r"|(?P<trailing>[ \t]*//[^\n]*)"
+    r"|(?P<block>/\*.*?\*/)",
+    re.M | re.S,
+)
+_BLANKS = re.compile(
+    LITERAL_PATTERN + r"|(?P<blank>^(?:[ \t]*\n){2,})", re.M | re.S
+)
+
+
+def clean_runtime(code: str) -> str:
+    """Clean the bundled headers without reformatting the generated program."""
+
+    def replace(match: re.Match[str]) -> str:
+        if match.lastgroup == "string":
+            return match[0]
+        if match.lastgroup == "block":
+            return " "  # Keep adjacent tokens separate.
+        if match.lastgroup == "boundary":
+            return "\n"
+        return ""
+
+    code = _RUNTIME_EDIT.sub(replace, code)
+    code = _BLANKS.sub(lambda m: "\n" if m.lastgroup == "blank" else m[0], code)
+    return code.strip("\n") + "\n"
