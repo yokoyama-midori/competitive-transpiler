@@ -13,7 +13,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename S, bool kText>
 class MemoryStream {
@@ -178,6 +178,6 @@ inline TextStream TextStreamOf(const StringIO& stream) {
       [stream] { stream.Close(); }, [stream] { return stream.Closed(); }});
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MEMORY_STREAM_H_

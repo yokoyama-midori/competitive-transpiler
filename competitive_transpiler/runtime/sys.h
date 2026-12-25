@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline void FlushErr() { std::fflush(stderr); }
 
@@ -98,6 +98,6 @@ inline void Sleep(double seconds) {
   nanosleep(&ts, nullptr);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_SYS_H_

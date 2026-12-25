@@ -3,7 +3,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_LENGTH_H_
 #include "containers.h"
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 int64_t Len(const List<T>& x) {
@@ -23,6 +23,6 @@ int64_t Len(const std::tuple<Ts...>&) {
   return static_cast<int64_t>(sizeof...(Ts));
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_LENGTH_H_

@@ -4,7 +4,7 @@
 #include "prelude.h"
 #include "exceptions.h"
 
-namespace pyrt {
+namespace rt {
 
 inline std::vector<std::function<void()>>& ExitHandlers() {
   static auto* handlers = new std::vector<std::function<void()>>;
@@ -31,6 +31,6 @@ std::function<R()> RegisterExitHandler(std::function<R()> handler) {
   return handler;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ATEXIT_H_

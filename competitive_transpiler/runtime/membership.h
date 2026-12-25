@@ -3,7 +3,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_MEMBERSHIP_H_
 #include "comparison.h"
 
-namespace pyrt {
+namespace rt {
 
 // `x in container`
 template <typename T, typename U>
@@ -40,6 +40,6 @@ bool In(const U& x, const std::tuple<Ts...>& tuple) {
   return std::apply([&](const auto&... v) { return ((v == x) || ...); }, tuple);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MEMBERSHIP_H_

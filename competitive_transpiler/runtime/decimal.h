@@ -18,7 +18,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 constexpr uint32_t kDecBase = 1000000000u;
 
@@ -314,7 +314,7 @@ struct Decimal {
   Decimal(const Int& v) {  // NOLINT: arbitrary-precision integers are
                            // represented exactly
     neg = v.Sign() < 0;
-    digits = pyrt::Abs(v).ToString();
+    digits = rt::Abs(v).ToString();
   }
 #endif
   template <typename T, typename = std::enable_if_t<std::is_integral_v<T> &&
@@ -980,6 +980,6 @@ struct Hasher<Decimal> {
   }
 };
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_DECIMAL_H_

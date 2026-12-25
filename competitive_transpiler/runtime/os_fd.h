@@ -12,7 +12,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 struct StatResult {
   int64_t st_size;  // the only attribute that is supported
@@ -273,6 +273,6 @@ Str PathJoin(const Str& first, const Parts&... parts) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_

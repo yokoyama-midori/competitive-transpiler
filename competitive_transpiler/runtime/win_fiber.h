@@ -4,7 +4,7 @@
 
 #ifdef _WIN32
 
-namespace pyrt {
+namespace rt {
 
 // Reserve the requested stack but let Windows commit pages on demand.
 class WinFiber {
@@ -58,6 +58,6 @@ class WinFiber {
   std::exception_ptr raised_;
 };
 
-}  // namespace pyrt
+}  // namespace rt
 #endif
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_WIN_FIBER_H_

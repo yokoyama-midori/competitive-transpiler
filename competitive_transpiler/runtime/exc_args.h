@@ -13,7 +13,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline ExcArg ExcArgOf(const PolyValue& a) {
   switch (a.index()) {
@@ -40,6 +40,6 @@ inline VTuple<ExcArg> ExcArgs(const PyException& e) {
   return VTuple<ExcArg>(std::move(out));
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_EXC_ARGS_H_

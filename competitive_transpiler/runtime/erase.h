@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // `del container[key]`
 // a[lo:hi:step] = values. A plain slice (step 1) may change the length; an
@@ -137,6 +137,6 @@ void DelSlice(const List<T>& list, const std::optional<Int>& lo,
   DelSlice(list, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
 #endif
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ERASE_H_

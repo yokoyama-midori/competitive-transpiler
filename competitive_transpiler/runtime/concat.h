@@ -3,7 +3,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_CONCAT_H_
 #include "int_arith.h"
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 List<T> Add(const List<T>& a, const List<T>& b) {
@@ -43,6 +43,6 @@ inline Str Mul(const Str& s, Idx n) {
 }
 inline Str Mul(Idx n, const Str& s) { return Mul(s, n); }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_CONCAT_H_

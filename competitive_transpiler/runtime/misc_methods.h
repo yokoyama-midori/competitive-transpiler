@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T, typename U>
 void ListRemove(const List<T>& list, const U& x) {
@@ -79,6 +79,6 @@ bool IsDisjoint(const Set<T>& a, const Set<T>& b) {
   return true;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MISC_METHODS_H_

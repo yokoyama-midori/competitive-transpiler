@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 T ShallowCopy(const T& x) {
@@ -68,6 +68,6 @@ std::tuple<Ts...> DeepCopy(const std::tuple<Ts...>& x) {
       [](const auto&... xs) { return std::tuple<Ts...>(DeepCopy(xs)...); }, x);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_COPY_H_

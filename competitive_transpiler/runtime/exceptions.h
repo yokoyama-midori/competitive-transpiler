@@ -16,7 +16,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline PolyValue ArgV(NoneType) { return NoneType{}; }
 inline PolyValue ArgV(bool x) { return x; }
@@ -329,6 +329,6 @@ auto AsList(const std::shared_ptr<T>& p) -> decltype(ObjIter(p)) {
   return ObjIter(p);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_EXCEPTIONS_H_

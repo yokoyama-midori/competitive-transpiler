@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename R, typename T>
 R Sum(const List<T>& list) {
@@ -138,6 +138,6 @@ bool All(const List<T>& list) {
   return true;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_AGGREGATE_H_

@@ -13,7 +13,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline std::tuple<int64_t, int64_t> DivMod(int64_t a, int64_t b) {
   const int64_t q = FloorDiv(a, b);
@@ -126,6 +126,6 @@ inline Int RoundIntDigits(const Int& x, const Int& n) {
 }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_NUMERIC_MISC_H_

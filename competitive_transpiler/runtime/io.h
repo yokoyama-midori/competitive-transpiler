@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 using StreamSize = std::optional<int64_t>;
 
@@ -439,6 +439,6 @@ inline void StreamFlushIf(const TextStream& stream, bool enabled) {
   if (enabled && stream) StreamFlush(stream);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_IO_H_

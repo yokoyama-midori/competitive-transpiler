@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 struct SliceObj {
   std::optional<int64_t> start, stop, step;
@@ -55,6 +55,6 @@ inline std::tuple<Int, Int, Int> SliceIndicesOf(const SliceObj& s,
 }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_SLICE_H_

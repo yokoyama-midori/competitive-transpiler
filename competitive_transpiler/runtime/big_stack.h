@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // Runs fn on a large stack, so that deep recursion works after
 // sys.setrecursionlimit().
@@ -49,6 +49,6 @@ inline void RunWithLargeStack(void (*fn)()) {
   if (raised) std::rethrow_exception(raised);
 #endif
 }
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_BIG_STACK_H_

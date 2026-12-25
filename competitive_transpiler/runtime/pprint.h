@@ -15,7 +15,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 struct PNode {
   enum Kind { kAtom, kStr, kBytes, kList, kTuple, kSet, kDict };
@@ -380,6 +380,6 @@ NoneType PPrintTo(const Stream& stream, const Str& text) {
   return NoneType{};
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_PPRINT_H_

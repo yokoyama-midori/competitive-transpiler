@@ -8,7 +8,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 struct Unit {
   bool operator==(const Unit&) const { return true; }
 };
@@ -41,6 +41,6 @@ Set<T> MakeSet(std::initializer_list<T> values) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_SET_H_

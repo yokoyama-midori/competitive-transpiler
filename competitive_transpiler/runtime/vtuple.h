@@ -12,7 +12,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 class VTuple {
@@ -259,6 +259,6 @@ VTuple<T> Slice(const VTuple<T>& t, const std::optional<Int>& lo,
 }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_VTUPLE_H_

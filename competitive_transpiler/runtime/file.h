@@ -18,7 +18,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 struct FileObj {
   int fd = -1;
@@ -236,6 +236,6 @@ inline TextStream TextStreamOf(const File& file) {
       [file] { return file->closed; }});
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_FILE_H_

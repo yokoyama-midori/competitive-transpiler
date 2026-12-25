@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 std::string ToStr(int64_t value);
 std::string ToStr(double value);
@@ -54,6 +54,6 @@ std::string Repr(const Set<T>& value);
 template <typename... Ts>
 std::string Repr(const std::tuple<Ts...>& value);
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_REPR_BASIC_H_

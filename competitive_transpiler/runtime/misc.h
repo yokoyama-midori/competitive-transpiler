@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline void Assert(bool condition, const Str& message, bool has_message) {
   if (condition) return;
@@ -80,6 +80,6 @@ inline int64_t BitCount(const Int& x) {
 }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MISC_H_

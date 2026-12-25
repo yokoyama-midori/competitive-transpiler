@@ -15,7 +15,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // ---------------------------------------------------------------------------
 // Parsing a complex literal: [sign] number [[sign] [number] j], where a
@@ -339,6 +339,6 @@ inline double ComplexAbs(const T& z) {
   return std::abs(ToComplex(z));
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_H_

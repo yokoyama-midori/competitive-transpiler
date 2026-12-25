@@ -7,7 +7,7 @@
 #include "prelude.h"
 #include "bigint.h"
 
-namespace pyrt {
+namespace rt {
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 namespace big {  // Operators live in the same namespace as Int so ADL finds
@@ -227,7 +227,7 @@ inline double TrueDiv(const Int& a, const Int& b) {
   }
   if (a.IsZero()) return b.Sign() < 0 ? -0.0 : 0.0;
   const bool neg = (a.Sign() < 0) != (b.Sign() < 0);
-  Int x = pyrt::Abs(a), y = pyrt::Abs(b);
+  Int x = rt::Abs(a), y = rt::Abs(b);
   const int64_t shift =
       56 + static_cast<int64_t>(y.BitLength()) -
       static_cast<int64_t>(x.BitLength());  // quotient has 56+ bits
@@ -295,6 +295,6 @@ inline void CheckRangeStep(const Int& step) {
 }
 #endif  // COMPETITIVE_TRANSPILER_INT_PROMOTE
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_INT_PROMOTE_H_

@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // ord(c): the code point of a one-character string (UTF-8 decoded).
 inline int64_t Ord(const Str& s) {
@@ -52,6 +52,6 @@ inline Str Chr(Idx i) {
   return s;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_CHARORD_H_

@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline double ToFloat(double x) { return x; }
 inline double ToFloat(Idx x) { return static_cast<double>(x); }
@@ -77,6 +77,6 @@ inline double ToFloat(const Str& original) {
   return negative ? -value : value;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_TO_FLOAT_H_

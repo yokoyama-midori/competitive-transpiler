@@ -14,7 +14,7 @@
 #include "complex.h"
 #include "exceptions.h"
 
-namespace pyrt {
+namespace rt {
 
 // An entire function of a finite argument is finite, so a non-finite
 // component of the result means the value overflowed.
@@ -223,6 +223,6 @@ inline bool CmathIsClose(const Complex& a, const Complex& b, double rel_tol,
          std::max(rel_tol * std::max(std::abs(a), std::abs(b)), abs_tol);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_CMATH_H_

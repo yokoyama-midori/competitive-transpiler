@@ -1,7 +1,7 @@
 """Loading the C++ runtime and selecting the features to use.
 
 The runtime lives under `competitive_transpiler/runtime/`, split into files by feature. `ORDER` defines their order
-and kind. Each file is a self-contained header (include guard, `#include "..."` for dependencies, `namespace pyrt { ... }`).
+and kind. Each file is a self-contained header (include guard, `#include "..."` for dependencies, `namespace rt { ... }`).
 For a single-file output, the selected files are concatenated in ORDER, with includes of runtime files removed
 (the guards are removed).
 

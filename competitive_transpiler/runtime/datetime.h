@@ -12,7 +12,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 using DtInt128 = __int128;
 
@@ -1016,6 +1016,6 @@ inline TimeDelta TdDiv(const TimeDelta& a, const Int& n) {
 }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_DATETIME_H_

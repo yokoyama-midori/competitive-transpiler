@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 void SetAdd(const Set<T>& set, const typename Identity<T>::Type& value) {
@@ -295,6 +295,6 @@ std::string ToStr(const FrozenSet<T>& value) {
   return Repr(value);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_SET_METHODS_H_

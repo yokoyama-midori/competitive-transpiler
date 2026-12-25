@@ -1121,13 +1121,13 @@ class ClassCodegen:
         ]
         if hashed:  # Hasher specialization is declared in the runtime namespace (needed before use)
             out.append("}  // namespace user")
-            out.append("namespace pyrt {")
+            out.append("namespace rt {")
             for ci in hashed:
                 p = f"std::shared_ptr<user::{ci.name}>"
                 out.append(
                     f"template <> struct Hasher<{p}> {{ size_t operator()(const {p}& p) const; }};"
                 )
-            out.append("}  // namespace pyrt")
+            out.append("}  // namespace rt")
             out.append("namespace user {")
         return out
 
@@ -1257,7 +1257,7 @@ class ClassCodegen:
                     else f"user::{self.fcname(h)}(p)"
                 )
                 out.append(
-                    f"inline size_t pyrt::Hasher<{p}>::operator()(const {p}& p) const "
+                    f"inline size_t rt::Hasher<{p}>::operator()(const {p}& p) const "
                     f"{{ return static_cast<size_t>({call}); }}"
                 )
         return out

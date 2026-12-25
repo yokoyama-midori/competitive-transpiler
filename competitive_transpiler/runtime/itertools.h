@@ -14,7 +14,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 List<VTuple<T>> Permutations(const List<T>& list, Idx r) {
@@ -538,6 +538,6 @@ List<T> Compress(const List<T>& data, const List<U>& selectors) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ITERTOOLS_H_

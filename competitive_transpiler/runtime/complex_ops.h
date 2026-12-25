@@ -2,7 +2,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_OPS_H_
 #include "complex.h"
 
-namespace pyrt {
+namespace rt {
 
 inline double Abs(Complex z) { return ComplexAbs(z); }
 
@@ -50,5 +50,5 @@ bool ComplexIn(const U& x, const Set<K>& s) {
   return ComplexKey(x, key) && s.Contains(key);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_OPS_H_

@@ -3,7 +3,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_TUPLECMP_H_
 #include "comparison.h"
 
-namespace pyrt {
+namespace rt {
 
 // Lexicographic comparison of tuples of different lengths (std::tuple only
 // compares tuples of the same length). Returns -1, 0, or 1.
@@ -58,6 +58,6 @@ int64_t TupleIndex(const std::tuple<Ts...>& tuple, const U& x) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_TUPLECMP_H_

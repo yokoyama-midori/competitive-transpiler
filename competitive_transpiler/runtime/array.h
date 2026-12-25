@@ -14,7 +14,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline void ArrayCheck(char tc, Idx v) {
   auto over = [&](const char* msg) { Fatal("OverflowError", msg); };
@@ -151,6 +151,6 @@ inline Str ByteArrayHex(const List<Int>& a) {
   return out;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ARRAY_H_

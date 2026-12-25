@@ -3,7 +3,7 @@
 #include "index_slice.h"
 #include "bytes.h"
 
-namespace pyrt {
+namespace rt {
 
 struct MemoryViewState {
   std::shared_ptr<const Bytes> data;
@@ -106,5 +106,5 @@ inline Str MemoryViewHex(const MemoryView& view) {
   return BytesHex(MemoryViewBytes(view));
 }
 
-}  // namespace pyrt
+}  // namespace rt
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MEMORYVIEW_H_

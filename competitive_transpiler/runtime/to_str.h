@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline std::string FloatRepr(double x) {
   if (std::isnan(x)) return "nan";
@@ -238,6 +238,6 @@ std::string ToStr(const std::tuple<Ts...>& value) {
   return Repr(value);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_TO_STR_H_

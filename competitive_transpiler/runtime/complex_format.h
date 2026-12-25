@@ -6,7 +6,7 @@
 #include "format.h"
 #include "to_str.h"
 
-namespace pyrt {
+namespace rt {
 
 // Formats one part (real or imaginary) without its sign: `negative` reports
 // the effective sign after the z flag drops the sign of a rounded -0. With
@@ -89,6 +89,6 @@ inline Str FormatComplex(const Complex& value, const FormatSpec& f) {
   return PadFormatted(pad, "", body, '>');
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_FORMAT_H_

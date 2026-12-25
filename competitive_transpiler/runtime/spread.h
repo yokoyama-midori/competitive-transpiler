@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // print(*list): each starred argument is wrapped in Spread().
 template <typename T>
@@ -46,6 +46,6 @@ void PrintSpread(const TextStream& stream, const Str& sep, const Str& end,
   if (stream) StreamWrite(stream, out);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_SPREAD_H_

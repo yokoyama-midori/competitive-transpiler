@@ -9,7 +9,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_BIGINT_H_
 #include "prelude.h"
 
-namespace pyrt {
+namespace rt {
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 namespace big {
@@ -2115,6 +2115,6 @@ class Int {
 using Int = big::Int;
 #endif  // COMPETITIVE_TRANSPILER_INT_PROMOTE
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_BIGINT_H_

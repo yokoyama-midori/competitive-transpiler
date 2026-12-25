@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename C>
 using CursorSlot = typename Iter<typename C::Elem>::Slot;
@@ -236,6 +236,6 @@ inline Str JoinIter(const Str& sep, const Iter<Str>& it) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ITER_OPS_H_

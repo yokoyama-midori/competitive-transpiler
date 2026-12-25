@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T, typename U>
 void Append(const List<T>& list, const U& x) {
@@ -258,6 +258,6 @@ int64_t Count(const List<T>& list, const U& x) {
   return count;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_LIST_METHODS_H_

@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline LineView InputLineView(const Str& prompt = "") {
   if (!Stdin()) Fatal("RuntimeError", "input(): lost sys.stdin");
@@ -26,6 +26,6 @@ inline Str Input(const Str& prompt = "") {
   const auto line = InputLineView(prompt);
   return Str(line.view());
 }
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_INPUT_H_

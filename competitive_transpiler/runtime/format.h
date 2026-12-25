@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 struct FormatSpec {
   char fill = ' ';
@@ -249,7 +249,7 @@ inline Str FormatInt(const Int& x, const FormatSpec& f) {
              : f.type == 'o'                    ? 8
              : (f.type == 'x' || f.type == 'X') ? 16
                                                 : 10;
-  Str digits = pyrt::Abs(x).ToString(base);
+  Str digits = rt::Abs(x).ToString(base);
   if (f.type == 'X') {
     for (char& c : digits)
       c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -440,6 +440,6 @@ inline Str ToBase(const Int& x, int base, const char* prefix) {
   return FormatInt(x, f);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_FORMAT_H_

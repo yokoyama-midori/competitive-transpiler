@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // A generator runs as a coroutine on its own stack. An iterator only needs
 // these operations; generator.h provides the concrete implementation.
@@ -332,6 +332,6 @@ List<T> AsList(const Iter<T>& it) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ITERATORS_H_

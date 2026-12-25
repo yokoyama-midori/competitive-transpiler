@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 class Deque {
@@ -215,6 +215,6 @@ std::string ToStr(const Deque<T>& d) {
   return Repr(d);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_DEQUE_H_

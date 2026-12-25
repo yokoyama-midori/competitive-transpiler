@@ -18,7 +18,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 enum ReFlagBits : int64_t {
   kReIgnoreCase = 2,
@@ -1590,6 +1590,6 @@ inline std::optional<ReMatch> ReFullMatchFn(const P& pat, const Str& s,
   return ReRun(ReGet(pat, flags), s, 0, INT64_MAX, 2);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_RE_H_

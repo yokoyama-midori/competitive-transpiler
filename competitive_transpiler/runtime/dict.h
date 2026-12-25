@@ -8,7 +8,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 // Hash function for dict keys and set elements (tuples are supported).
 template <typename T>
 struct Hasher {
@@ -298,6 +298,6 @@ Dict<K, V> MakeDict(std::initializer_list<std::pair<K, V>> values) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_DICT_H_

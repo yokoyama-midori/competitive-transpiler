@@ -151,7 +151,7 @@ def scan(code: str, *, generated: bool = False) -> Stream:
                 generated
                 and len(tokens) >= 2
                 and tokens[-1][1] == "::"
-                and tokens[-2][1] in ("rt", "pyrt")
+                and tokens[-2][1] == "rt"
             ):
                 binding = "rt0"
             if binding:

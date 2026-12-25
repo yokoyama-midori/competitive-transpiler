@@ -3,7 +3,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_COMPARISON_H_
 #include "int_arith.h"
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 bool operator==(const List<T>& a, const List<T>& b) {
@@ -79,6 +79,6 @@ bool operator>(const Set<T>& a, const Set<T>& b) {
   return b.size() < a.size() && IsSubset(b, a);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_COMPARISON_H_

@@ -169,7 +169,6 @@ CPP_RESERVED = {
     "xor_eq",
     "main",
     "rt",
-    "pyrt",
     "user",
     "int64_t",
     "int32_t",
@@ -938,9 +937,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     # ------------------------------------------------------------ whole program
     def generate(self) -> str:
         inf = self.analysis
-        out = [
-            "namespace rt = pyrt;",
-        ]
+        out: list[str] = []
         # global variables
         gl: list[str] = []
         module_locals: list[str] = []

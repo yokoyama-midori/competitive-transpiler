@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename V>
 void HeapRepairRoot(V& heap, size_t root) {
@@ -197,6 +197,6 @@ void InsortRight(const Deque<T>& deque, const U& x, Idx lo = 0, Idx hi = -1) {
   DequeInsert(deque, BisectRight(deque, x, lo, hi), x);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_HEAPQ_BISECT_H_

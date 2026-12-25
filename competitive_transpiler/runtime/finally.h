@@ -8,7 +8,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // The `finally` clause of a try statement: its body runs when the enclosing
 // block is left, however that happens (falling off the end, return, break,
@@ -24,6 +24,6 @@ class Finally {
   std::function<void()> body_;
 };
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_FINALLY_H_

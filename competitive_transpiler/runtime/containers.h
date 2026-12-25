@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // The container classes themselves live in list.h / dict.h / set.h (selected by
 // use); these forward declarations let core files declare overloads for all
@@ -105,6 +105,6 @@ bool Same(const C& a, const C& b) {
   return a.Id() == b.Id();
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_CONTAINERS_H_

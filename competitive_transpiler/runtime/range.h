@@ -5,7 +5,7 @@
 #include "length.h"
 #include "iterators.h"
 
-namespace pyrt {
+namespace rt {
 
 inline int64_t RangeNext(int64_t i, int64_t stop, int64_t step) {
   int64_t next;
@@ -294,6 +294,6 @@ inline Iter<Int> RangeReversed(const Range& r) {
   });
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_RANGE_H_

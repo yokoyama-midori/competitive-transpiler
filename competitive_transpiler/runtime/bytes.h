@@ -16,7 +16,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // A binary view of a standard input stream (sys.stdin.buffer). Its reads use
 // the raw bytes of the original standard input, including CRLF and Ctrl-Z.
@@ -198,6 +198,6 @@ inline Bytes BytesOf(const std::string& s, const std::string& encoding) {
   return Bytes(s);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_BYTES_H_

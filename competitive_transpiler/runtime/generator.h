@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 #ifdef _WIN32
 class Coroutine : public WinFiber, public GeneratorRunner {
@@ -115,6 +115,6 @@ Iter<T> Generate(F body) {
   return Iter<T>::template FromCoroutine<Coroutine>(std::move(body));
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_GENERATOR_H_

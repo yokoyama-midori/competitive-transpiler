@@ -17,7 +17,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 #ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
 using Int = int64_t;
@@ -176,6 +176,6 @@ inline Int DoubleToInt(double x) {
 #endif
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_INT_ARITH_H_

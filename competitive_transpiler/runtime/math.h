@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline double Sqrt(double x) {
   if (x < 0) DomainError();
@@ -406,7 +406,7 @@ inline double MathErfc(double x) {
 inline Int GcdOf(const Int& a, const Int& b) { return Int::Gcd(a, b); }
 inline Int LcmOf(const Int& a, const Int& b) {
   if (a.IsZero() || b.IsZero()) return Int();
-  return pyrt::Abs(a / Int::Gcd(a, b) * b);
+  return rt::Abs(a / Int::Gcd(a, b) * b);
 }
 inline Int ISqrt(const Int& n) {
   if (n.Sign() < 0) Fatal("ValueError", "isqrt() argument must be nonnegative");
@@ -513,6 +513,6 @@ inline std::tuple<Int, Int> FloatAsIntegerRatio(double x) {
   return {num, den};
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_MATH_H_

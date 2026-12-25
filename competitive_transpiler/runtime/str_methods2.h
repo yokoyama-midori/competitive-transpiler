@@ -14,7 +14,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline void ClampRange(Idx n, std::optional<int64_t> start,
                        std::optional<int64_t> end, int64_t* s, int64_t* e) {
@@ -631,6 +631,6 @@ inline Str StrTranslate(const Str& s, const Dict<K, V>& table) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS2_H_

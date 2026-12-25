@@ -5,7 +5,7 @@
 #include "containers.h"
 #include "list.h"
 
-namespace pyrt {
+namespace rt {
 
 inline List<Str>& ArgvStore() {
   static List<Str> argv;
@@ -18,6 +18,6 @@ inline void SetArgv(int argc, char** argv) {
 
 inline List<Str> Argv() { return ArgvStore(); }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ARGV_H_

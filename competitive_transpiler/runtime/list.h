@@ -8,7 +8,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 template <typename T>
 class List {
  public:
@@ -105,6 +105,6 @@ List<T> MakeList(std::initializer_list<T> values) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_LIST_H_

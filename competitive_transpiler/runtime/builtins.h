@@ -14,7 +14,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T, typename F>
 auto Map(const List<T>& list, F f) {
@@ -65,6 +65,6 @@ List<std::tuple<Int, T>> EnumerateList(const List<T>& list, Idx start) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_BUILTINS_H_

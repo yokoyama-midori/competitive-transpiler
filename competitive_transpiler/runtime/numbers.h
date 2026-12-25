@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline int64_t FloorDiv(int64_t a, int64_t b) {
   if (b == 0) Fatal("ZeroDivisionError", "integer division or modulo by zero");
@@ -141,6 +141,6 @@ inline double Abs(double x) { return std::fabs(x); }
 // Rounds half to even, like Python's round().
 inline Int Round(double x) { return DoubleToInt(std::nearbyint(x)); }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_NUMBERS_H_

@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // Attribute access on a value that is always None.
 inline int64_t NoneAttr(const char* attr) {
@@ -24,6 +24,6 @@ inline std::string HexAddr(const void* p) {
   return buffer;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_OBJECT_H_

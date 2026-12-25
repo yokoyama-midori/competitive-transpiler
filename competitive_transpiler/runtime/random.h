@@ -13,7 +13,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline int64_t BitLength(Idx x);
 
@@ -295,6 +295,6 @@ inline List<Int> Choices(const Range& r, Idx k) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_RANDOM_H_

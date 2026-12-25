@@ -12,7 +12,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline int64_t ToInt(Idx x) { return x; }
 inline int64_t ToInt(bool x) { return x ? 1 : 0; }
@@ -313,6 +313,6 @@ inline Int ToIntBase(const Str& original, Idx base) {
 inline Int ToInt(const Int& x) { return x; }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_TO_INT_H_

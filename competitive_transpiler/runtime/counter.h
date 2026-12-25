@@ -11,7 +11,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 Dict<T, Int> CounterOf(const List<T>& list) {
@@ -179,6 +179,6 @@ Int Total(const Dict<K, Int>& counts) {
   return total;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_COUNTER_H_

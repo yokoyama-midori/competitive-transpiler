@@ -162,12 +162,7 @@ def binding(target, header):
     while owner and owner.kind == K.NAMESPACE and owner.spelling:
         path.append(owner.spelling)
         owner = owner.semantic_parent
-    if (
-        path
-        and path[-1] == "pyrt"
-        and owner
-        and owner.kind == K.TRANSLATION_UNIT
-    ):
+    if path and path[-1] == "rt" and owner and owner.kind == K.TRANSLATION_UNIT:
         return tuple(reversed(path)), word
     return None
 
@@ -239,7 +234,7 @@ def analyze(headers):
         if root is None:
             raise RuntimeError(f"Missing translation unit cursor for {mode}")
         for ns in root.get_children():
-            if ns.kind == K.NAMESPACE and ns.spelling == "pyrt":
+            if ns.kind == K.NAMESPACE and ns.spelling == "rt":
                 file = ns.location.file
                 if file is None:
                     raise RuntimeError("Missing runtime namespace source file")
@@ -316,7 +311,7 @@ def main():
             n: make_module(ranges[n], words[n], symbols) for n in headers
         },
     }
-    scopes = {("pyrt",): 0}
+    scopes = {("rt",): 0}
     for name, module in data["modules"].items():
         # Validate exact token boundaries, including macro expansion locations.
         exports = defaultdict(list)

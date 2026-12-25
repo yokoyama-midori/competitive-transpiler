@@ -17,7 +17,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 [[noreturn]] __attribute__((noinline, cold)) inline void IndexFail(
     const char* message) {
@@ -243,6 +243,6 @@ V& At(const Dict<Complex, V>& dict, const Probe& key) {
 }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_INDEX_SLICE_H_

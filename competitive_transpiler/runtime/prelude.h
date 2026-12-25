@@ -74,7 +74,7 @@
 #endif
 #endif
 
-namespace pyrt {
+namespace rt {
 
 using Complex = std::complex<double>;
 
@@ -135,6 +135,6 @@ inline bool operator!=(const NoneType&, const NoneType&) { return false; }
 template <typename K>
 [[noreturn]] void RaiseKeyError(const K& key);
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_PRELUDE_H_

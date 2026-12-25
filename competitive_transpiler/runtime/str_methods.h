@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename Part>
 List<Part> SplitAs(const Str& s) {
@@ -175,6 +175,6 @@ inline bool IsDigit(const Str& s) {
   return true;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS_H_

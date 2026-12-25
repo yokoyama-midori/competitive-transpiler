@@ -12,7 +12,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 // ---------------------------------------------------------------------------
 // UnionValue<Ts...>: a value that holds one of several types (a variable that
@@ -962,6 +962,6 @@ Int UnionToIntBase(const UnionValue<Ts...>& u, Idx base) {
   });
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_

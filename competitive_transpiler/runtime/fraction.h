@@ -13,7 +13,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 using Int128 = __int128;
 
@@ -495,6 +495,6 @@ inline std::tuple<int64_t, int64_t> AsIntegerRatio(const Fraction& f) {
 inline Fraction FracNew(const Int& n) { return Fraction(IdxOf(n)); }
 #endif
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_FRACTION_H_

@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 std::string ToStr(const std::optional<T>& value) {
@@ -157,6 +157,6 @@ R NextOrAs(const Iter<T>& it, const U& fallback) {
   return R(fallback);
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_OPTIONAL_H_

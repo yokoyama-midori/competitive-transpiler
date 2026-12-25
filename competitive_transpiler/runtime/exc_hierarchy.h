@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline std::unordered_map<std::string, std::string>& ExcParents() {
   static std::unordered_map<std::string, std::string> parents = {
@@ -78,6 +78,6 @@ inline bool ExcMatches(const PyException& e, const char* name) {
   }
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_EXC_HIERARCHY_H_

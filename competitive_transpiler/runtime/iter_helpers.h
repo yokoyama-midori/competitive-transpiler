@@ -12,7 +12,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T>
 List<T> Copy(const List<T>& list) {
@@ -64,6 +64,6 @@ List<Out> TupleToList(const std::tuple<Ts...>& tuple, Convert convert) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ITER_HELPERS_H_

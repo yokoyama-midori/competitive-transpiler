@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename K, typename V>
 void SetItem(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
@@ -256,6 +256,6 @@ Dict<K, V> PlainCopy(const Dict<K, V>& dict) {
   return result;
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_DICT_METHODS_H_

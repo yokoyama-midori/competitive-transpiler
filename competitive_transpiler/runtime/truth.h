@@ -9,7 +9,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 inline bool Truth(int64_t x) { return x != 0; }
 inline bool Truth(double x) { return x != 0.0; }
@@ -49,6 +49,6 @@ T Or(T a, F rest) {
   return Truth(a) ? a : rest();
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_TRUTH_H_

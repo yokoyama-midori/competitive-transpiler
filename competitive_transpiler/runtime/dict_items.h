@@ -10,7 +10,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename K, typename V>
 List<K> Keys(const Dict<K, V>& dict) {
@@ -34,6 +34,6 @@ List<std::tuple<K, V>> Items(const Dict<K, V>& dict) {
   });
   return result;
 }
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_DICT_ITEMS_H_

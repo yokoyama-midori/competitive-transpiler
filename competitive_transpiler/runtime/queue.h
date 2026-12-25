@@ -18,7 +18,7 @@
 #include "int_promote.h"
 #endif
 
-namespace pyrt {
+namespace rt {
 
 template <typename T, int Kind>
 class BasicQueue {
@@ -88,6 +88,6 @@ inline bool Truth(const BasicQueue<T, Kind>&) {
   return true;  // an object without __bool__ and __len__
 }
 
-}  // namespace pyrt
+}  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_QUEUE_H_
