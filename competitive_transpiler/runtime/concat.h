@@ -6,7 +6,7 @@
 namespace rt {
 
 template <typename T>
-List<T> Add(const List<T>& a, const List<T>& b) {
+List<T> ListAdd(const List<T>& a, const List<T>& b) {
   List<T> result;
   result.vec().reserve(a.vec().size() + b.vec().size());
   result.vec().insert(result.vec().end(), a.vec().begin(), a.vec().end());
@@ -15,12 +15,12 @@ List<T> Add(const List<T>& a, const List<T>& b) {
 }
 
 template <typename... A, typename... B>
-auto Add(const std::tuple<A...>& a, const std::tuple<B...>& b) {
+auto TupleAdd(const std::tuple<A...>& a, const std::tuple<B...>& b) {
   return std::tuple_cat(a, b);
 }
 
 template <typename T>
-List<T> Mul(const List<T>& list, Idx n) {
+List<T> ListMul(const List<T>& list, Idx n) {
   List<T> result;
   if (n > 0 && !list.vec().empty() &&
       static_cast<uint64_t>(n) <= result.vec().max_size() / list.vec().size()) {
@@ -33,15 +33,15 @@ List<T> Mul(const List<T>& list, Idx n) {
   return result;
 }
 template <typename T>
-List<T> Mul(Idx n, const List<T>& list) {
-  return Mul(list, n);
+List<T> ListMul(Idx n, const List<T>& list) {
+  return ListMul(list, n);
 }
-inline Str Mul(const Str& s, Idx n) {
+inline Str StrMul(const Str& s, Idx n) {
   Str result;
   for (int64_t k = 0; k < n; ++k) result += s;
   return result;
 }
-inline Str Mul(Idx n, const Str& s) { return Mul(s, n); }
+inline Str StrMul(Idx n, const Str& s) { return StrMul(s, n); }
 
 }  // namespace rt
 

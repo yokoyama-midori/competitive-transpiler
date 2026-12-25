@@ -10,7 +10,7 @@ An `ORDER` line is "file [optional] [triggers=name,name] [notriggers=name,name]"
   - `optional` files are emitted only when the generated C++ uses one of the feature's names.
     Feature names are names declared by the file (types, functions, constants) that do not appear in core files and
     start with an uppercase letter. Names declared by several files (operations that only add per-type overloads,
-    such as `At` or `Len`) cannot be attributed by name alone, so they are not selected automatically; the file with
+    such as `ToInt` or `ToFloat`) cannot be attributed by name alone, so they are not selected automatically; the file with
     the generic implementation of such an operation must be named with `triggers=`.
   - Files emitted together are determined by the file's leading `#include "name.h"` lines (outside `#if`), for
     optional files only.
@@ -157,7 +157,7 @@ def declared_names(text: str) -> set[str]:
 def triggers() -> dict[str, frozenset[str]]:
     """For each optional file, the set of names that indicate the feature is used.
 
-    Names declared by several files (operations that only add per-type overloads, such as `At`, `Len`, and `ToInt`)
+    Names declared by several files (operations that only add per-type overloads, such as `ToInt` and `ToFloat`)
     cannot be attributed by name alone, so they are not selected automatically.
     The file with the generic implementation of such an operation is named with `triggers=`. Type and dedicated feature names
     are declared only by that file, so they are used as-is.

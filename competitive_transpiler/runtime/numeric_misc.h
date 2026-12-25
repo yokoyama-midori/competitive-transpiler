@@ -74,11 +74,11 @@ auto OpAdd(const A& a, const B& b) -> decltype(a + b) {
 }
 template <typename T>
 List<T> OpAdd(const List<T>& a, const List<T>& b) {
-  return Add(a, b);
+  return ListAdd(a, b);
 }
 template <typename T>
 VTuple<T> OpAdd(const VTuple<T>& a, const VTuple<T>& b) {
-  return Add(a, b);
+  return VTupleAdd(a, b);
 }
 template <typename Acc, typename T, typename S>
 Acc SumStart(const List<T>& list, const S& start) {

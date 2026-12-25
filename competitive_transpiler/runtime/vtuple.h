@@ -59,7 +59,7 @@ struct Hasher<VTuple<T>> {
 };
 
 template <typename T>
-int64_t Len(const VTuple<T>& t) {
+int64_t VTupleLen(const VTuple<T>& t) {
   return t.size();
 }
 
@@ -69,7 +69,7 @@ bool Truth(const VTuple<T>& t) {
 }
 
 template <typename T>
-typename VTuple<T>::Slot At(const VTuple<T>& t, Idx i) {
+typename VTuple<T>::Slot VTupleAt(const VTuple<T>& t, Idx i) {
   return t.vec()[static_cast<size_t>(
       NormalizeIndex(i, t.size(), "tuple index out of range"))];
 }
@@ -101,7 +101,7 @@ VTuple<T> VTupleOf(const List<U>& list) {
 }
 
 template <typename T, typename U>
-bool In(const U& x, const VTuple<T>& t) {
+bool VTupleIn(const U& x, const VTuple<T>& t) {
   for (const auto& item : t.vec()) {
     if (item == x) return true;
   }
@@ -134,8 +134,8 @@ bool operator>=(const VTuple<T>& a, const VTuple<T>& b) {
 }
 
 template <typename T>
-VTuple<T> Slice(const VTuple<T>& t, std::optional<int64_t> lo,
-                std::optional<int64_t> hi, std::optional<int64_t> step) {
+VTuple<T> VTupleSlice(const VTuple<T>& t, std::optional<int64_t> lo,
+                      std::optional<int64_t> hi, std::optional<int64_t> step) {
   const SliceBounds b = SliceIndices(t.size(), lo, hi, step);
   std::vector<typename VTuple<T>::Slot> items;
   items.reserve(static_cast<size_t>(b.length));
@@ -147,7 +147,7 @@ VTuple<T> Slice(const VTuple<T>& t, std::optional<int64_t> lo,
 }
 
 template <typename T>
-VTuple<T> Add(const VTuple<T>& a, const VTuple<T>& b) {
+VTuple<T> VTupleAdd(const VTuple<T>& a, const VTuple<T>& b) {
   std::vector<typename VTuple<T>::Slot> items = a.vec();
   items.insert(items.end(), b.vec().begin(), b.vec().end());
   return VTuple<T>(std::move(items));
@@ -182,7 +182,7 @@ bool operator!=(const std::tuple<Ts...>& b, const VTuple<T>& a) {
 
 // tuple[T, ...] + a fixed-length tuple (either order)
 template <typename T, typename... Ts>
-VTuple<T> Add(const VTuple<T>& a, const std::tuple<Ts...>& b) {
+VTuple<T> VTupleAdd(const VTuple<T>& a, const std::tuple<Ts...>& b) {
   std::vector<typename VTuple<T>::Slot> items = a.vec();
   std::apply(
       [&](const auto&... xs) { (items.push_back(static_cast<T>(xs)), ...); },
@@ -190,7 +190,7 @@ VTuple<T> Add(const VTuple<T>& a, const std::tuple<Ts...>& b) {
   return VTuple<T>(std::move(items));
 }
 template <typename T, typename... Ts>
-VTuple<T> Add(const std::tuple<Ts...>& a, const VTuple<T>& b) {
+VTuple<T> VTupleAdd(const std::tuple<Ts...>& a, const VTuple<T>& b) {
   std::vector<typename VTuple<T>::Slot> items;
   std::apply(
       [&](const auto&... xs) { (items.push_back(static_cast<T>(xs)), ...); },
@@ -200,7 +200,7 @@ VTuple<T> Add(const std::tuple<Ts...>& a, const VTuple<T>& b) {
 }
 
 template <typename T>
-VTuple<T> Mul(const VTuple<T>& t, Idx n) {
+VTuple<T> VTupleMul(const VTuple<T>& t, Idx n) {
   std::vector<typename VTuple<T>::Slot> items;
   for (int64_t i = 0; i < n; ++i)
     items.insert(items.end(), t.vec().begin(), t.vec().end());
@@ -208,8 +208,8 @@ VTuple<T> Mul(const VTuple<T>& t, Idx n) {
 }
 
 template <typename T>
-VTuple<T> Mul(Idx n, const VTuple<T>& t) {
-  return Mul(t, n);
+VTuple<T> VTupleMul(Idx n, const VTuple<T>& t) {
+  return VTupleMul(t, n);
 }
 
 template <typename T>
@@ -253,9 +253,10 @@ std::optional<VTuple<T>> ToOptVTuple(
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 template <typename T>
-VTuple<T> Slice(const VTuple<T>& t, const std::optional<Int>& lo,
-                const std::optional<Int>& hi, const std::optional<Int>& step) {
-  return Slice(t, BoundOf(lo), BoundOf(hi), BoundOf(step));
+VTuple<T> VTupleSlice(const VTuple<T>& t, const std::optional<Int>& lo,
+                      const std::optional<Int>& hi,
+                      const std::optional<Int>& step) {
+  return VTupleSlice(t, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
 #endif
 

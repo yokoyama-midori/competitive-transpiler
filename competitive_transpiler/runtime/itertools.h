@@ -382,9 +382,9 @@ auto OpMul(const A& a, const B& b) -> decltype(a * b) {
 }
 template <typename T>
 List<T> OpMul(const List<T>& a, Idx n) {
-  return Mul(a, n);
+  return ListMul(a, n);
 }
-inline Str OpMul(const Str& a, Idx n) { return Mul(a, n); }
+inline Str OpMul(const Str& a, Idx n) { return StrMul(a, n); }
 template <typename A, typename B>
 double OpTrueDiv(const A& a, const B& b) {
   if constexpr (IsInt<A> && IsInt<B>) {

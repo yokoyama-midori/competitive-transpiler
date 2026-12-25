@@ -35,7 +35,7 @@ class Deque {
 };
 
 template <typename T>
-int64_t Len(const Deque<T>& d) {
+int64_t DequeLen(const Deque<T>& d) {
   return d.size();
 }
 
@@ -45,14 +45,14 @@ bool Truth(const Deque<T>& d) {
 }
 
 template <typename T>
-typename Deque<T>::Slot& At(const Deque<T>& d, Idx i) {
+typename Deque<T>::Slot& DequeAt(const Deque<T>& d, Idx i) {
   return d.vec()[static_cast<size_t>(
       NormalizeIndex(i, d.size(), "deque index out of range"))];
 }
 
 template <typename T>
-typename Deque<T>::Slot& AtStore(const Deque<T>& d, Idx i) {
-  return At(d, i);
+typename Deque<T>::Slot& DequeAtStore(const Deque<T>& d, Idx i) {
+  return DequeAt(d, i);
 }
 
 template <typename T, typename U>
@@ -175,7 +175,7 @@ bool operator!=(const Deque<T>& a, const Deque<T>& b) {
 }
 
 template <typename T, typename U>
-bool In(const U& x, const Deque<T>& d) {
+bool DequeIn(const U& x, const Deque<T>& d) {
   for (const auto& item : d.vec()) {
     if (item == x) return true;
   }

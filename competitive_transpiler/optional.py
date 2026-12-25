@@ -342,7 +342,7 @@ class OptGen:
     ) -> str | None:
         """Comparison involving Optional; None when the ordinary path (C++ operators) is fine."""
         from .classes import SYMBOLS
-        from .codegen import cpp_str
+        from .codegen import container_prefix, cpp_str
 
         a_opt, b_opt = isinstance(at, TOpt), isinstance(bt, TOpt)
         if isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
@@ -361,7 +361,7 @@ class OptGen:
                     "TypeError",
                     "argument of type 'NoneType' is not iterable",
                 )
-                code = f"rt::In({a}, {b})"
+                code = f"rt::{container_prefix(unopt(bt))}In({a}, {b})"
                 return code if isinstance(op, ast.In) else f"(!{code})"
             return None
         if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):

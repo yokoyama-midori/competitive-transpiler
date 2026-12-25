@@ -41,7 +41,7 @@ inline int64_t NormalizeIndex(int64_t i, int64_t n, const char* message) {
 // (The vector and its size are read once: reading them through the shared_ptr
 // twice costs more instructions in a hot loop.)
 template <typename T>
-typename List<T>::Slot& At(const List<T>& list, Idx i) {
+typename List<T>::Slot& ListAt(const List<T>& list, Idx i) {
   auto& v = list.vec();
   return v[static_cast<size_t>(NormalizeIndex(i, static_cast<int64_t>(v.size()),
                                               "list index out of range"))];
@@ -49,7 +49,7 @@ typename List<T>::Slot& At(const List<T>& list, Idx i) {
 
 // list[i] = value (only the error message differs for assignment)
 template <typename T>
-typename List<T>::Slot& AtStore(const List<T>& list, Idx i) {
+typename List<T>::Slot& ListAtStore(const List<T>& list, Idx i) {
   auto& v = list.vec();
   return v[static_cast<size_t>(
       NormalizeIndex(i, static_cast<int64_t>(v.size()),
@@ -57,7 +57,7 @@ typename List<T>::Slot& AtStore(const List<T>& list, Idx i) {
 }
 
 // str[i]
-inline Str At(const Str& s, Idx i) {
+inline Str StrAt(const Str& s, Idx i) {
   const int64_t n = static_cast<int64_t>(s.size());
   return Str(1, s[static_cast<size_t>(
                     NormalizeIndex(i, n, "string index out of range"))]);
@@ -65,7 +65,7 @@ inline Str At(const Str& s, Idx i) {
 
 // dict[key]
 template <typename K, typename V>
-V& At(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
+V& DictAt(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
   auto* entry = dict.Find(key);
   if (entry != nullptr) return entry->second;
   if (dict.Mode() == 1) return dict.Upsert(key, dict.Default());
@@ -82,11 +82,11 @@ V& At(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
 // to the equal integer key, and treats a non-integral one as a different key.
 template <typename K, typename V,
           typename = std::enable_if_t<std::is_integral_v<K>>>
-V& At(const Dict<K, V>& dict, double key) {
+V& DictAt(const Dict<K, V>& dict, double key) {
   const double lo = static_cast<double>(std::numeric_limits<K>::lowest());
   const double hi = static_cast<double>(std::numeric_limits<K>::max());
   if (std::isfinite(key) && std::floor(key) == key && key >= lo && key <= hi) {
-    return At(dict, static_cast<K>(key));
+    return DictAt(dict, static_cast<K>(key));
   }
   if (dict.Mode() == 2) {
     static V zero;
@@ -105,9 +105,9 @@ V& At(const Dict<K, V>& dict, double key) {
 // zero imaginary part can match, through its real part (1+0j matches 1).
 template <typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
-V& At(const Dict<K, V>& dict, Complex key) {
+V& DictAt(const Dict<K, V>& dict, Complex key) {
   K converted;
-  if (ComplexKey(key, converted)) return At(dict, converted);
+  if (ComplexKey(key, converted)) return DictAt(dict, converted);
   if (dict.Mode() == 2) {
     static V zero;
     zero = V();
@@ -159,8 +159,8 @@ inline SliceBounds SliceIndices(int64_t n, std::optional<int64_t> lo,
 }
 
 template <typename T>
-List<T> Slice(const List<T>& list, std::optional<int64_t> lo,
-              std::optional<int64_t> hi, std::optional<int64_t> step) {
+List<T> ListSlice(const List<T>& list, std::optional<int64_t> lo,
+                  std::optional<int64_t> hi, std::optional<int64_t> step) {
   const SliceBounds b = SliceIndices(list.size(), lo, hi, step);
   List<T> result;
   result.vec().reserve(static_cast<size_t>(b.length));
@@ -171,8 +171,8 @@ List<T> Slice(const List<T>& list, std::optional<int64_t> lo,
   return result;
 }
 
-inline Str Slice(const Str& s, std::optional<int64_t> lo,
-                 std::optional<int64_t> hi, std::optional<int64_t> step) {
+inline Str StrSlice(const Str& s, std::optional<int64_t> lo,
+                    std::optional<int64_t> hi, std::optional<int64_t> step) {
   const SliceBounds b =
       SliceIndices(static_cast<int64_t>(s.size()), lo, hi, step);
   Str result;
@@ -186,13 +186,15 @@ inline Str Slice(const Str& s, std::optional<int64_t> lo,
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 // --int-overflow=promote: when indices and slice ends are Int
 template <typename T>
-List<T> Slice(const List<T>& list, const std::optional<Int>& lo,
-              const std::optional<Int>& hi, const std::optional<Int>& step) {
-  return Slice(list, BoundOf(lo), BoundOf(hi), BoundOf(step));
+List<T> ListSlice(const List<T>& list, const std::optional<Int>& lo,
+                  const std::optional<Int>& hi,
+                  const std::optional<Int>& step) {
+  return ListSlice(list, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
-inline Str Slice(const Str& s, const std::optional<Int>& lo,
-                 const std::optional<Int>& hi, const std::optional<Int>& step) {
-  return Slice(s, BoundOf(lo), BoundOf(hi), BoundOf(step));
+inline Str StrSlice(const Str& s, const std::optional<Int>& lo,
+                    const std::optional<Int>& hi,
+                    const std::optional<Int>& step) {
+  return StrSlice(s, BoundOf(lo), BoundOf(hi), BoundOf(step));
 }
 #endif
 
@@ -200,11 +202,11 @@ inline Str Slice(const Str& s, const std::optional<Int>& lo,
 // Look up a dict with integer (big) keys using a float
 template <typename K, typename V,
           typename = std::enable_if_t<std::is_same_v<K, Int>>>
-V& At(const Dict<K, V>& dict, double key) {
+V& DictAt(const Dict<K, V>& dict, double key) {
   if (std::isfinite(key) && std::floor(key) == key &&
       key >= static_cast<double>(std::numeric_limits<int64_t>::min()) &&
       key <= static_cast<double>(std::numeric_limits<int64_t>::max())) {
-    return At(dict, Int(static_cast<int64_t>(key)));
+    return DictAt(dict, Int(static_cast<int64_t>(key)));
   }
   if (dict.Mode() == 2) {
     static V zero;
@@ -217,20 +219,19 @@ V& At(const Dict<K, V>& dict, double key) {
   RaiseKeyError(key);
 }
 
-// Look up a float-keyed dict with an integer (1 and 1.0 are the same key in
-// Python)
+// Python treats 1 and 1.0 as the same dictionary key.
 template <typename K, typename V,
           typename = std::enable_if_t<std::is_floating_point_v<K>>>
-V& At(const Dict<K, V>& dict, const Int& key) {
-  return At(dict, static_cast<K>(key));
+V& DictAt(const Dict<K, V>& dict, const Int& key) {
+  return DictAt(dict, static_cast<K>(key));
 }
 
 // Look up a complex-keyed dict with an integer
 template <typename V, typename Probe,
           typename = std::enable_if_t<std::is_same_v<std::decay_t<Probe>, Int>>>
-V& At(const Dict<Complex, V>& dict, const Probe& key) {
+V& DictAt(const Dict<Complex, V>& dict, const Probe& key) {
   Complex converted;
-  if (ComplexKey(key, converted)) return At(dict, converted);
+  if (ComplexKey(key, converted)) return DictAt(dict, converted);
   if (dict.Mode() == 2) {
     static V zero;
     zero = V();

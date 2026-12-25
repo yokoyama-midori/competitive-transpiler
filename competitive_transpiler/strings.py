@@ -855,7 +855,7 @@ class StrGen:
         return cpp_str(s)
 
     def str_format_code(self, e: ast.Call) -> str:
-        from .codegen import cpp_str
+        from .codegen import container_prefix, cpp_str
 
         plan = self.analysis.format_plans[id(e)]
         if plan.star_types is not None:
@@ -870,11 +870,15 @@ class StrGen:
                     parts.append(cpp_str(item[1]))
                 else:
                     _, i, conv, spec = item
-                    code = (
-                        f"std::get<{i}>({seq_name})"
-                        if plan.star_tuple
-                        else f"rt::At({seq_name}, {i})"
-                    )
+                    if plan.star_tuple:
+                        code = f"std::get<{i}>({seq_name})"
+                    else:
+                        prefix = (
+                            "List"
+                            if plan.star_list
+                            else container_prefix(self.type_of(plan.args[0]))
+                        )
+                        code = f"rt::{prefix}At({seq_name}, {i})"
                     parts.append(
                         self.format_piece(code, plan.star_types[i], conv, spec)
                     )

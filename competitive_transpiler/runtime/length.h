@@ -6,20 +6,20 @@
 namespace rt {
 
 template <typename T>
-int64_t Len(const List<T>& x) {
+int64_t ListLen(const List<T>& x) {
   return x.size();
 }
 template <typename K, typename V>
-int64_t Len(const Dict<K, V>& x) {
+int64_t DictLen(const Dict<K, V>& x) {
   return x.size();
 }
 template <typename T>
-int64_t Len(const Set<T>& x) {
+int64_t SetLen(const Set<T>& x) {
   return x.size();
 }
-inline int64_t Len(const Str& x) { return static_cast<int64_t>(x.size()); }
+inline int64_t StrLen(const Str& x) { return static_cast<int64_t>(x.size()); }
 template <typename... Ts>
-int64_t Len(const std::tuple<Ts...>&) {
+int64_t TupleLen(const std::tuple<Ts...>&) {
   return static_cast<int64_t>(sizeof...(Ts));
 }
 

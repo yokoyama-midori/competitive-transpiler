@@ -159,7 +159,7 @@ struct RangeFunc {
 
 inline bool Truth(const RangeFunc&) { return true; }
 
-inline Int Len(const Range& r) { return Int(r.n); }
+inline Int RangeLen(const Range& r) { return Int(r.n); }
 
 inline bool Truth(const Range& r) { return r.n != 0; }
 
@@ -187,7 +187,7 @@ inline List<Int> Reversed(const Range& r) {
   return result;
 }
 
-inline Int At(const Range& r, const Int& index) {
+inline Int RangeAt(const Range& r, const Int& index) {
   Int i = index;
   if (i < Int(0)) i += Int(r.n);
   if (i < Int(0) || i >= Int(r.n))

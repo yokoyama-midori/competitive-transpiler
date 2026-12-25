@@ -104,7 +104,9 @@ class JoinBuilder {
 
 inline bool Truth(const JoinBuilder& value) { return value.Truth(); }
 
-inline int64_t Len(const JoinBuilder& value) { return value.Length(); }
+inline int64_t JoinBuilderLen(const JoinBuilder& value) {
+  return value.Length();
+}
 
 inline Str Upper(Str s) {
   for (auto& c : s)

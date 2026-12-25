@@ -217,7 +217,7 @@ auto UnpackCursor(C cursor) {
 
 // `x in it`: consumes the iterator up to the first match (as in CPython).
 template <typename T, typename U>
-bool In(const U& x, const Iter<T>& it) {
+bool IterIn(const U& x, const Iter<T>& it) {
   while (it.HasNext()) {
     if (it.Next() == x) return true;
   }

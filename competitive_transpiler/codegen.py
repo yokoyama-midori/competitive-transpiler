@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable
 
 from .analysis import AnalysisResult, CallPlan, UserFunction
 from .ast_utils import is_main_guard
@@ -64,6 +65,7 @@ from .types import (
     TClass,
     TDeque,
     TDict,
+    TFrozenSet,
     TFunc,
     TIter,
     TList,
@@ -220,6 +222,31 @@ def cpp_str(s: str) -> str:
         else:
             out.append("\\%03o" % b)
     return f'rt::Str("{"".join(out)}", {len(data)})'
+
+
+_CONTAINER_PREFIXES = (
+    (TList, "List"),
+    (TDict, "Dict"),
+    (TTuple, "Tuple"),
+    (TVTuple, "VTuple"),
+    (TFrozenSet, "FrozenSet"),
+    (TSet, "Set"),
+    (TDeque, "Deque"),
+    (TRange, "Range"),
+    (TIter, "Iter"),
+)
+
+
+def container_prefix(t: Type) -> str:
+    """The runtime function prefix for a container type (List, Dict, Str, ...)."""
+    while isinstance(t, TOpt):
+        t = t.inner
+    if t in (STR, BYTES):
+        return "Str"  # bytes derives from std::string and shares the Str operations
+    for kind, prefix in _CONTAINER_PREFIXES:
+        if isinstance(t, kind):
+            return prefix
+    raise TypeError(f"{t} has no runtime container prefix")
 
 
 # Methods that store an argument value as-is (keeping Optional)
@@ -1315,7 +1342,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             mapper = (
                 "[](const auto& x) -> const auto& { return x; }"
                 if is_none(fn)
-                else self.callable_code(fn, 1, capture=capture)
+                else self.callable_code(
+                    fn,
+                    1,
+                    capture=capture,
+                    unary_arg=lambda: self.elem_of_source(sources[0]),
+                )
             )
         else:
             result = self.analysis.as_list_type(self.type_v(call))
@@ -1324,6 +1356,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 len(sources),
                 capture=capture,
                 ret_type=result.elem if result else None,
+                unary_arg=lambda: self.elem_of_source(sources[0]),
             )
         inputs = [self.pull_source(s) for s in sources]
 
@@ -1858,7 +1891,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         elif isinstance(base_type, TDict):
             self.em.emit(f"rt::SetItem({base}, {index}, {value});")
         else:
-            self.em.emit(f"rt::AtStore({base}, {index}) = {value};")
+            self.em.emit(
+                f"rt::{container_prefix(base_type)}AtStore({base}, {index}) = {value};"
+            )
 
     def repeated_int_list_reads(
         self, target: ast.Subscript, value: ast.expr
@@ -1940,7 +1975,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             load = (
                 f"rt::MemoryViewAt({b}, {i})"
                 if bt == MEMORYVIEW
-                else f"rt::At({b}, {i})"
+                else f"rt::{container_prefix(bt)}At({b}, {i})"
             )
             reads = (
                 self.repeated_int_list_reads(t, s.value)
@@ -2315,7 +2350,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 ):
                     value = f"rt::ConvertList<{self.ct(et.elem, node, ': list element type')}>({value})"  # convert list[str] to elements of list[Optional[str]] (element-wise on the new list)
                 self.em.emit(
-                    f"rt::AtStore({self.cg(target.value)}, {self.index_code(target.slice, bt)}) = {value};"
+                    f"rt::{container_prefix(bt)}AtStore({self.cg(target.value)}, {self.index_code(target.slice, bt)}) = {value};"
                 )
             else:
                 self.em.emit(f"{self.cg(target)} = {value};")
@@ -2451,7 +2486,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 for i, el in enumerate(target.elts):
                     if i < k:
                         self.assign_value(
-                            el, f"rt::At({tmp}, {i})", et, node, raw=True
+                            el,
+                            f"rt::{container_prefix(vt)}At({tmp}, {i})",
+                            et,
+                            node,
+                            raw=True,
                         )
                     elif i == k:
                         assert isinstance(el, ast.Starred)
@@ -2464,7 +2503,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         )
                     else:
                         self.assign_value(
-                            el, f"rt::At({tmp}, {-(n - i)})", et, node, raw=True
+                            el,
+                            f"rt::{container_prefix(vt)}At({tmp}, {-(n - i)})",
+                            et,
+                            node,
+                            raw=True,
                         )
                 return
             if isinstance(vt, (TList, TVTuple)):
@@ -2477,7 +2520,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else:
                     et = vt.elem if isinstance(vt, (TList, TVTuple)) else BOTTOM
                     self.assign_value(
-                        el, f"rt::At({tmp}, {k})", et, node, raw=True
+                        el,
+                        f"rt::{container_prefix(vt)}At({tmp}, {k})",
+                        et,
+                        node,
+                        raw=True,
                     )
         else:
             raise CompileError(
@@ -2704,7 +2751,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 continue
             bt = self.type_of(t.value)
             self.em.emit(
-                f"rt::DelItem({self.cg(t.value)}, {self.index_code(t.slice, bt)});"
+                f"rt::{container_prefix(bt)}DelItem({self.cg(t.value)}, {self.index_code(t.slice, bt)});"
             )
 
     # ------------------------------------------------------------ for loops
@@ -2925,6 +2972,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and it.func.id == "zip"
         ):
             names = []
+            prefixes = []
             em.emit("{")
             em.level += 1
             for index, a in enumerate(it.args):
@@ -2941,13 +2989,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     and self.representation.keeps_binding(a, later)
                     else "auto"
                 )
-                em.emit(f"{bind} {n} = {self.iter_source(a, iter_scope)};")
+                code, prefix = self.iter_source(a, iter_scope)
+                em.emit(f"{bind} {n} = {code};")
+                prefixes.append(prefix)
             k = self.new_tmp("k")
-            lens = ", ".join(f"rt::Len({n})" for n in names)
+            lens = ", ".join(
+                f"rt::{p}Len({n})" for n, p in zip(names, prefixes)
+            )
             em.emit(f"int64_t {k}_n = rt::Min({lens});")
             em.emit(f"for (int64_t {k} = 0; {k} < {k}_n; ++{k}) {{")
             em.level += 1
-            elems = ", ".join(f"rt::At({n}, {k})" for n in names)
+            elems = ", ".join(
+                f"rt::{p}At({n}, {k})" for n, p in zip(names, prefixes)
+            )
             vt = self.zip_elem_type(it)
             self.assign_loop_var(target, f"std::make_tuple({elems})", vt, it)
             body_cb()
@@ -2998,7 +3052,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and self.representation.keeps_binding(src, later)
             else "auto"
         )
-        em.emit(f"{bind} {n} = {self.iter_source(src, iter_scope)};")
+        code, src_prefix = self.iter_source(src, iter_scope)
+        em.emit(f"{bind} {n} = {code};")
         start_name = None
         if enum_start is not None:
             start_name = self.new_tmp("start")
@@ -3010,20 +3065,25 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             )
             em.emit(f"rt::Int {start_name} = {start};")
         k = self.new_tmp("k")
-        em.emit(f"for (int64_t {k} = 0; {k} < rt::Len({n}); ++{k}) {{")
+        em.emit(
+            f"for (int64_t {k} = 0; {k} < rt::{src_prefix}Len({n}); ++{k}) {{"
+        )
         em.level += 1
         if src is not it:
             first = f"rt::IAdd(rt::Int({k}), {start_name})" if start_name else k
             vt = TTuple((INT, self.elem_of_source(src)))
             self.assign_loop_var(
                 target,
-                f"std::make_tuple((rt::Int)({first}), rt::At({n}, {k}))",
+                f"std::make_tuple((rt::Int)({first}), rt::{src_prefix}At({n}, {k}))",
                 vt,
                 it,
             )
         else:
             self.assign_loop_var(
-                target, f"rt::At({n}, {k})", self.elem_of_source(src), it
+                target,
+                f"rt::{src_prefix}At({n}, {k})",
+                self.elem_of_source(src),
+                it,
             )
         body_cb()
         em.level -= 1
@@ -3031,7 +3091,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         em.level -= 1
         em.emit("}")
 
-    def iter_source(self, a: ast.expr, scope: Scope) -> str:
+    def iter_source(self, a: ast.expr, scope: Scope) -> tuple[str, str]:
+        """Code for an iterable value and the runtime container prefix of its type."""
         saved = self.scope
         self.scope = scope
         try:
@@ -3044,19 +3105,26 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 ta = unopt(ta)
             # Iterate set and dict over a list snapshot so mutation during iteration is safe
             if isinstance(ta, TClass):
-                return self.class_iter_code(code, ta)
+                return self.class_iter_code(code, ta), "List"
             if ta == BYTES:
-                return f"rt::BytesToList({code})"  # iterating bytes yields int
+                return (
+                    f"rt::BytesToList({code})",
+                    "List",
+                )  # iterating bytes yields int
             if isinstance(ta, TUnion):
-                return f"rt::UnionToList<{self.ct(self.analysis.as_list_type(ta).elem, a)}>({code})"  # type: ignore[union-attr]
+                elem = self.ct(self.elem_of_source(a), a)
+                return f"rt::UnionToList<{elem}>({code})", "List"
             if isinstance(ta, TTuple):
-                return self.as_list_code(code, ta)
+                return self.as_list_code(code, ta), "List"
             if (
                 isinstance(ta, (TSet, TDict, TDeque, TVTuple, TIter))
                 or ta in LIBS.iterables
             ):
-                return f"rt::AsList({code})"  # iterable library types such as files become a list of remaining lines
-            return code
+                return (
+                    f"rt::AsList({code})",
+                    "List",
+                )  # iterable library types such as files become a list of remaining lines
+            return code, container_prefix(ta)
         finally:
             self.scope = saved
 
@@ -3950,7 +4018,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if lt == BYTES:
                 return f"rt::Bytes({left} + {right})"
             if isinstance(lt, (TList, TTuple, TVTuple)):
-                return f"rt::Add({left}, {right})"
+                kind = rt if isinstance(rt, TVTuple) else lt
+                return f"rt::{container_prefix(kind)}Add({left}, {right})"
             if lt == STR:
                 return f"({left} + {right})"
             if both_int:
@@ -3976,14 +4045,20 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         TVTuple(elem),
                     )
             if BYTES in (lt, rt):
-                return f"rt::Bytes(rt::Mul({self.as_int(left, lt)}, {self.as_int(right, rt)}))"
+                return f"rt::Bytes(rt::StrMul({self.as_int(left, lt)}, {self.as_int(right, rt)}))"
             if (
                 lt == STR
                 or rt == STR
                 or isinstance(lt, (TList, TVTuple))
                 or isinstance(rt, (TList, TVTuple))
             ):
-                return f"rt::Mul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
+                if lt == STR or rt == STR:
+                    prefix = "Str"
+                elif isinstance(lt, TVTuple) or isinstance(rt, TVTuple):
+                    prefix = "VTuple"
+                else:
+                    prefix = "List"
+                return f"rt::{prefix}Mul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             if both_int:
                 return f"rt::IMul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} * {self.mixed_num(right, rt, lt)})"
@@ -4235,9 +4310,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     has = f"rt::ComplexIn({a}, {b})"
                     return has if isinstance(op, ast.In) else f"(!{has})"
             if isinstance(op, ast.In):
-                return f"rt::In({a}, {b})"
+                return f"rt::{container_prefix(bt)}In({a}, {b})"
             if isinstance(op, ast.NotIn):
-                return f"(!rt::In({a}, {b}))"
+                return f"(!rt::{container_prefix(bt)}In({a}, {b}))"
             if isinstance(op, (ast.Eq, ast.NotEq)):
                 if isinstance(unopt(at), TRange) or isinstance(
                     unopt(bt), TRange
@@ -4813,7 +4888,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered(
                 [e.value, sl],
                 [base, self.index_code(sl, bt)],
-                lambda c: f"rt::At({c[0]}, {c[1]})",
+                lambda c: f"rt::{container_prefix(bt)}At({c[0]}, {c[1]})",
             )
         if isinstance(bt, TClass) and (
             isinstance(sl, ast.Slice) or self.type_v(sl) == LIBS.slice_type()
@@ -4886,13 +4961,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                             else "std::optional<rt::Int>()"
                             for part in parts
                         ]
-                        return f"rt::Slice({values[0]}, {', '.join(bounds)})"
+                        return (
+                            f"rt::VTupleSlice({values[0]}, {', '.join(bounds)})"
+                        )
 
                     return self.ordered(exprs, codes, build_tuple_slice)
 
                 def build_tuple_slice_obj(values):
                     obj = self.new_tmp("sl")
-                    return f"([&]() {{ const auto {obj} = {values[1]}; return rt::Slice({values[0]}, {obj}.start, {obj}.stop, {obj}.step); }})()"
+                    return f"([&]() {{ const auto {obj} = {values[1]}; return rt::VTupleSlice({values[0]}, {obj}.start, {obj}.stop, {obj}.step); }})()"
 
                 return self.ordered(
                     [e.value, sl], [base, self.cg(sl)], build_tuple_slice_obj
@@ -4902,10 +4979,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and self.type_v(sl) == LIBS.slice_type()
         ):  # a[slice(1, 3)]
             s = self.new_tmp("sl")
-            code = f"([&]() {{ const auto {s} = {self.cg(sl)}; return rt::Slice({base}, {s}.start, {s}.stop, {s}.step); }})()"
+            code = f"([&]() {{ const auto {s} = {self.cg(sl)}; return rt::{container_prefix(bt)}Slice({base}, {s}.start, {s}.stop, {s}.step); }})()"
             return f"rt::Bytes({code})" if bt == BYTES else code
         if isinstance(sl, ast.Slice):
-            code = f"rt::Slice({base}, {self.opt(sl.lower)}, {self.opt(sl.upper)}, {self.opt(sl.step)})"
+            code = f"rt::{container_prefix(bt)}Slice({base}, {self.opt(sl.lower)}, {self.opt(sl.upper)}, {self.opt(sl.step)})"
             return f"rt::Bytes({code})" if bt == BYTES else code
         if bt == BYTES:
             return self.ordered(
@@ -4953,7 +5030,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return self.ordered(
             [e.value, sl],
             [base, self.index_code(sl, bt)],
-            lambda c: f"rt::At({c[0]}, {c[1]})",
+            lambda c: f"rt::{container_prefix(bt)}At({c[0]}, {c[1]})",
         )
 
     # ------------------------------------------------------------ calls
@@ -5455,7 +5532,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 f'rt::Fatal("TypeError", "{e.id}() called with wrong number of arguments"); }})'
             )
         capture = "=" if getattr(e, "_py_escape", False) else "&"
-        return f"{ctype(ft)}({self.callable_code(e, len(params), capture=capture, ret_type=ret)})"
+        return f"{ctype(ft)}({self.callable_code(e, len(params), capture=capture, ret_type=ret, unary_arg=lambda: params[0])})"
 
     def cg_Lambda(self, e: ast.Lambda, expected) -> str:
         return self.func_value_code(e, expected)
@@ -5575,7 +5652,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 and init.value is None
             ):
                 init = None
-            acc = self.ct(self.type_of(e).elem, e, ": accumulate")  # type: ignore[attr-defined]
+            acc_t = self.type_of(e).elem  # type: ignore[attr-defined]
+            acc = self.ct(acc_t, e, ": accumulate")
             tail = f", {self.cg(init)}" if init is not None else ""
             if func is None:
                 return f"rt::AccumulateAdd<{acc}>({src(a[0])}{tail})"
@@ -5586,7 +5664,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 isinstance(key, ast.Constant) and key.value is None
             ):
                 return f"rt::GroupBy({src(a[0])})"
-            return f"rt::GroupByKey({src(a[0])}, {self.callable_code(key, 1)})"
+            return f"rt::GroupByKey({src(a[0])}, {self.callable_code(key, 1, unary_arg=lambda: self.elem_of_source(a[0]))})"
         if name in ("chain", "merge"):
             t = self.type_of(e).elem  # type: ignore[attr-defined]
             fn = "Chain" if name == "chain" else "Merge"
@@ -5758,7 +5836,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         "complex": "rt::MakeComplex(v_)",
         "str": "rt::Str(rt::ToStr(v_))",
         "bool": "rt::Truth(v_)",
-        "len": "rt::Len(v_)",
         **{
             name: op.emit(op.callback_argument)
             for name, op in UNARY_CONVERSIONS.items()
@@ -5780,6 +5857,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         nargs: int,
         capture: str = "&",
         ret_type: Type | None = None,
+        unary_arg: Callable[[], Type] | None = None,
     ) -> str:
         """A C++ expression that can call function f (lambda, builtin, or def)."""
         f = self.analysis.eta_nodes.get(
@@ -5893,6 +5971,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "cannot determine the return type when a tuple is used as a function value",
                 f.lineno,
             )
+        if f.id == "len" and self.analysis.func_of(f.id, self.scope) is None:
+            if nargs != 1 or unary_arg is None:
+                raise CompileError(
+                    "cannot determine the argument type of len used as a function value",
+                    f.lineno,
+                )
+            return f"[](const auto& v_) {{ return rt::{container_prefix(unary_arg())}Len(v_); }}"
         fi = self.analysis.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -5933,14 +6018,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """Turn d.get, operator.add, or operator.itemgetter(1) into a callable C++ expression."""
         if isinstance(f, ast.Call):  # operator.itemgetter(i)
             t = self.analysis.fn_arg_types.get(id(f))
+            assert t is not None
             idx = self.cg(f.args[0])
             if isinstance(t, TTuple):
                 k = self.analysis.const_index(f.args[0])
                 assert k is not None
                 return f"[](const auto& x_) {{ return std::get<{k % len(t.elems)}>(x_); }}"
             if isinstance(t, TDict):
-                return f"[=](const auto& x_) {{ return rt::At(x_, {idx}); }}"
-            return f"[=](const auto& x_) {{ return rt::At(x_, {self.as_int(idx, self.type_of(f.args[0]))}); }}"
+                return (
+                    f"[=](const auto& x_) {{ return rt::DictAt(x_, {idx}); }}"
+                )
+            return f"[=](const auto& x_) {{ return rt::{container_prefix(t)}At(x_, {self.as_int(idx, self.type_of(f.args[0]))}); }}"
         path = self.analysis.native_path(f, self.scope)
         if path in self.OP_FUNCS:
             return f"[](const auto& a_, const auto& b_) {{ return rt::{self.OP_FUNCS[path]}(a_, b_); }}"
@@ -5989,7 +6077,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         bt = self.type_of(f.value)
         if f.attr == "get" and isinstance(bt, TDict):
             return f"[&](const auto& k_) {{ return rt::Get({base}, k_, {self.ct(bt.val, f, ': dict value')}()); }}"
-        return f"[&](const auto& k_) {{ return rt::At({base}, k_); }}"
+        return f"[&](const auto& k_) {{ return rt::{container_prefix(bt)}At({base}, k_); }}"
 
     def cg_collection(
         self, path: str, e: ast.Call, expected: Type | None
@@ -6515,7 +6603,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     self.analysis.dunder(self.type_v(a[0]), "__len__"),
                     [self.obj_code(a[0], "__len__")],
                 )
-            return f"rt::Len({cgv(a[0])})"
+            v = (
+                self.analysis.var_of(r, self.scope)
+                if isinstance(r, ast.Name)
+                else None
+            )
+            if v is not None and id(v) in self.join_plans.variables:
+                return f"rt::JoinBuilderLen({cgv(a[0])})"
+            return f"rt::{container_prefix(self.type_v(a[0]))}Len({cgv(a[0])})"
         if name == "abs":
             if ("abs", self.type_v(a[0])) in LIBS.unaries:
                 return LIBS.emit_unary("abs", cgv(a[0]), self.type_v(a[0]))
@@ -6579,7 +6674,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::{name.capitalize()}Default<{et}>({src}, ({et})({cgv(e.keywords[0].value)}))"
             if e.keywords:
                 src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
-                return f"rt::{name.capitalize()}By({src}, {self.callable_code(e.keywords[0].value, 1)})"
+                return f"rt::{name.capitalize()}By({src}, {self.callable_code(e.keywords[0].value, 1, unary_arg=lambda: self.elem_of_source(a[0]))})"
             if len(a) == 2:
                 t = unopt(self.type_of(e))
                 if isinstance(t, TUnion):
@@ -6634,7 +6729,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if key is not None and not (
                 isinstance(key, ast.Constant) and key.value is None
             ):
-                return f"rt::SortedBy({code}, {self.callable_code(key, 1)}, {self.kw(e, 'reverse', 'false')})"
+                return f"rt::SortedBy({code}, {self.callable_code(key, 1, unary_arg=lambda: self.elem_of_source(src))}, {self.kw(e, 'reverse', 'false')})"
             return f"rt::Sorted({code}, {self.kw(e, 'reverse', 'false')})"
         if name == "reversed":
             if isinstance(unopt(self.type_v(a[0])), TRange):
@@ -7076,7 +7171,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if key is not None and not (
                     isinstance(key, ast.Constant) and key.value is None
                 ):
-                    return f"rt::SortBy({recv}, {self.callable_code(key, 1)}, {kwmap.get('reverse', 'false')})"
+                    return f"rt::SortBy({recv}, {self.callable_code(key, 1, unary_arg=lambda: rt.elem)}, {kwmap.get('reverse', 'false')})"
                 return f"rt::Sort({recv}, {kwmap.get('reverse', 'false')})"
             if n == "reverse":
                 return f"rt::Reverse({recv})"

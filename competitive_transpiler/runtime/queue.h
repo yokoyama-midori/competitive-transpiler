@@ -30,7 +30,13 @@ class BasicQueue {
     impl_->maxsize = maxsize;
   }
 
-  int64_t Qsize() const { return Len(impl_->items); }
+  int64_t Qsize() const {
+    if constexpr (Kind == 2) {
+      return ListLen(impl_->items);
+    } else {
+      return DequeLen(impl_->items);
+    }
+  }
   bool Empty() const { return Qsize() == 0; }
   bool Full() const { return impl_->maxsize > 0 && Qsize() >= impl_->maxsize; }
   int64_t Maxsize() const { return impl_->maxsize; }

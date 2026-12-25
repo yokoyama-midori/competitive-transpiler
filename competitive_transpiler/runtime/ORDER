@@ -13,11 +13,11 @@ to_str
 io optional triggers=AsList,Truth
 input optional
 spread optional
-index_slice optional triggers=At,AtStore,Slice
+index_slice optional
 comparison
-length optional triggers=Len
-concat optional triggers=Add,Mul
-membership optional triggers=In
+length optional
+concat optional
+membership optional
 tuplecmp optional
 iter_helpers
 list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse,Reversed
@@ -37,7 +37,7 @@ str_methods optional triggers=Find,Count
 win_fiber optional
 iterators optional
 generator optional
-iter_ops optional triggers=ZipIter,EnumerateIter,YieldFromIter,YieldFromList,IterUntil,MapIter,MapInput,MapIterN,UnpackMap,FilterIter,FilterTruthyIter,In,JoinIter
+iter_ops optional triggers=ZipIter,EnumerateIter,YieldFromIter,YieldFromList,IterUntil,MapIter,MapInput,MapIterN,UnpackMap,FilterIter,FilterTruthyIter,JoinIter
 range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue,SliceRange,RangeLen,RangeNext,RangeContinues,CheckRangeStep
 copy optional
 vtuple optional triggers=VTuple

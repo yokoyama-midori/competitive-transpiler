@@ -238,24 +238,25 @@ bool operator>=(const FrozenSet<T>& a, const FrozenSet<T>& b) {
 }
 
 template <typename T>
-int64_t Len(const FrozenSet<T>& value) {
+int64_t FrozenSetLen(const FrozenSet<T>& value) {
   return value.size();
 }
 
 template <typename T>
-bool In(const typename Identity<T>::Type& value, const FrozenSet<T>& set) {
+bool FrozenSetIn(const typename Identity<T>::Type& value,
+                 const FrozenSet<T>& set) {
   return set.Contains(value);
 }
 
 template <typename T, typename = std::enable_if_t<IsInt<T>>>
-bool In(double value, const FrozenSet<T>& set) {
+bool FrozenSetIn(double value, const FrozenSet<T>& set) {
   T converted;
   return IntegralFloatKey(value, converted) && set.Contains(converted);
 }
 
 template <typename T,
           typename = std::enable_if_t<IsInt<T> || std::is_floating_point_v<T>>>
-bool In(Complex value, const FrozenSet<T>& set) {
+bool FrozenSetIn(Complex value, const FrozenSet<T>& set) {
   T converted;
   return ComplexKey(value, converted) && set.Contains(converted);
 }
