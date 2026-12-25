@@ -296,7 +296,10 @@ def repr_files(t: Type | None) -> set[str]:
         if id(value) in seen:
             return
         seen.add(id(value))
-        if value == COMPLEX:
+        # Empty iterables can leave a type unresolved until C++ deduction.
+        if value == BOTTOM:
+            out.update(_REPR_FILES)
+        elif value == COMPLEX:
             out.add("repr_complex")
         elif isinstance(value, TOpt):
             walk(value.inner)
