@@ -24,8 +24,8 @@ on:
         description: "Areas to run (space-separated, e.g. arith lists; empty means all areas)"
         required: false
         default: ""
-      compact_size:
-        description: Measure compact output sizes in parallel
+      size:
+        description: Measure regular and compact sizes for wrap and promote in parallel
         type: boolean
         default: false
 
@@ -37,9 +37,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  compact-size:
-    if: inputs.compact_size
-    uses: ./.github/workflows/compact-size.yml
+  size:
+    if: inputs.size
+    uses: ./.github/workflows/size.yml
 
   plan:
     runs-on: ubuntu-24.04

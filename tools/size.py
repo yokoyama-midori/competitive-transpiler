@@ -1,6 +1,6 @@
-"""Measure compact C++ source sizes without building or running the solutions.
+"""Measure regular and compact C++ sizes without building or running solutions.
 
-    uv run python tools/compact_size.py aplusb lca --baseline-root ../baseline
+    uv run python tools/size.py aplusb lca --baseline-root ../baseline
 
 Both transpilers read the current checkout's solutions. Omit names for all.
 """
@@ -22,10 +22,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOLUTIONS = ROOT / "tests/librarychecker/solutions"
 MODES = ("wrap", "promote")
+VARIANTS = {
+    mode + ("_compact" if compact else ""): (mode, compact)
+    for mode in MODES
+    for compact in (False, True)
+}
 LIMIT = 64 * 1024
 
 
-def measure(root: Path, source: Path, mode: str, passes: bool = False) -> dict:
+def measure(
+    root: Path, source: Path, variant: str, passes: bool = False
+) -> dict:
+    mode, compact = VARIANTS[variant]
     # Use a fresh interpreter in the selected checkout, not an installed package.
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "output.cpp"
@@ -36,7 +44,6 @@ def measure(root: Path, source: Path, mode: str, passes: bool = False) -> dict:
             "-m",
             "competitive_transpiler",
             str(source),
-            "--compact",
             "--int-overflow",
             mode,
             "--bounds-check",
@@ -44,6 +51,8 @@ def measure(root: Path, source: Path, mode: str, passes: bool = False) -> dict:
             "-o",
             str(output),
         ]
+        if compact:
+            command.append("--compact")
         start = time.perf_counter()
         try:
             proc = subprocess.run(
@@ -59,7 +68,7 @@ def measure(root: Path, source: Path, mode: str, passes: bool = False) -> dict:
                 "cli_ms": elapsed,
             }
         record = {"bytes": output.stat().st_size, "cli_ms": elapsed}
-        if passes:
+        if compact and passes:
             command = [
                 sys.executable,
                 "-E",
@@ -98,9 +107,9 @@ def summarize(results: list[dict]) -> dict:
 
 def report(data: dict) -> str:
     lines = [
-        "# Compact size (bytes)",
+        "# Size (bytes)",
         "",
-        "64 KiB = 65,536 bytes. Size only; no compilation or correctness checks.",
+        "64 KiB = 65,536 bytes. Bounds checks off. No compilation or correctness checks.",
         "",
     ]
     labels = sorted(data["revisions"], key=lambda label: label != "current")
@@ -109,28 +118,55 @@ def report(data: dict) -> str:
         lines.append(f"- {label}: `{revision}`")
     lines += [
         "",
-        "| Mode | Revision | Within limit | Over | Failed | Median | P90 | Max | Total excess |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| Mode | Compact | Revision | Within limit | Over | Failed | Median | P90 | Max | Total excess |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for mode in MODES:
+    for variant, (mode, compact) in VARIANTS.items():
         for label in labels:
-            s = data["summary"][mode][label]
+            s = data["summary"][variant][label]
             stats = " | ".join(
                 str(s[k]) if s[k] is not None else "—"
                 for k in ("over", "failed", "median", "p90", "max", "excess")
             )
             lines.append(
-                f"| {mode} | {label} | {s['fits']}/{s['total']} "
+                f"| {mode} | {'yes' if compact else 'no'} | {label} | {s['fits']}/{s['total']} "
                 f"({s['fits'] / s['total']:.1%}) | {stats} |"
             )
+    lines += [
+        "",
+        "| Mode | Revision | Fit without compact | Newly fit with compact |",
+        "|---|---|---:|---:|",
+    ]
     for mode in MODES:
-        rows = data["results"][mode]
-        lines += ["", f"## {mode}", ""]
+        for label in labels:
+            regular = data["summary"][mode][label]["fits"]
+            gained = data["summary"][mode + "_compact"][label]["newly_fit"]
+            lines.append(f"| {mode} | {label} | {regular} | {gained} |")
+    results = data["results"]
+    lines += [
+        "",
+        "<details><summary>Per solution (current bytes)</summary>",
+        "",
+        "| Problem | wrap | wrap compact | promote | promote compact |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for name in data["sources_sha256"]:
+        sizes = [
+            str(results[v][name]["current"].get("bytes", "FAIL"))
+            for v in VARIANTS
+        ]
+        lines.append(f"| `{name}` | " + " | ".join(sizes) + " |")
+    lines += ["", "</details>", ""]
+    for variant in VARIANTS:
+        rows = results[variant]
         passes = [
             row["current"]["passes"]
             for row in rows.values()
             if "passes" in row["current"]
         ]
+        if not passes and "baseline" not in labels:
+            continue
+        lines += ["", f"## {variant.replace('_', ' ')}", ""]
         if passes:
             mined = sum(p["macro_mining"] for p in passes)
             lines += [f"Macro mining ran on {mined}/{len(passes)} outputs.", ""]
@@ -157,57 +193,59 @@ def report(data: dict) -> str:
                 )
                 previous = key
             lines.append("")
-        if "baseline" in data["revisions"]:
-            paired = [row for row in rows.values() if "delta" in row]
-            entered = sum(
-                row["current"]["bytes"] <= LIMIT < row["baseline"]["bytes"]
-                for row in paired
-            )
-            left = sum(
-                row["baseline"]["bytes"] <= LIMIT < row["current"]["bytes"]
-                for row in paired
-            )
-            lines += [
-                f"Paired: {len(paired)}/{len(rows)}. Newly within limit: {entered}. "
-                f"Newly over limit: {left}. Δ = current − baseline.",
-                "",
-            ]
-            changes = sorted(
-                (row["delta"], name)
-                for name, row in rows.items()
-                if "delta" in row
-            )
-            for title, sign, entries in [
-                ("Largest reductions", -1, changes),
-                ("Largest increases", 1, changes[::-1]),
-            ]:
-                examples = [
-                    f"`{name}` ({delta:+})"
-                    for delta, name in entries[:5]
-                    if sign * delta > 0
-                ]
-                if examples:
-                    lines += [f"{title}: {', '.join(examples)}", ""]
-        lines += [
-            "<details><summary>Per solution (bytes)</summary>",
-            "",
-            "| Problem | Current | Baseline | Δ | Current excess |",
-            "|---|---:|---:|---:|---:|",
-        ]
-        for name, row in rows.items():
-            size = row["current"].get("bytes")
-            excess = max(0, size - LIMIT) if size is not None else "—"
-            baseline = (
-                row["baseline"].get("bytes", "FAIL")
-                if "baseline" in row
-                else "—"
-            )
-            delta = f"{row['delta']:+}" if "delta" in row else "—"
-            lines.append(
-                f"| `{name}` | {size or 'FAIL'} | {baseline} | {delta} | {excess} |"
-            )
-        lines += ["", "</details>", ""]
+        if "baseline" in labels:
+            lines.extend(baseline_report(rows))
     return "\n".join(lines)
+
+
+def baseline_report(rows: dict) -> list[str]:
+    lines = []
+    paired = [row for row in rows.values() if "delta" in row]
+    entered = sum(
+        row["current"]["bytes"] <= LIMIT < row["baseline"]["bytes"]
+        for row in paired
+    )
+    left = sum(
+        row["baseline"]["bytes"] <= LIMIT < row["current"]["bytes"]
+        for row in paired
+    )
+    lines += [
+        f"Paired: {len(paired)}/{len(rows)}. Newly within limit: {entered}. "
+        f"Newly over limit: {left}. Δ = current − baseline.",
+        "",
+    ]
+    changes = sorted(
+        (row["delta"], name) for name, row in rows.items() if "delta" in row
+    )
+    for title, sign, entries in [
+        ("Largest reductions", -1, changes),
+        ("Largest increases", 1, changes[::-1]),
+    ]:
+        examples = [
+            f"`{name}` ({delta:+})"
+            for delta, name in entries[:5]
+            if sign * delta > 0
+        ]
+        if examples:
+            lines += [f"{title}: {', '.join(examples)}", ""]
+    lines += [
+        "<details><summary>Per solution (bytes)</summary>",
+        "",
+        "| Problem | Current | Baseline | Δ | Current excess |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for name, row in rows.items():
+        size = row["current"].get("bytes")
+        excess = max(0, size - LIMIT) if size is not None else "—"
+        baseline = (
+            row["baseline"].get("bytes", "FAIL") if "baseline" in row else "—"
+        )
+        delta = f"{row['delta']:+}" if "delta" in row else "—"
+        lines.append(
+            f"| `{name}` | {size or 'FAIL'} | {baseline} | {delta} | {excess} |"
+        )
+    lines += ["", "</details>", ""]
+    return lines
 
 
 def main() -> int:
@@ -219,11 +257,9 @@ def main() -> int:
     parser.add_argument(
         "--passes",
         action="store_true",
-        help="Also measure intermediate current outputs",
+        help="Also measure intermediate compact outputs for the current revision",
     )
-    parser.add_argument(
-        "--output", type=Path, default=ROOT / "build/compact-size"
-    )
+    parser.add_argument("--output", type=Path, default=ROOT / "build/size")
     parser.add_argument(
         "-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8)
     )
@@ -240,10 +276,13 @@ def main() -> int:
     for root in roots.values():
         if not (root / "competitive_transpiler/__main__.py").is_file():
             parser.error(f"No transpiler under {root}")
-    results = {mode: {name: {} for name in names} for mode in MODES}
+    results = {variant: {name: {} for name in names} for variant in VARIANTS}
     data = {
         "limit_bytes": LIMIT,
-        "compact": True,
+        "variants": {
+            v: {"int_overflow": mode, "compact": compact}
+            for v, (mode, compact) in VARIANTS.items()
+        },
         "bounds_check": "off",
         "python": platform.python_version(),
         "platform": platform.platform(),
@@ -266,22 +305,22 @@ def main() -> int:
                 measure,
                 root,
                 available[name],
-                mode,
+                variant,
                 args.passes and label == "current",
-            ): (mode, name, label)
+            ): (variant, name, label)
             for name in names
-            for mode in MODES
+            for variant in VARIANTS
             for label, root in roots.items()
         }
         for index, task in enumerate(as_completed(tasks), 1):
-            mode, name, label = tasks[task]
-            record = results[mode][name][label] = task.result()
+            variant, name, label = tasks[task]
+            record = results[variant][name][label] = task.result()
             if "error" in record:
-                print(mode, name, label, record["error"], file=sys.stderr)
+                print(variant, name, label, record["error"], file=sys.stderr)
             if index % 20 == 0 or index == len(tasks):
                 print(f"{index}/{len(tasks)} conversions", flush=True)
     summaries = {}
-    for mode, rows in results.items():
+    for variant, rows in results.items():
         for row in rows.values():
             if "baseline" in row and all(
                 "bytes" in row[label] for label in roots
@@ -289,10 +328,21 @@ def main() -> int:
                 row["delta"] = (
                     row["current"]["bytes"] - row["baseline"]["bytes"]
                 )
-        summaries[mode] = {
+        summaries[variant] = {
             label: summarize([row[label] for row in rows.values()])
             for label in roots
         }
+    for mode in MODES:
+        compact = mode + "_compact"
+        for label in roots:
+            summaries[compact][label]["newly_fit"] = sum(
+                results[compact][name][label]["bytes"]
+                <= LIMIT
+                < results[mode][name][label]["bytes"]
+                for name in names
+                if "bytes" in results[mode][name][label]
+                and "bytes" in results[compact][name][label]
+            )
     data["summary"] = summaries
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "results.json").write_text(
@@ -304,7 +354,8 @@ def main() -> int:
     # A single source may legitimately require the safe fallback. A whole
     # suite bypassing macro mining signals a regression in the shared runtime.
     if args.passes and not args.problems:
-        for mode, rows in results.items():
+        for mode in MODES:
+            rows = results[mode + "_compact"]
             if not any(
                 r["current"].get("passes", {}).get("macro_mining")
                 for r in rows.values()

@@ -1,4 +1,4 @@
-name: Compact size
+name: Size
 
 on:
   workflow_call:
@@ -38,7 +38,7 @@ jobs:
           path: baseline-transpiler
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.0
-      - name: Measure compact outputs
+      - name: Measure regular and compact outputs (wrap and promote)
         env:
           PROBLEMS: ${{ inputs.problems }}
           BASELINE_REF: ${{ inputs.baseline_ref }}
@@ -48,13 +48,13 @@ jobs:
             args+=(--baseline-root baseline-transpiler)
           fi
           read -ra problems <<< "$PROBLEMS"
-          uv run --python 3.12 python tools/compact_size.py "${args[@]}" -- "${problems[@]}"
+          uv run --python 3.12 python tools/size.py "${args[@]}" -- "${problems[@]}"
       - name: Publish size summary
-        if: always() && hashFiles('build/compact-size/summary.md') != ''
-        run: cat build/compact-size/summary.md >> "$GITHUB_STEP_SUMMARY"
+        if: always() && hashFiles('build/size/summary.md') != ''
+        run: cat build/size/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: compact-size
-          path: build/compact-size/
+          name: size
+          path: build/size/
           if-no-files-found: warn

@@ -23,7 +23,7 @@
 | 副作用の順番や回数が違う | [order.py](../../competitive_transpiler/order.py) の `OrderPlan`・`StarOrder` と [codegen.py](../../competitive_transpiler/codegen.py) の `ordered` | 受け手・キーワード・展開元の順序、例外時の中断、短絡を確認する |
 | コンテナが別の値に置き換わる、変更が共有されない | [representation.py](../../competitive_transpiler/representation.py) の `borrow_temporary`・`borrows_parameter` | [ハンドルの保持](architecture.md#値の保持と再束縛) と中身の変更を分けて調べる |
 | 生成した C++ で定義が見つからない | [runtime_lib.py](../../competitive_transpiler/runtime_lib.py) の `select` と [runtime/ORDER](../../competitive_transpiler/runtime/ORDER) | ヘッダー自体が選ばれていないのか、選択後に定義が削られたのかを分ける |
-| `--compact` のときだけ壊れる | [cpp_tokens.py](../../competitive_transpiler/cpp_tokens.py) と [golf.py](../../competitive_transpiler/golf.py) の `golf_stream` | 同じ入力・整数設定で通常出力と比較する。サイズの比較には [tools/compact_size.py](../../tools/compact_size.py) を使う |
+| `--compact` のときだけ壊れる | [cpp_tokens.py](../../competitive_transpiler/cpp_tokens.py) と [golf.py](../../competitive_transpiler/golf.py) の `golf_stream` | 同じ入力・整数設定で通常出力と比較する。サイズの比較には [tools/size.py](../../tools/size.py) を使う |
 | CLI とブラウザで結果が違う | [`__main__.py`](../../competitive_transpiler/__main__.py) と [site/worker.js](../../site/worker.js) | オプションをそろえ、ブラウザが読み込んだ ZIP が最新か確認する |
 
 ### 組み込み関数を追う例
@@ -192,7 +192,7 @@ uv run python -m http.server 8000 --bind 127.0.0.1 --directory build/site
 | [Features](../../.github/workflows/features.yml) | 手動。領域別の差分テスト、ランタイム索引とヘッダー単体の検査。既定では整数の `check` と `promote` を検証 |
 | [Portability](../../.github/workflows/portability.yml) | `main` などの対象変更時、または手動。異なる OS・コンパイラでの互換性を検証 |
 | [Pages](../../.github/workflows/pages.yml) | `main` の対象変更時、または手動。ブラウザ版をビルドして公開 |
-| [Compact size](../../.github/workflows/compact-size.yml) | 手動または Features から任意で呼び出す。圧縮後のソースサイズを測定 |
+| [Size](../../.github/workflows/size.yml) | 手動または Features から任意で呼び出す。wrap・promote それぞれで通常出力と `--compact` のサイズを比較 |
 | [Library Checker](../../.github/workflows/librarychecker.yml) | 手動。[解答](../../tests/librarychecker/solutions/) を変換し、公式テストケースで正しさを検証 |
 | [Bench](../../.github/workflows/bench.yml) | 手動。選んだケースで実行時間を測定。全ケースの正しさを保証するものではない |
 
