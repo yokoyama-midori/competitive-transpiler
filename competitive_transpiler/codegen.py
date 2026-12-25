@@ -924,11 +924,46 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def as_int(code: str, t: Type) -> str:
         return f"(rt::Int)({code})" if t == BOOL else code
 
+    def cast_if_needed(self, code: str, ct: str, actual: Type | None) -> str:
+        """Cast code to ct unless it already has the C++ type ct."""
+        if actual is not None:
+            try:
+                if ctype(self.settled(actual)) == ct:
+                    return code
+            except ValueError:
+                pass
+        return f"({ct})({code})"
+
     def mixed_num(self, code: str, t: Type, other: Type) -> str:
         """In int/float arithmetic, convert the int side to double. With promote, Int cannot be operated on directly with double."""
         if self.int_overflow == "promote" and other == FLOAT and is_intlike(t):
             return f"(double)({self.as_int(code, t)})"
         return self.as_int(code, t)
+
+    @staticmethod
+    def is_prvalue_expr(e: ast.expr) -> bool:
+        """Whether codegen gives a C++ prvalue for e (a same-type cast would not change its value category)."""
+        return isinstance(
+            e,
+            (
+                ast.Constant,
+                ast.BinOp,
+                ast.UnaryOp,
+                ast.BoolOp,
+                ast.Compare,
+                ast.JoinedStr,
+                ast.IfExp,
+                ast.List,
+                ast.Tuple,
+                ast.Set,
+                ast.Dict,
+                ast.ListComp,
+                ast.SetComp,
+                ast.DictComp,
+                ast.GeneratorExp,
+                ast.Lambda,
+            ),
+        )
 
     @staticmethod
     def as_double(code: str) -> str:
@@ -1773,10 +1808,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and isinstance(sl, ast.Tuple)
         ):
             et = self.ct(base_type.key.elem, sl, ": dict key")
-            parts = [self.cg(x, base_type.key.elem) for x in sl.elts]
-            pushes = " ".join(
-                f"r_.vec().push_back(({et})({c}));" for c in parts
-            )
+            parts = [
+                self.cg(x, base_type.key.elem, cast_to=et) for x in sl.elts
+            ]
+            pushes = " ".join(f"r_.vec().push_back({c});" for c in parts)
             return f"([&]() {{ rt::List<{et}> r_; {pushes} return rt::VTupleOf<{et}>(r_); }})()"
         code = self.cg(
             sl, base_type.key if isinstance(base_type, TDict) else None
@@ -3208,7 +3243,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 getattr(node, "lineno", None),
             )
 
-    def cg(self, e: ast.expr, expected: Type | None = None) -> str:
+    def cg(
+        self,
+        e: ast.expr,
+        expected: Type | None = None,
+        *,
+        cast_to: str | None = None,
+    ) -> str:
         m = getattr(self, "cg_" + type(e).__name__, None)
         if m is None:
             raise CompileError(
@@ -3241,12 +3282,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         target = unopt(expected) if expected is not None else None
         src = self.analysis.expr_types.get(id(e))
         emitted = self.resolved_types.pop(id(e), src)
+        result = emitted
         if (
             isinstance(target, TList)
             and src is not None
             and self.converts_to_union_list(e, src, target)
         ):
             code = f"rt::ToUnionList<{self.ct(target.elem, e)}>({code})"
+            result = target
         if isinstance(target, TUnion):
             if (
                 isinstance(expected, TOpt)
@@ -3254,10 +3297,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 and src != expected
             ):
                 code = f"rt::UnionOptionalAdopt<{self.ct(expected.inner, e)}>({code})"
+                result = expected
             else:
                 code = self.union_code(code, emitted, target, e)
+                if emitted is not None and not isinstance(emitted, TOpt):
+                    result = target
         if isinstance(target, TVTuple) and isinstance(src, TTuple):
             code = f"rt::ToVTuple<{self.ct(target.elem, e)}>({code})"  # tuples are immutable, so they can be rebuilt as tuple[T, ...]
+            result = target
         elif (
             isinstance(expected, TOpt)
             and isinstance(expected.inner, TVTuple)
@@ -3265,12 +3312,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and isinstance(src.inner, TTuple)
         ):
             code = f"rt::ToOptVTuple<{self.ct(expected.inner.elem, e)}>({code})"
+            result = expected
         if (
             id(e) in self.analysis.union_applied
         ):  # unwrap a union value as the used type, checked at runtime
-            code = self.poly_narrow_code(
-                code, self.analysis.union_narrow[id(e)]
-            )
+            narrow = self.analysis.union_narrow[id(e)]
+            code = self.poly_narrow_code(code, narrow)
+            result = narrow[1]
         if (
             self.int_overflow == "promote"
             and expected == FLOAT
@@ -3279,7 +3327,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             code = (
                 f"(double)({code})"  # Int does not implicitly convert to double
             )
-        return code
+            result = FLOAT
+        if (
+            isinstance(e, ast.Constant)
+            and e.value is None
+            and isinstance(expected, (TClass, TOpt))
+            and not isinstance(target, TUnion)
+        ):
+            result = expected
+        return (
+            self.cast_if_needed(code, cast_to, result)
+            if cast_to is not None
+            else code
+        )
 
     def union_code(
         self, code: str, src: Type | None, dst: TUnion, e: ast.AST | None
@@ -4282,7 +4342,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             t = expected
         self.resolved_types[id(e)] = t
         ct = self.ct(t, e)
-        return f"({self.cond(e.test)} ? ({ct})({self.cg(e.body, t)}) : ({ct})({self.cg(e.orelse, t)}))"
+
+        def branch(expr: ast.expr) -> str:
+            if self.is_prvalue_expr(expr):
+                return self.cg(expr, t, cast_to=ct)
+            return f"({ct})({self.cg(expr, t)})"
+
+        return f"({self.cond(e.test)} ? {branch(e.body)} : {branch(e.orelse)})"
 
     def resolve_type(
         self, own: Type, expected: Type | None, node: ast.AST | None = None
@@ -4352,11 +4418,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back({push}); }}"
                     )
                 else:
-                    parts.append(
-                        f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));"
-                    )
+                    code = self.cg(x, t.elem, cast_to=et)
+                    parts.append(f"r_.vec().push_back({code});")
             return f"([&]() {{ rt::List<{et}> r_; {' '.join(parts)} return r_; }})()"
-        items = ", ".join(f"({et})({self.cg(x, t.elem)})" for x in e.elts)
+        items = ", ".join(self.cg(x, t.elem, cast_to=et) for x in e.elts)
         return f"rt::MakeList<{et}>({{{items}}})"
 
     def cg_Tuple(self, e: ast.Tuple, expected) -> str:
@@ -4382,13 +4447,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     src = self.as_list_code(
                         self.cg(x.value), self.type_of(x.value)
                     )
+                    actual = self.list_elem_type(x.value)
                     parts.append(
-                        f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back(({et})(v_)); }}"
+                        f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back({self.cast_if_needed('v_', et, actual)}); }}"
                     )
                 else:
-                    parts.append(
-                        f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));"
-                    )
+                    code = self.cg(x, t.elem, cast_to=et)
+                    parts.append(f"r_.vec().push_back({code});")
             return (
                 "([&]() { rt::List<"
                 + et
@@ -4421,13 +4486,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     src = self.as_list_code(
                         self.cg(x.value), self.type_of(x.value)
                     )
+                    actual = self.list_elem_type(x.value)
                     parts.append(
-                        f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back(({et})(v_)); }}"
+                        f"{{ auto s_ = {src}; for (const auto& v_ : s_.vec()) r_.vec().push_back({self.cast_if_needed('v_', et, actual)}); }}"
                     )
                 else:
-                    parts.append(
-                        f"r_.vec().push_back(({et})({self.cg(x, t.elem)}));"
-                    )
+                    code = self.cg(x, t.elem, cast_to=et)
+                    parts.append(f"r_.vec().push_back({code});")
             return (
                 "([&]() { rt::List<"
                 + et
@@ -4435,7 +4500,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 + " ".join(parts)
                 + " return rt::SetOf(r_); })()"
             )
-        items = ", ".join(f"({et})({self.cg(x, t.elem)})" for x in e.elts)
+        items = ", ".join(self.cg(x, t.elem, cast_to=et) for x in e.elts)
         return f"rt::MakeSet<{et}>({{{items}}})"
 
     def cg_Dict(self, e: ast.Dict, expected) -> str:
@@ -4452,9 +4517,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             assert (
                 k is not None
             )  # ** expansion in a dict is rejected during inference
-            parts.append(
-                f"{{({kt})({self.cg(k, t.key)}), ({vt})({self.cg(v, t.val)})}}"
-            )
+            key = self.cg(k, t.key, cast_to=kt)
+            value = self.cg(v, t.val, cast_to=vt)
+            parts.append(f"{{{key}, {value}}}")
         items = ", ".join(parts)
         return f"rt::MakeDict<{kt}, {vt}>({{{items}}})"
 
@@ -4522,24 +4587,25 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     and isinstance(e, ast.ListComp)
                 ):
                     et = self.ct(t.elem, e)
-                    return f"{r}.vec().push_back(({et})({self.cg(e.elt, t.elem)}));"
+                    cast = self.cg(e.elt, t.elem, cast_to=et)
+                    return f"{r}.vec().push_back({cast});"
                 if (
                     kind is TSet
                     and isinstance(t, TSet)
                     and isinstance(e, ast.SetComp)
                 ):
                     et = self.ct(t.elem, e)
-                    return f"rt::SetAdd({r}, ({et})({self.cg(e.elt, t.elem)}));"
+                    cast = self.cg(e.elt, t.elem, cast_to=et)
+                    return f"rt::SetAdd({r}, {cast});"
                 assert isinstance(t, TDict) and isinstance(e, ast.DictComp)
                 kt, vt = self.ct(t.key, e), self.ct(t.val, e)
                 # Evaluate keys before values (as in Python)
+                key = self.cg(e.key, t.key, cast_to=kt)
+                value = self.cg(e.value, t.val, cast_to=vt)
                 return (
                     self.ordered(
                         [e.key, e.value],
-                        [
-                            f"({kt})({self.cg(e.key, t.key)})",
-                            f"({vt})({self.cg(e.value, t.val)})",
-                        ],
+                        [key, value],
                         lambda c: f"rt::SetItem({r}, {c[0]}, {c[1]})",
                     )
                     + ";"
@@ -4570,15 +4636,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ct = self.ct(t, e, ": next value")
 
         def leaf() -> None:
-            self.em.emit(
-                f"return ({ct})({self.with_scope(cs, lambda: self.cg(g.elt, t))});"
-            )
+            code = self.with_scope(cs, lambda: self.cg(g.elt, t, cast_to=ct))
+            self.em.emit(f"return {code};")
 
         def build() -> None:
             if (
                 len(e.args) == 2
             ):  # the default is evaluated before the generator body starts
-                self.em.emit(f"auto dflt_ = ({ct})({self.cg(e.args[1], t)});")
+                code = self.cg(e.args[1], t, cast_to=ct)
+                self.em.emit(f"auto dflt_ = {code};")
             for v in cs.vars.values():
                 self.em.emit(
                     f"{self.ct(v.ty, g, f': comprehension variable {v.name}')} {self.cname(v)}{{}};"
@@ -5977,6 +6043,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if k.arg == name:
                 return self.cg(k.value)
         return default
+
+    def list_elem_type(self, e: ast.expr) -> Type | None:
+        """The element type of the list expression as_list_code builds for e."""
+        lt = self.analysis.as_list_type(self.type_of(e))
+        return lt.elem if isinstance(lt, TList) else None
 
     def as_list_code(self, code: str, t: Type) -> str:
         """Turn an iterable value into a list expression (keep lists; convert set/dict/str)."""

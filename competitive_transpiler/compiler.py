@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import symtable
 from pathlib import Path
 
 from . import provenance
@@ -16,6 +17,36 @@ INT_OVERFLOW_MODES = ("check", "wrap", "promote")
 BOUNDS_CHECK_MODES = ("check", "off")
 DEFAULT_INT_OVERFLOW = "wrap"
 DEFAULT_BOUNDS_CHECK = "off"
+MODULE_DUNDERS = ("__name__", "__file__")
+
+
+def module_dunder_references(src: str, filename: str) -> set[str]:
+    """Module dunders that user code reads as globals.
+
+    Assignments and parameters of the same name inside functions shadow the
+    module dunder, so they do not count as references.
+    """
+    if not any(name in src for name in MODULE_DUNDERS):
+        return set()
+    used: set[str] = set()
+
+    def walk(table: symtable.SymbolTable) -> None:
+        for symbol in table.get_symbols():
+            name = symbol.get_name()
+            if (
+                name not in MODULE_DUNDERS
+                # Augmented assignments read the old value but are classified as assignments.
+                or not (symbol.is_referenced() or symbol.is_assigned())
+                or symbol.is_free()
+            ):
+                continue
+            if table.get_type() == "module" or symbol.is_global():
+                used.add(name)
+        for child in table.get_children():
+            walk(child)
+
+    walk(symtable.symtable(src, filename, "exec"))
+    return used
 
 
 def compile_source(
@@ -52,13 +83,21 @@ def compile_source(
         )
     try:
         tree = ast.parse(src, filename)
+        dunders = module_dunder_references(src, filename)
     except SyntaxError as e:
         raise CompileError(f"syntax error: {e.msg}", e.lineno) from e
-    # The program is the main script: give it the usual module dunders.
-    prelude = ast.parse(
-        f'__name__ = "__main__"\n__file__ = {str(filename)!r}\n'
-    )
-    tree.body[0:0] = prelude.body
+    # The program is the main script: give it the usual module dunders that
+    # user code reads.
+    prelude = [
+        assignment
+        for name, assignment in (
+            ("__name__", '__name__ = "__main__"'),
+            ("__file__", f"__file__ = {str(filename)!r}"),
+        )
+        if name in dunders
+    ]
+    if prelude:
+        tree.body[0:0] = ast.parse("\n".join(prelude) + "\n").body
     tree, facts = run_passes(tree)  # AST rewrites (passes.py)
     inf = Infer(tree, diag, facts)
     inf.int_overflow = int_overflow
