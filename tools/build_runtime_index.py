@@ -34,14 +34,48 @@ RECORDS = {
 FUNCTIONS = {K.FUNCTION_DECL, K.FUNCTION_TEMPLATE, K.CXX_METHOD}
 
 
-def candidates(parent, source: bytes):
-    """Yield independently removable whole lines inside runtime namespaces."""
+def blank_comments(source: bytes, tokens) -> bytes:
+    """Replace comment tokens with spaces while keeping offsets and line breaks."""
+    masked = bytearray(source)
+    for token in tokens:
+        if token.kind != clang.TokenKind.COMMENT:
+            continue
+        for offset in range(token.extent.start.offset, token.extent.end.offset):
+            if masked[offset] not in b"\r\n":
+                masked[offset] = 0x20
+    return bytes(masked)
+
+
+def directive_line(source: bytes, offset: int) -> bool:
+    """Return whether `offset` lies in a preprocessor directive."""
+    start = source.rfind(b"\n", 0, offset) + 1
+    while True:
+        end = source.find(b"\n", start)
+        if end < 0:
+            end = len(source)
+        if source[start:end].lstrip().startswith(b"#"):
+            return True
+        if start == 0:
+            return False
+        previous_end = start - 1
+        previous_start = source.rfind(b"\n", 0, previous_end) + 1
+        if not source[previous_start:previous_end].rstrip().endswith(b"\\"):
+            return False
+        start = previous_start
+
+
+def candidates(parent, source: bytes, code: bytes):
+    """Yield independently removable whole lines inside runtime namespaces.
+
+    `code` is `source` with comments blanked, so only real tokens affect
+    whether a surrounding construct spans the candidate's line.
+    """
     for decl in parent.get_children():
         if decl.kind == K.NAMESPACE:
-            yield from candidates(decl, source)
+            yield from candidates(decl, source, code)
             continue
         if decl.kind in RECORDS:
-            yield from candidates(decl, source)
+            yield from candidates(decl, source, code)
             # Static data members can have observable initialization effects.
             if any(d.kind == K.VAR_DECL for d in decl.get_children()):
                 continue
@@ -89,7 +123,13 @@ def candidates(parent, source: bytes):
         ):
             continue
         # Do not strand attributes, split directives, or cut through macros.
-        if source[:start].rstrip().endswith((b"]]", b"\\", b")", b">")):
+        # A directive ends at its newline, so its final token does not attach
+        # to the following declaration.
+        tail = code[:start].rstrip()
+        if tail.endswith(b"\\") or (
+            tail.endswith((b"]]", b")", b">"))
+            and not directive_line(code, len(tail) - 1)
+        ):
             continue
         if (
             re.search(rb"^\s*#", source[start:end], re.M)
@@ -218,6 +258,7 @@ def analyze(headers):
     ranges = defaultdict(set)
     positions = defaultdict(lambda: defaultdict(set))
     words = {}
+    without_comments = {}
     for mode in ("PROMOTE", "WRAP", "CHECK"):
         flags = (
             [] if mode == "CHECK" else [f"-DCOMPETITIVE_TRANSPILER_INT_{mode}"]
@@ -233,14 +274,6 @@ def analyze(headers):
         root = tu.cursor
         if root is None:
             raise RuntimeError(f"Missing translation unit cursor for {mode}")
-        for ns in root.get_children():
-            if ns.kind == K.NAMESPACE and ns.spelling == "rt":
-                file = ns.location.file
-                if file is None:
-                    raise RuntimeError("Missing runtime namespace source file")
-                name = Path(file.name).stem
-                ranges[name].update(candidates(ns, headers[name]))
-                exported_names(ns, headers[name], positions[name])
         if not words:
             # Lex the original files, including branches inactive on the host.
             for name, source in headers.items():
@@ -249,11 +282,23 @@ def analyze(headers):
                     clang.SourceLocation.from_offset(tu, file, 0),
                     clang.SourceLocation.from_offset(tu, file, len(source)),
                 )
+                tokens = list(tu.get_tokens(extent=extent))
                 words[name] = [
                     (t.location.offset, t.spelling)
-                    for t in tu.get_tokens(extent=extent)
+                    for t in tokens
                     if t.kind == clang.TokenKind.IDENTIFIER
                 ]
+                without_comments[name] = blank_comments(source, tokens)
+        for ns in root.get_children():
+            if ns.kind == K.NAMESPACE and ns.spelling == "rt":
+                file = ns.location.file
+                if file is None:
+                    raise RuntimeError("Missing runtime namespace source file")
+                name = Path(file.name).stem
+                ranges[name].update(
+                    candidates(ns, headers[name], without_comments[name])
+                )
+                exported_names(ns, headers[name], positions[name])
     return ranges, words, positions
 
 
