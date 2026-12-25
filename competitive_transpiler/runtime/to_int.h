@@ -14,11 +14,13 @@
 
 namespace rt {
 
-inline int64_t ToInt(Idx x) { return x; }
-inline int64_t ToInt(bool x) { return x ? 1 : 0; }
-inline int64_t ToInt(const Bool8& x) { return static_cast<bool>(x) ? 1 : 0; }
+inline int64_t IntToInt(Idx x) { return x; }
+inline int64_t BoolToInt(bool x) { return x ? 1 : 0; }
+inline int64_t BoolToInt(const Bool8& x) {
+  return static_cast<bool>(x) ? 1 : 0;
+}
 
-inline Int ToInt(double x) { return DoubleToInt(x); }
+inline Int FloatToInt(double x) { return DoubleToInt(x); }
 
 // Parses a plain signed decimal number that fills the whole range and fits
 // int64_t. Other spellings go through the general parser.
@@ -29,11 +31,7 @@ inline bool TryParsePlainInt(std::string_view text, int64_t* value) {
   return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
-// Reads decimal digits from s at *pos, allowing single underscores between
-// digits ("1_000"), like Python's numeric literals. Appends the digits (without
-// underscores) to *out. Returns false if no digit was read.
-
-inline Int ToInt(const Str& original) {
+inline Int StrToInt(const Str& original) {
 #ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
   int64_t fast_value;
   if (TryParsePlainInt(original, &fast_value)) return fast_value;
@@ -69,6 +67,10 @@ inline Int ToInt(const Str& original) {
   (void)overflow;
   return static_cast<int64_t>(negative ? 0 - value : value);
 }
+
+// Converts a string-like value (Str or Bytes) to an int. The Bytes overload
+// lives in bytes.h.
+inline Int TextToInt(const Str& x) { return StrToInt(x); }
 
 inline std::string_view SplitTextView(const std::string& text) { return text; }
 inline std::string_view SplitTextView(const LineView& view) {
@@ -128,11 +130,11 @@ class SplitCursor {
       while (pos_ < n && !IsSpace(text[pos_])) ++pos_;
       end = pos_;
     }
-    // Consume the field before ToInt can raise. Preserve the original type
-    // for syntax, overflow handling and the error message.
+    // Consume the field before the conversion can raise. Preserve the original
+    // type for syntax, overflow handling and the error message.
     Text field = end > begin ? Text(text.data() + begin, end - begin) : Text();
     if constexpr (std::is_same_v<Elem, Int>) {
-      return ToInt(field);
+      return TextToInt(field);
     } else {
       return field;
     }
@@ -200,9 +202,9 @@ List<typename Cursor::Elem> CollectSplit(Cursor cursor) {
 }
 
 // int(line view): parse a plain decimal with surrounding whitespace in place.
-// Anything else is converted to the owning type and passed to ToInt so the
-// full syntax, overflow handling and error message stay shared with the
-// owning string/bytes parser.
+// Anything else is converted to the owning type and parsed by the string
+// parser so the full syntax, overflow handling and error message stay shared
+// with the owning string/bytes parser.
 template <typename Text>
 Int ToIntView(const LineView& view) {
   const std::string_view text = view.view();
@@ -218,7 +220,7 @@ Int ToIntView(const LineView& view) {
       return Int(value);
   }
   const Text original = text.empty() ? Text() : Text(text.data(), text.size());
-  return ToInt(original);
+  return TextToInt(original);
 }
 
 // int(s, base): digits in the given base (2..36, or 0 to follow the prefix), an
@@ -310,7 +312,18 @@ inline Int ToIntBase(const Str& original, Idx base) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-inline Int ToInt(const Int& x) { return x; }
+inline Int IntToInt(const Int& x) { return x; }
+#endif
+
+// Generic conversions for templates whose argument type is not known at the
+// call site. Known types call the type-specific functions directly.
+inline int64_t ToInt(Idx x) { return IntToInt(x); }
+inline int64_t ToInt(bool x) { return BoolToInt(x); }
+inline int64_t ToInt(const Bool8& x) { return BoolToInt(x); }
+inline Int ToInt(double x) { return FloatToInt(x); }
+inline Int ToInt(const Str& original) { return StrToInt(original); }
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
+inline Int ToInt(const Int& x) { return IntToInt(x); }
 #endif
 
 }  // namespace rt

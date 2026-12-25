@@ -36,6 +36,9 @@ inline Str RStrip(const Str& s) {
   return s.substr(0, end);
 }
 
+// Reads decimal digits from s at *pos, allowing single underscores between
+// digits ("1_000"), like Python's numeric literals. Appends the digits (without
+// underscores) to *out. Returns false if no digit was read.
 inline bool ReadDigits(const Str& s, size_t* pos, Str* out) {
   const size_t begin = *pos;
   bool prev_is_digit = false;

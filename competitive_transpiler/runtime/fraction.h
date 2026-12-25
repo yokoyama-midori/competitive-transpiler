@@ -256,8 +256,10 @@ inline int64_t FracFloor(const Fraction& f) { return FloorDiv(f.num, f.den); }
 inline int64_t Floor(const Fraction& f) { return FracFloor(f); }
 inline int64_t Ceil(const Fraction& f) { return -FloorDiv(-f.num, f.den); }
 inline int64_t Trunc(const Fraction& f) { return f.num / f.den; }
-inline int64_t ToInt(const Fraction& f) { return Trunc(f); }
-inline double ToFloat(const Fraction& f) { return FracToDouble(f); }
+inline int64_t FractionToInt(const Fraction& f) { return Trunc(f); }
+inline double FractionToFloat(const Fraction& f) { return FracToDouble(f); }
+inline int64_t ToInt(const Fraction& f) { return FractionToInt(f); }
+inline double ToFloat(const Fraction& f) { return FractionToFloat(f); }
 inline Fraction Abs(const Fraction& f) { return f.num < 0 ? -f : f; }
 inline bool Truth(const Fraction& f) { return f.num != 0; }
 

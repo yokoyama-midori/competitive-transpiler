@@ -916,13 +916,17 @@ R TupleAtUnion(const std::tuple<Ts...>& t, Idx i) {
 // int(x) on a union: bool, int, float, str, and bytes are converted, and
 // other arms raise TypeError.
 template <typename... Ts>
-Int ToInt(const UnionValue<Ts...>& u) {
+Int UnionToInt(const UnionValue<Ts...>& u) {
   return VisitValue(u, [](const auto& x) -> Int {
     using T = std::decay_t<decltype(x)>;
-    if constexpr (std::is_same_v<T, bool> || IsInt<T> ||
-                  std::is_floating_point_v<T> ||
-                  std::is_base_of_v<std::string, T>) {
-      return ToInt(x);
+    if constexpr (std::is_same_v<T, bool>) {
+      return BoolToInt(x);
+    } else if constexpr (IsInt<T>) {
+      return IntToInt(x);
+    } else if constexpr (std::is_floating_point_v<T>) {
+      return FloatToInt(x);
+    } else if constexpr (std::is_base_of_v<std::string, T>) {
+      return TextToInt(x);
     } else {
       Fatal("TypeError",
             "int() argument must be a string, a bytes-like object or a real "
@@ -930,6 +934,13 @@ Int ToInt(const UnionValue<Ts...>& u) {
                 ArmTypeName(x) + "'");
     }
   });
+}
+
+// Generic conversion for templates whose argument type is not known at the
+// call site.
+template <typename... Ts>
+Int ToInt(const UnionValue<Ts...>& u) {
+  return UnionToInt(u);
 }
 
 // round(x) when the argument type is only known at the call site (map/filter).

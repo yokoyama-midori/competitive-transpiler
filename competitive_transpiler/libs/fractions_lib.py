@@ -99,8 +99,8 @@ LIBS.unary("-", F, F, "(-{x})")
 LIBS.unary("+", F, F, "(+{x})")
 # builtin functions
 LIBS.unary("abs", F, F, "rt::Abs({x})")
-LIBS.unary("int", F, INT, "rt::ToInt({x})")
-LIBS.unary("float", F, FLOAT, "rt::ToFloat({x})")
+LIBS.unary("int", F, INT, "rt::FractionToInt({x})")
+LIBS.unary("float", F, FLOAT, "rt::FractionToFloat({x})")
 LIBS.unary(
     "round", F, INT, "rt::Round({x})"
 )  # exact rounding (round-half-to-even); round(Fraction, ndigits) is not supported

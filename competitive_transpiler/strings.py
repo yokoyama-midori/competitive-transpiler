@@ -937,7 +937,7 @@ class StrGen:
         return spec
 
     def percent_code(self, e: ast.BinOp) -> str:
-        from .codegen import cpp_str
+        from .codegen import conversion_name, cpp_str
 
         items, args = self.analysis.percent_plans[id(e)]
         names, decls, types = [], [], []
@@ -968,11 +968,15 @@ class StrGen:
                 v = f"rt::Str(rt::Chr({v}))" if t != STR else v
             elif ty in "diu":
                 if isinstance(t, TUnion):
-                    v = f"rt::ToInt({v})"
+                    v = f"rt::{conversion_name(t, 'int')}({v})"
                 elif (
                     self.int_overflow == "promote"
                 ):  # float truncates toward zero; int stays Int (preserving huge values)
-                    v = f"rt::ToInt({v})" if t == FLOAT else f"((rt::Int)({v}))"
+                    v = (
+                        f"rt::{conversion_name(t, 'int')}({v})"
+                        if t == FLOAT
+                        else f"((rt::Int)({v}))"
+                    )
                 else:
                     v = f"((int64_t)({v}))"
             if isinstance(width, tuple) or isinstance(

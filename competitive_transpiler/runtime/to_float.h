@@ -12,15 +12,15 @@
 
 namespace rt {
 
-inline double ToFloat(double x) { return x; }
-inline double ToFloat(Idx x) { return static_cast<double>(x); }
+inline double FloatToFloat(double x) { return x; }
+inline double IntToFloat(Idx x) { return static_cast<double>(x); }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-inline double ToFloat(const Int& x) {
+inline double IntToFloat(const Int& x) {
   return x.ToDouble();
 }  // out-of-range values raise OverflowError
 #endif
-inline double ToFloat(bool x) { return x ? 1.0 : 0.0; }
-inline double ToFloat(const Bool8& x) {
+inline double BoolToFloat(bool x) { return x ? 1.0 : 0.0; }
+inline double BoolToFloat(const Bool8& x) {
   return static_cast<bool>(x) ? 1.0 : 0.0;
 }
 
@@ -37,7 +37,7 @@ inline bool EqualsIgnoreCase(const Str& a, const char* b) {
 // [. digits] [e [sign] digits] or . digits [exponent], with underscores allowed
 // between digits. Hexadecimal and other forms accepted by strtod are rejected.
 
-inline double ToFloat(const Str& original) {
+inline double StrToFloat(const Str& original) {
   const Str s = Strip(original);
   size_t i = 0;
   bool negative = false;
@@ -76,6 +76,17 @@ inline double ToFloat(const Str& original) {
   }
   return negative ? -value : value;
 }
+
+// Generic conversions for templates whose argument type is not known at the
+// call site. Known types call the type-specific functions directly.
+inline double ToFloat(double x) { return FloatToFloat(x); }
+inline double ToFloat(Idx x) { return IntToFloat(x); }
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
+inline double ToFloat(const Int& x) { return IntToFloat(x); }
+#endif
+inline double ToFloat(bool x) { return BoolToFloat(x); }
+inline double ToFloat(const Bool8& x) { return BoolToFloat(x); }
+inline double ToFloat(const Str& original) { return StrToFloat(original); }
 
 }  // namespace rt
 

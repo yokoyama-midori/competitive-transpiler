@@ -11,6 +11,7 @@
 #include "io.h"
 #include "iterators.h"
 #include "to_int.h"
+#include "to_float.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"
@@ -128,7 +129,7 @@ inline std::string BytesHex(const Bytes& b) {
   return out;
 }
 
-inline Int ToInt(const Bytes& b) {
+inline Int BytesToInt(const Bytes& b) {
   int64_t value;
   if (TryParsePlainInt(std::string_view(b.data(), b.size()), &value))
     return value;
@@ -155,12 +156,15 @@ inline Int ToInt(const Bytes& b) {
   if (!ok)
     Fatal("ValueError",
           "invalid literal for int() with base 10: " + BytesRepr(b));
-  return ToInt(stripped);
+  return StrToInt(stripped);
 }
+inline Int TextToInt(const Bytes& b) { return BytesToInt(b); }
+inline Int ToInt(const Bytes& b) { return BytesToInt(b); }
 inline Int ToIntBase(const Bytes& b, Idx base) {
   return ToIntBase(static_cast<const std::string&>(b), base);
 }
-inline double ToFloat(const Bytes& b) { return ToFloat(Str(b)); }
+inline double BytesToFloat(const Bytes& b) { return StrToFloat(Str(b)); }
+inline double ToFloat(const Bytes& b) { return BytesToFloat(b); }
 
 // bytes(): bytes(), bytes(n), bytes(bytes), bytes(sequence of ints), bytes(str,
 // encoding)

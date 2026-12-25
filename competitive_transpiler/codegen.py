@@ -57,6 +57,7 @@ from .types import (
     COMPLEX,
     EXC,
     FLOAT,
+    FRACTION,
     INT,
     NONE,
     STR,
@@ -247,6 +248,29 @@ def container_prefix(t: Type) -> str:
         if isinstance(t, kind):
             return prefix
     raise TypeError(f"{t} has no runtime container prefix")
+
+
+_CONVERSION_PREFIXES = (
+    (INT, "Int"),
+    (BOOL, "Bool"),
+    (FLOAT, "Float"),
+    (STR, "Str"),
+    (BYTES, "Bytes"),
+    (FRACTION, "Fraction"),
+)
+
+
+def conversion_name(t: Type, target: str) -> str:
+    """The runtime conversion function for a known source type, or the generic name."""
+    suffix = "To" + target.capitalize()
+    while isinstance(t, TOpt):
+        t = t.inner
+    if isinstance(t, TUnion) and target == "int":
+        return "UnionToInt"
+    for kind, prefix in _CONVERSION_PREFIXES:
+        if t == kind:
+            return prefix + suffix
+    return suffix
 
 
 # Methods that store an argument value as-is (keeping Optional)
@@ -5831,8 +5855,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         )
 
     BUILTIN_FN_CODE = {
-        "int": "rt::ToInt(v_)",
-        "float": "rt::ToFloat(v_)",
         "complex": "rt::MakeComplex(v_)",
         "str": "rt::Str(rt::ToStr(v_))",
         "bool": "rt::Truth(v_)",
@@ -5990,6 +6012,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             ]
             args.extend(names[len(args) :])
             return f"[&]({decl}) {{ return {self.fcname(fi)}({', '.join(args)}); }}"
+        if f.id in ("int", "float"):
+            name = (
+                conversion_name(unary_arg(), f.id)
+                if unary_arg is not None
+                else "To" + f.id.capitalize()
+            )
+            return f"[](const auto& v_) {{ return rt::{name}(v_); }}"
         return f"[](const auto& v_) {{ return {self.BUILTIN_FN_CODE[f.id]}; }}"
 
     OP_FUNCS = {
@@ -6513,7 +6542,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             view = self.input_view(a[0])
             if view:
                 return f"rt::ToIntView<{self.ct(self.type_of(a[0]), a[0])}>({view})"
-            return f"rt::ToInt({cgv(a[0])})"
+            return (
+                f"rt::{conversion_name(self.type_v(a[0]), 'int')}({cgv(a[0])})"
+            )
         if name == "complex":
             if a and isinstance(a[0], ast.Starred):
                 seq = a[0].value
@@ -6536,7 +6567,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
             return self.ordered(args, [self.cg(x) for x in args], make)
         if name == "float":
-            return f"rt::ToFloat({cgv(a[0])})"
+            return f"rt::{conversion_name(self.type_v(a[0]), 'float')}({cgv(a[0])})"
         if name == "str":
             arg = (
                 a[0]
