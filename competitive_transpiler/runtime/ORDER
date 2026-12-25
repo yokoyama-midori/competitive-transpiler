@@ -31,7 +31,7 @@ aggregate optional triggers=Sum,Min,Max,Any,All
 conversion optional triggers=Strip,LStrip,RStrip
 complex optional triggers=Complex,ToComplex,MakeComplex,ComplexAdd,ComplexSub,ComplexMul,ComplexDiv,ComplexPow,ComplexEq,ComplexAbs
 complex_ops optional triggers=Complex,ComplexFromArgs,ComplexIn,ComplexSum
-to_int optional triggers=ToInt,ToIntBase
+to_int optional triggers=ToInt
 to_float optional triggers=ToFloat
 str_methods optional triggers=Find,Count
 win_fiber optional
@@ -51,7 +51,8 @@ argv optional
 sys optional
 random optional
 optional optional triggers=optional
-union optional triggers=UnionValue,ExcArg,MakeExcArg
+union optional triggers=UnionValue,UnionToIntBase,ExcArg,MakeExcArg
+to_int_base optional
 fraction optional
 bytes optional
 memoryview optional

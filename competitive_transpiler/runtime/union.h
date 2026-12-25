@@ -2,9 +2,9 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
 #include "prelude.h"
+#include "containers.h"
 #include "io.h"
 #include "str_methods.h"
-#include "dict.h"
 #include "numbers.h"
 #include "to_int.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
@@ -692,8 +692,11 @@ int64_t UnionAsInt(const UnionValue<Ts...>& u, int index) {
 }
 
 // ---------------------------------------------------------------------------
-// Hashing, equality and ordering of Union values (as dictionary keys, set
-// elements, and elements that are sorted).
+// Equality and ordering of Union values (as elements that are sorted).
+// Hasher is defined in dict.h; Union adds its specialization (as dictionary
+// keys and set elements).
+template <typename T>
+struct Hasher;
 
 template <typename... Ts>
 struct Hasher<UnionValue<Ts...>> {
@@ -701,19 +704,10 @@ struct Hasher<UnionValue<Ts...>> {
     return std::visit(
         [](const auto& x) -> size_t {
           using T = std::decay_t<decltype(x)>;
-          // All numeric values hash through their canonical hash (see
-          // dict.h), so True, 1, 1.0 and 1+0j become the same key.
-          if constexpr (std::is_same_v<T, bool>) {
-            return Hasher<Int>()(Int(x ? 1 : 0));
-          } else if constexpr (IsInt<T>) {
-            return Hasher<Int>()(static_cast<Int>(x));
-          } else if constexpr (std::is_floating_point_v<T>) {
-            return Hasher<double>()(static_cast<double>(x));
-          } else if constexpr (std::is_same_v<T, Complex>) {
-            return Hasher<Complex>()(x);
-          } else {
-            return Hasher<T>()(x);
-          }
+          // True, 1, 1.0 and 1+0j hash through the same numeric hash.
+          using Key =
+              std::conditional_t<std::is_same_v<T, bool> || IsInt<T>, Int, T>;
+          return Hasher<Key>()(x);
         },
         u.v);
   }
@@ -955,20 +949,6 @@ Int UnionRound(const T& value) {
     } else {
       Fatal("TypeError",
             "type " + ArmTypeName(x) + " doesn't define __round__ method");
-    }
-  });
-}
-
-// int(x, base) on a union: strings and bytes parse with the base, and other
-// arms raise TypeError.
-template <typename... Ts>
-Int UnionToIntBase(const UnionValue<Ts...>& u, Idx base) {
-  return VisitValue(u, [&](const auto& x) -> Int {
-    using T = std::decay_t<decltype(x)>;
-    if constexpr (std::is_base_of_v<std::string, T>) {
-      return ToIntBase(static_cast<const std::string&>(x), base);
-    } else {
-      Fatal("TypeError", "int() can't convert non-string with explicit base");
     }
   });
 }

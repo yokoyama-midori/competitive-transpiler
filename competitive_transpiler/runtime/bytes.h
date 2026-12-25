@@ -160,9 +160,6 @@ inline Int BytesToInt(const Bytes& b) {
 }
 inline Int TextToInt(const Bytes& b) { return BytesToInt(b); }
 inline Int ToInt(const Bytes& b) { return BytesToInt(b); }
-inline Int ToIntBase(const Bytes& b, Idx base) {
-  return ToIntBase(static_cast<const std::string&>(b), base);
-}
 inline double BytesToFloat(const Bytes& b) { return StrToFloat(Str(b)); }
 inline double ToFloat(const Bytes& b) { return BytesToFloat(b); }
 
