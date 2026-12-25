@@ -667,6 +667,7 @@ class StrGen:
 
         def type_of(self, e: ast.expr) -> Type: ...
         def cg(self, e: ast.expr, expected: Type | None = None) -> str: ...
+        def note_repr(self, t: Type | None) -> None: ...
         def new_tmp(self, prefix: str = "t") -> str: ...
         def unwrap(self, code: str, exc: str, msg: str) -> str: ...
         def recv_code(self, f: ast.Attribute, mutable: bool = False) -> str: ...
@@ -833,6 +834,7 @@ class StrGen:
     def format_piece(
         self, code: str, t: Type, conv: str | None, spec: str
     ) -> str:
+        self.note_repr(t)
         if spec and conv is None and isinstance(t, TOpt):
             code = self.unwrap(
                 code,
@@ -960,6 +962,8 @@ class StrGen:
                 continue
             _, i, flags, width, prec, ty = item
             v, t = names[i], types[i]
+            if ty in ("s", "r"):
+                self.note_repr(t)
             if ty == "s":
                 v = f"rt::Str(rt::ToStr({v}))"
             elif ty == "r":

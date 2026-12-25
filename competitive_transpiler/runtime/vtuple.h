@@ -212,24 +212,6 @@ VTuple<T> VTupleMul(Idx n, const VTuple<T>& t) {
   return VTupleMul(t, n);
 }
 
-template <typename T>
-std::string Repr(const VTuple<T>& t) {
-  std::string out = "(";
-  bool first = true;
-  for (const auto& item : t.vec()) {
-    if (!first) out += ", ";
-    first = false;
-    out += Repr(item);
-  }
-  if (t.size() == 1) out += ",";
-  return out + ")";
-}
-
-template <typename T>
-std::string ToStr(const VTuple<T>& t) {
-  return Repr(t);
-}
-
 // A tuple as a tuple[T, ...]: the same elements (a tuple is immutable, so this
 // is a copy of values).
 template <typename T, typename... Ts>

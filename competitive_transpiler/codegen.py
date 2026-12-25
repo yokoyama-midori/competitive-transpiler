@@ -273,6 +273,62 @@ def conversion_name(t: Type, target: str) -> str:
     return suffix
 
 
+_REPR_FILES = frozenset(
+    {
+        "repr_complex",
+        "repr_tuple",
+        "repr_vtuple",
+        "repr_list",
+        "repr_dict",
+        "repr_set",
+    }
+)
+
+
+def repr_files(t: Type | None) -> set[str]:
+    """Runtime string-conversion files needed to format a value of type t."""
+    if t is None:
+        return set(_REPR_FILES)
+    out: set[str] = set()
+    seen: set[int] = set()
+
+    def walk(value: Type) -> None:
+        if id(value) in seen:
+            return
+        seen.add(id(value))
+        if value == COMPLEX:
+            out.add("repr_complex")
+        elif isinstance(value, TOpt):
+            walk(value.inner)
+        elif isinstance(value, TUnion):
+            for arm in value.arms:
+                walk(arm)
+        elif isinstance(value, TFrozenSet):
+            walk(value.elem)
+        elif isinstance(value, TSet):
+            out.add("repr_set")
+            walk(value.elem)
+        elif isinstance(value, TList):
+            out.add("repr_list")
+            walk(value.elem)
+        elif isinstance(value, TDict):
+            out.add("repr_dict")
+            walk(value.key)
+            walk(value.val)
+        elif isinstance(value, TTuple):
+            out.add("repr_tuple")
+            for elem in value.elems:
+                walk(elem)
+        elif isinstance(value, TVTuple):
+            out.add("repr_vtuple")
+            walk(value.elem)
+        elif isinstance(value, TDeque):
+            walk(value.elem)
+
+    walk(t)
+    return out
+
+
 # Methods that store an argument value as-is (keeping Optional)
 STORING_METHODS = {
     "append",
@@ -349,11 +405,25 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.resolved_types: dict[int, Type] = {}
         self.join_plans = plan_join_builders(analysis)
         self.line_views: dict[ast.expr, str] = {}
+        self.repr_files: set[str] = set()
 
     # ------------------------------------------------------------ helpers
     def new_tmp(self, prefix: str = "t") -> str:
         self.tmp += 1
         return self.bindings.mark(f"_py_{prefix}{self.tmp}", "tmp", self.tmp)
+
+    def note_repr(self, t: Type | None) -> None:
+        """Record the string-conversion runtime files needed for a value type."""
+        self.repr_files |= repr_files(t)
+
+    def note_key_repr(self, container: Type, value: Type | None = None) -> None:
+        """Record string conversions used by a missing-key exception."""
+        if isinstance(container, TDict):
+            self.note_repr(container.key)
+        elif isinstance(container, TSet):
+            self.note_repr(container.elem)
+        if value is not None:
+            self.note_repr(value)
 
     def type_of(self, e: ast.expr) -> Type:
         t = self.analysis.expr_types.get(id(e))
@@ -1162,6 +1232,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         files = list(
             LIBS.runtime_for(self.analysis.used_libs)
         )  # runtime files declared by libs libraries
+        files += sorted(self.repr_files)
         if self.int_overflow == "promote":
             files += [
                 "bigint",
@@ -1275,6 +1346,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         target = plan.target
         if target.kind == BUILTIN and target.ref == "input":
             if text.args:
+                self.note_repr(self.type_of(text.args[0]))
                 return f"rt::InputLineView(rt::ToStr({self.cg(text.args[0])}))"
             return "rt::InputLineView()"
         if text.args:
@@ -1983,6 +2055,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(t, ast.Subscript) and not isinstance(t.slice, ast.Slice):
             # Evaluate the array and index once and share them between read and write
             bt = self.type_v(t.value)
+            if isinstance(bt, TDict):
+                self.note_key_repr(bt, self.type_v(t.slice))
             b, i = self.new_tmp("b"), self.new_tmp("i")
             self.em.emit("{")
             self.em.level += 1
@@ -2756,6 +2830,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def st_Assert(self, s: ast.Assert) -> None:
         msg = self.cg(s.msg) if s.msg is not None else 'rt::Str("")'
         if s.msg is not None and self.type_of(s.msg) != STR:
+            self.note_repr(self.type_of(s.msg))
             msg = f"rt::ToStr({msg})"
         self.em.emit(
             f"rt::Assert({self.cond(s.test)}, {msg}, {'true' if s.msg is not None else 'false'});"
@@ -2774,6 +2849,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 )
                 continue
             bt = self.type_of(t.value)
+            if isinstance(bt, TDict):
+                self.note_key_repr(bt, self.type_of(t.slice))
             self.em.emit(
                 f"rt::{container_prefix(bt)}DelItem({self.cg(t.value)}, {self.index_code(t.slice, bt)});"
             )
@@ -3756,6 +3833,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_JoinedStr(self, e: ast.JoinedStr, expected) -> str:
         vals = [v for v in e.values if isinstance(v, ast.FormattedValue)]
+        for v in vals:
+            self.note_repr(self.type_of(v.value))
         codes = [self.cg(v.value) for v in vals]
 
         def build(cs: list[str]) -> str:
@@ -4847,6 +4926,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_Subscript(self, e: ast.Subscript, expected) -> str:
         bt = self.type_v(e.value)
+        if isinstance(bt, TDict) and not isinstance(e.slice, ast.Slice):
+            self.note_key_repr(bt, self.type_v(e.slice))
         if bt == MEMORYVIEW:
             sl = e.slice
             base = self.cg(e.value)
@@ -5970,6 +6051,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if f.id == "input" and self.analysis.func_of(f.id, self.scope) is None:
             return "[]() { return rt::Input(); }"
         if f.id == "print" and self.analysis.func_of(f.id, self.scope) is None:
+            self.note_repr(unary_arg() if unary_arg is not None else None)
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {n}" for n in names)
             extra = "".join(f", {n}" for n in names)
@@ -6019,6 +6101,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else "To" + f.id.capitalize()
             )
             return f"[](const auto& v_) {{ return rt::{name}(v_); }}"
+        if f.id in ("str", "repr"):
+            self.note_repr(unary_arg() if unary_arg is not None else None)
         return f"[](const auto& v_) {{ return {self.BUILTIN_FN_CODE[f.id]}; }}"
 
     OP_FUNCS = {
@@ -6054,6 +6138,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 assert k is not None
                 return f"[](const auto& x_) {{ return std::get<{k % len(t.elems)}>(x_); }}"
             if isinstance(t, TDict):
+                self.note_key_repr(t, self.type_of(f.args[0]))
                 return (
                     f"[=](const auto& x_) {{ return rt::DictAt(x_, {idx}); }}"
                 )
@@ -6106,6 +6191,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         bt = self.type_of(f.value)
         if f.attr == "get" and isinstance(bt, TDict):
             return f"[&](const auto& k_) {{ return rt::Get({base}, k_, {self.ct(bt.val, f, ': dict value')}()); }}"
+        if isinstance(bt, TDict):
+            self.note_key_repr(bt)
+            self.note_repr(None)
         return f"[&](const auto& k_) {{ return rt::{container_prefix(bt)}At({base}, k_); }}"
 
     def cg_collection(
@@ -6459,6 +6547,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             for x, st in zip(a, starred):
                 if st:
                     inner = x.value  # type: ignore[attr-defined]
+                    self.note_repr(self.elem_of_source(inner))
                     spread = self.cg(inner)
                     if isinstance(self.type_of(inner), TOpt):
                         spread = self.unwrap(
@@ -6470,6 +6559,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         f"rt::Spread({self.as_list_code(spread, self.type_of(inner))})"
                     )
                 else:
+                    self.note_repr(self.type_of(x))
                     codes.append(self.cg(x))
             # sep/end are evaluated after the arguments (as in Python)
             kwcodes = [self.cg(k.value) for k in kws]
@@ -6499,6 +6589,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered(exprs, codes + kwcodes, build)
         if name == "input":
             if a:  # write the prompt to stdout, then read one line
+                self.note_repr(self.type_of(a[0]))
                 return f"rt::Input(rt::ToStr({self.cg(a[0])}))"
             return "rt::Input()"
         if name == "pow":
@@ -6574,8 +6665,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if a
                 else next(k.value for k in e.keywords if k.arg == "object")
             )
+            self.note_repr(self.type_of(arg))
             return f"rt::Str(rt::ToStr({self.cg(arg)}))"
         if name == "format":
+            self.note_repr(self.type_of(a[0]))
             if len(a) == 1:
                 return f"rt::Str(rt::ToStr({self.cg(a[0])}))"
             return self.ordered(
@@ -6590,12 +6683,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 value = self.as_int(value, self.type_v(a[0]))
             return op.emit(value)
         if name == "repr":
+            self.note_repr(self.type_of(a[0]))
             return f"rt::Str(rt::Repr({self.cg(a[0])}))"
         if name == "slice":
             return LIBS.emit_call(self, LIBS.funcs["slice"], e, expected=None)
         if name == "open":
             return LIBS.emit_call(self, LIBS.funcs["open"], e, expected=None)
         if name == "ascii":
+            self.note_repr(self.type_of(a[0]))
             return f"rt::Str(rt::Ascii(rt::Str(rt::Repr({self.cg(a[0])}))))"
         if name == "bool":
             if self.type_v(a[0]) == MEMORYVIEW:
@@ -7219,6 +7314,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if n == "fromlist":
                 return f"rt::Extend({recv}, {args[0]})"
             if n == "index":
+                self.note_repr(self.type_of(a[0]))
                 if len(a) == 1:
                     return f"rt::IndexOf({recv}, {args[0]})"
                 rng = [
@@ -7263,6 +7359,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "remove": "DequeRemove",
             }
             if n in names:
+                if n in ("index", "remove"):
+                    self.note_repr(self.type_of(a[0]))
                 return f"rt::{names[n]}({', '.join([recv] + args)})"
             if n in ("extend", "extendleft"):
                 src = self.as_list_code(args[0], self.type_of(a[0]))
@@ -7305,6 +7403,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if n == "pop":
                 if default_none:
                     return f"rt::PopOpt<{self.ct(self.type_of(e), e, ': dict.pop value')}>({recv}, {args[0]})"
+                if len(a) == 1:
+                    self.note_key_repr(rt, self.type_of(a[0]))
                 return (
                     f"rt::DictPop({recv}, {args[0]}, {args[1]})"
                     if len(a) == 2
@@ -7327,6 +7427,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     "remove": "SetRemove",
                     "discard": "Discard",
                 }[n]
+                if n == "remove":
+                    self.note_key_repr(rt, self.type_of(a[0]))
                 return f"rt::{fn}({recv}, {args[0]})"
             if n in ("pop", "clear", "copy"):
                 fn = {"pop": "SetPop", "clear": "SetClear", "copy": "SetCopy"}[

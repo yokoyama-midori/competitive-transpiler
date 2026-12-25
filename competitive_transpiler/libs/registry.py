@@ -151,6 +151,7 @@ class FuncSpec:
     )
 
     callable_type: TFunc | None = None
+    repr_params: tuple[str, ...] = ()  # arguments formatted with Repr/ToStr
 
 
 @dataclass(frozen=True)
@@ -266,6 +267,7 @@ class Registry:
         build: Callable[[dict[str, str]], str] | None = None,
         rest: P | None = None,
         callable_params: tuple[Type, ...] | None = None,
+        repr_params: tuple[str, ...] = (),
     ) -> None:
         callable_type = None
         if callable_params is not None:
@@ -282,6 +284,7 @@ class Registry:
             rest,
             build,
             callable_type,
+            repr_params=repr_params,
         )
 
     def method(
@@ -294,6 +297,7 @@ class Registry:
         check: Callable | None = None,
         build: Callable[[dict[str, str]], str] | None = None,
         rest: P | None = None,
+        repr_params: tuple[str, ...] = (),
     ) -> None:
         self.methods[(recv, name)] = FuncSpec(
             name,
@@ -305,6 +309,8 @@ class Registry:
             self.current,
             rest,
             build,
+            callable_type=None,
+            repr_params=repr_params,
         )
 
     def attr(self, recv: Type, name: str, returns: Type, cpp: str) -> None:
@@ -483,6 +489,9 @@ class Registry:
         args = self.bind(
             spec, e
         )  # same binding as typing (source order: positional, variadic `*0`..., keywords)
+        for name in spec.repr_params:
+            if name in args:
+                gen.note_repr(gen.type_of(args[name]))
         given = list(args)
         exprs = list(args.values())
         kinds = _kinds(spec, args)

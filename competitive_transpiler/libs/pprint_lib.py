@@ -116,4 +116,5 @@ for fname in ("pprint", "pformat", "pp"):
         "",
         check,
         make(fname),
+        repr_params=("object",),
     )

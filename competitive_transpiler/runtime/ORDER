@@ -10,6 +10,12 @@ int_arith
 numbers
 truth
 to_str
+repr_complex optional
+repr_tuple optional
+repr_vtuple optional
+repr_list optional
+repr_dict optional
+repr_set optional
 io optional triggers=AsList,Truth
 input optional
 spread optional

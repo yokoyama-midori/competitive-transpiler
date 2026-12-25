@@ -21,6 +21,8 @@ template <typename K, typename V>
 class Dict;
 template <typename T>
 class Set;
+template <typename T>
+class VTuple;
 
 class Bool8 {
  public:
