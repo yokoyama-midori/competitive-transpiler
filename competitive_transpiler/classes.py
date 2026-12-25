@@ -1057,24 +1057,24 @@ class ClassCodegen:
                 heading += f" : std::enable_shared_from_this<{ci.name}>"
             out.append(heading + " {")
             if ci.base is None and ci.children:
-                out.append(f"    virtual ~{ci.name}() = default;")
+                out.append(f"  virtual ~{ci.name}() = default;")
             if ci.base is None and ci.children:
                 out.append(
-                    f'    virtual const char* PyClassName() const {{ return "{ci.name}"; }}'
+                    f'  virtual const char* PyClassName() const {{ return "{ci.name}"; }}'
                 )
             elif ci.base is not None:
                 out.append(
-                    f'    const char* PyClassName() const override {{ return "{ci.name}"; }}'
+                    f'  const char* PyClassName() const override {{ return "{ci.name}"; }}'
                 )
             for name, v in ci.fields.items():
                 if (
                     name in ci.own_fields
                 ):  # base-class attributes live in the base struct
                     out.append(
-                        f"    {self.ct(v.ty, ci.node, f': attribute {name} of class {ci.name}')} {self.field_name(name)}{{}};"
+                        f"  {self.ct(v.ty, ci.node, f': attribute {name} of class {ci.name}')} {self.field_name(name)}{{}};"
                     )
                     if isinstance(v.ty, TFunc) and name in ci.class_vars:
-                        out.append(f"    bool cvset_{name} = false;")
+                        out.append(f"  bool cvset_{name} = false;")
             own_cvs = {
                 n: v
                 for n, v in ci.class_vars.items()
@@ -1082,7 +1082,7 @@ class ClassCodegen:
             }
             for name, v in own_cvs.items():
                 out.append(
-                    f"    static {self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} cv_{name};"
+                    f"  static {self.ct(v.ty, ci.node, f': class variable {ci.name}.{name}')} cv_{name};"
                 )
             for name in sorted(
                 ci.own_class_vars
@@ -1095,7 +1095,7 @@ class ClassCodegen:
                     )
                     ov = " override" if kw == "" else ""
                     out.append(
-                        f"    {kw}{self.cv_ctype(ci, name)} {self.cvname(name)}() const{ov};"
+                        f"  {kw}{self.cv_ctype(ci, name)} {self.cvname(name)}() const{ov};"
                     )
             for name in sorted(
                 ci.own_methods
@@ -1105,7 +1105,7 @@ class ClassCodegen:
                     params, ret = self.virtual_sig(fi)
                     kw = "virtual " if fi.virtual_root is None else ""
                     ov = " override" if fi.virtual_root is not None else ""
-                    out.append(f"    {kw}{ret} {self.vname(fi)}({params}){ov};")
+                    out.append(f"  {kw}{ret} {self.vname(fi)}({params}){ov};")
             out.append("};")
             for name, v in own_cvs.items():
                 out.append(
@@ -1145,28 +1145,24 @@ class ClassCodegen:
             if init is None and ci.is_exc:
                 decl = "std::vector<rt::ExcArg> args_"  # without __init__, an exception class constructor takes args
             out.append(f"std::shared_ptr<{n}> {n}_new({decl}) {{")
-            out.append(f"    auto self = std::make_shared<{n}>();")
+            out.append(f"  auto self = std::make_shared<{n}>();")
             if ci.is_exc:
                 scalar = (INT, BOOL, FLOAT, STR, NONE)
                 if init is None:
-                    out.append(
-                        "    self->args = rt::VTuple<rt::ExcArg>(args_);"
-                    )
+                    out.append("  self->args = rt::VTuple<rt::ExcArg>(args_);")
                 elif all(p.ty in scalar for p in params):
                     items = ", ".join(
                         f"rt::MakeExcArg({self.cname(p)})" for p in params
                     )
                     out.append(
-                        f"    self->args = rt::VTuple<rt::ExcArg>(std::vector<rt::ExcArg>{{{items}}});"
+                        f"  self->args = rt::VTuple<rt::ExcArg>(std::vector<rt::ExcArg>{{{items}}});"
                     )
             for name in ci.field_defaults:
-                out.append(
-                    f"    self->{self.field_name(name)} = {n}::cv_{name};"
-                )
+                out.append(f"  self->{self.field_name(name)} = {n}::cv_{name};")
             if self.called(init):
                 args = ", ".join(["self"] + [self.cname(p) for p in params])
-                out.append(f"    {self.fcname(init)}({args});")
-            out.append("    return self;")
+                out.append(f"  {self.fcname(init)}({args});")
+            out.append("  return self;")
             out.append("}")
             for name in sorted(
                 ci.own_methods

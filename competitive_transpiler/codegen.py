@@ -246,7 +246,7 @@ class Emitter:
         self.level = 0
 
     def emit(self, s: str) -> None:
-        self.lines.append("    " * self.level + s)
+        self.lines.append("  " * self.level + s)
 
 
 class CodeGen(ClassCodegen, StrGen, OptGen):
@@ -1037,7 +1037,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             out.append(self.gen_function(fi))
         # module-level statements
         out.append("void py_module_main() {")
-        out.extend("    " + declaration for declaration in module_locals)
+        out.extend("  " + declaration for declaration in module_locals)
         self.em = Emitter()
         self.em.level = 1
         self.scope = inf.module_scope
@@ -1048,10 +1048,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("}  // namespace user")
         out += self.gen_hasher_defs()
         out.append("int main(int argc, char** argv) {")
-        out.append("    rt::SetArgv(argc, argv);")
-        out.append("    std::ios::sync_with_stdio(false);")
-        out.append("    std::cin.tie(nullptr);")
-        out.append("    rt::flush_at_exit = rt::FlushAtExit<rt::FlushStdio>;")
+        out.append("  rt::SetArgv(argc, argv);")
+        out.append("  std::ios::sync_with_stdio(false);")
+        out.append("  std::cin.tie(nullptr);")
+        out.append("  rt::flush_at_exit = rt::FlushAtExit<rt::FlushStdio>;")
         # Deep recursion and freeing long chains of class objects (linked lists, etc.) use a lot of stack
         uses_limit = bool(self.analysis.classes) or any(
             isinstance(n, ast.Call)
@@ -1062,18 +1062,18 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         for ci in self.live_classes():  # register exception class inheritance in the runtime table (used for except matching)
             if ci.is_exc:
                 parent = ci.base.name if ci.base is not None else ci.exc_base
-                out.append(f'    rt::ExcRegister("{ci.name}", "{parent}");')
-        out.append("    try {")
+                out.append(f'  rt::ExcRegister("{ci.name}", "{parent}");')
+        out.append("  try {")
         out.append(
-            "        rt::RunWithLargeStack(user::py_module_main);"
+            "    rt::RunWithLargeStack(user::py_module_main);"
             if uses_limit
-            else "        user::py_module_main();"
+            else "    user::py_module_main();"
         )
-        out.append("    } catch (const rt::PyException& e) {")
-        out.append("        rt::ReportUncaught(e);  // uncaught exception")
-        out.append("    }")
+        out.append("  } catch (const rt::PyException& e) {")
+        out.append("    rt::ReportUncaught(e);  // uncaught exception")
+        out.append("  }")
         # Flush output and exit without running destructors (avoid stack overflow while freeing long chains at exit)
-        out.append("    rt::ExitProcess(0);")
+        out.append("  rt::ExitProcess(0);")
         out.append("}")
         code = "\n".join(out) + "\n"
         files = list(
@@ -5199,7 +5199,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 em.level -= 1
             em.emit("} else {")
             em.emit(
-                "    throw;  // an exception matching no except propagates outward"
+                "  throw;  // an exception matching no except propagates outward"
             )
             em.emit("}")
             em.level -= 1
