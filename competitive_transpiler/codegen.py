@@ -3878,6 +3878,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.func_value_code(e, expected)
         raise CompileError("attribute access is not supported", e.lineno)
 
+    def scalar_arg(self, e: ast.expr, code: str) -> str:
+        """Keep const-reference runtime calls from taking a scalar's address."""
+        if isinstance(e, ast.Name):
+            t = self.type_of(e)
+            if t in (FLOAT, BOOL) or (
+                t == INT and self.int_overflow != "promote"
+            ):
+                return f"{self.ct(t)}({code})"
+        return code
+
     def cg_JoinedStr(self, e: ast.JoinedStr, expected) -> str:
         vals = [v for v in e.values if isinstance(v, ast.FormattedValue)]
         for v in vals:
@@ -3905,6 +3915,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         c = f"rt::Str(rt::ToStr({c}))"
                     elif fv.conversion == 97:  # !a
                         raise CompileError("!a is not supported", e.lineno)
+                    elif spec or dynamic:
+                        c = self.scalar_arg(fv.value, c)
                     if (spec or dynamic) and isinstance(
                         self.type_of(fv.value), TOpt
                     ):
@@ -6614,17 +6626,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         f"rt::Spread({self.as_list_code(spread, self.type_of(inner))})"
                     )
                 else:
-                    t = self.type_of(x)
-                    self.note_repr(t)
-                    code = self.cg(x)
-                    # Pass a scalar variable as a temporary so its address is
-                    # not taken.
-                    if isinstance(x, ast.Name) and (
-                        t in (FLOAT, BOOL)
-                        or (t == INT and self.int_overflow != "promote")
-                    ):
-                        code = f"{self.ct(t)}({code})"
-                    codes.append(code)
+                    self.note_repr(self.type_of(x))
+                    codes.append(self.scalar_arg(x, self.cg(x)))
             # sep/end are evaluated after the arguments (as in Python)
             kwcodes = [self.cg(k.value) for k in kws]
 
@@ -6738,7 +6741,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return self.ordered(
                 list(a),
                 [self.cg(x) for x in a],
-                lambda c: f"rt::Format({c[0]}, {c[1]})",
+                lambda c: f"rt::Format({self.scalar_arg(a[0], c[0])}, {c[1]})",
             )
         op = UNARY_CONVERSIONS.get(name)
         if op is not None:
@@ -7264,10 +7267,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         e.lineno,
                     )
         emit_arg = self.copied_list_operand if n == "extend" else self.cg
-        codes = [
-            emit_arg(x, self.method_arg_expected(rt, n, i))
-            for i, x in enumerate(a)
-        ]
+        codes = []
+        for i, x in enumerate(a):
+            expected = self.method_arg_expected(rt, n, i)
+            code = emit_arg(x, expected)
+            # Only materialize elements and keys, not indices or converted values.
+            dict_key = (
+                isinstance(rt, TDict)
+                and i == 0
+                and n in ("get", "pop", "setdefault")
+            )
+            if dict_key or (
+                expected is not None
+                and isinstance(x, ast.Name)
+                and expected == self.type_of(x)
+            ):
+                code = self.scalar_arg(x, code)
+            codes.append(code)
         if n not in STORING_METHODS:
             codes = [
                 self.unwrap(c, "TypeError", "'NoneType' object is not iterable")
