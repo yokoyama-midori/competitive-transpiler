@@ -409,6 +409,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.join_plans = plan_join_builders(analysis)
         self.line_views: dict[ast.expr, str] = {}
         self.repr_files: set[str] = set()
+        self.needs_system_exit = False
 
     # ------------------------------------------------------------ helpers
     def new_tmp(self, prefix: str = "t") -> str:
@@ -427,6 +428,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.note_repr(container.elem)
         if value is not None:
             self.note_repr(value)
+
+    def note_system_exit(self) -> None:
+        """Record that the generated code can raise or report SystemExit."""
+        self.needs_system_exit = True
 
     def type_of(self, e: ast.expr) -> Type:
         t = self.analysis.expr_types.get(id(e))
@@ -1226,7 +1231,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             else "    user::py_module_main();"
         )
         out.append("  } catch (const rt::PyException& e) {")
-        out.append("    rt::ReportUncaught(e);  // uncaught exception")
+        report = (
+            "rt::ReportUncaughtWithSystemExit(e)"
+            if self.needs_system_exit
+            else "rt::ReportUncaught(e)"
+        )
+        out.append(f"    {report};  // uncaught exception")
         out.append("  }")
         # Flush output and exit without running destructors (avoid stack overflow while freeing long chains at exit)
         out.append("  rt::ExitProcess(0);")
@@ -1236,6 +1246,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             LIBS.runtime_for(self.analysis.used_libs)
         )  # runtime files declared by libs libraries
         files += sorted(self.repr_files)
+        if self.needs_system_exit:
+            files.append("system_exit")
         if self.int_overflow == "promote":
             files += [
                 "bigint",
@@ -5374,6 +5386,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def exception_code(self, name: str, args: list[ast.expr]) -> str:
         """An expression creating a built-in exception value (rt::PyException)."""
+        if name == "SystemExit":
+            self.note_system_exit()
         codes = [f"rt::ArgV({self.cg(a)})" for a in args]
         return f'rt::PyException("{name}", std::vector<rt::PolyValue>{{{", ".join(codes)}}})'
 
@@ -5842,6 +5856,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ):  # heapq.nsmallest/nlargest: emit as sorted(...)[:n]
             return self.cg(self.analysis.dunder_calls[id(e)])
         if path == "sys.exit":
+            self.note_system_exit()
             if not e.args:
                 return "rt::Exit()"
             t = self.type_of(e.args[0])
@@ -6063,6 +6078,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 f"return rt::NoneType{{}}; }}"
             )
         if f.id == "exit" and self.analysis.func_of(f.id, self.scope) is None:
+            self.note_system_exit()
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {n}" for n in names)
             arg = names[0] if names else ""

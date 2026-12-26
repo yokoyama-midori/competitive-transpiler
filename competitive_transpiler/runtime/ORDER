@@ -63,6 +63,7 @@ fraction optional
 bytes optional
 memoryview optional
 exceptions
+system_exit optional
 exc_args optional triggers=ExcArgs
 exc_hierarchy optional
 finally optional
