@@ -10,6 +10,7 @@ int_arith
 numbers
 truth
 to_str
+exception_detail optional
 repr_complex optional
 repr_tuple optional
 repr_vtuple optional

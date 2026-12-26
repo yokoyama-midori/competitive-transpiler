@@ -275,6 +275,7 @@ def conversion_name(t: Type, target: str) -> str:
 
 _REPR_FILES = frozenset(
     {
+        "exception_detail",
         "repr_complex",
         "repr_tuple",
         "repr_vtuple",
@@ -299,6 +300,8 @@ def repr_files(t: Type | None) -> set[str]:
         # Empty iterables can leave a type unresolved until C++ deduction.
         if value == BOTTOM:
             out.update(_REPR_FILES)
+        elif value == EXC:
+            out.add("exception_detail")
         elif value == COMPLEX:
             out.add("repr_complex")
         elif isinstance(value, TOpt):
@@ -330,6 +333,13 @@ def repr_files(t: Type | None) -> set[str]:
 
     walk(t)
     return out
+
+
+def exception_key_type(t: Type) -> bool:
+    """Whether a dict/set key needs the full exception argument conversion."""
+    while isinstance(t, TOpt):
+        t = t.inner
+    return isinstance(t, TUnion)
 
 
 # Methods that store an argument value as-is (keeping Optional)
@@ -410,6 +420,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.line_views: dict[ast.expr, str] = {}
         self.repr_files: set[str] = set()
         self.needs_system_exit = False
+        self.needs_exception_detail = False
 
     # ------------------------------------------------------------ helpers
     def new_tmp(self, prefix: str = "t") -> str:
@@ -424,10 +435,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """Record string conversions used by a missing-key exception."""
         if isinstance(container, TDict):
             self.note_repr(container.key)
+            if exception_key_type(container.key):
+                self.needs_exception_detail = True
         elif isinstance(container, TSet):
             self.note_repr(container.elem)
+            if exception_key_type(container.elem):
+                self.needs_exception_detail = True
         if value is not None:
             self.note_repr(value)
+            if exception_key_type(value):
+                self.needs_exception_detail = True
 
     def note_system_exit(self) -> None:
         """Record that the generated code can raise or report SystemExit."""
@@ -1248,6 +1265,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         files += sorted(self.repr_files)
         if self.needs_system_exit:
             files.append("system_exit")
+        if self.needs_exception_detail or any(
+            ci.is_exc for ci in self.live_classes()
+        ):
+            files.append("exception_detail")
         if self.int_overflow == "promote":
             files += [
                 "bigint",
@@ -1256,11 +1277,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         generated = scan(code, generated=True)
         roots = generated.roots()
         names = select(roots, required=files)
+        if (
+            "exception_detail" not in names
+            and "union" in names
+            and ("dict" in names or "set" in names)
+        ):  # union keys use the full exception argument conversion
+            names = select(roots, required=[*files, "exception_detail"])
         known_macros = {
             "COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow
             == "promote",
             "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
             "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off",
+            "COMPETITIVE_TRANSPILER_EXCEPTION_DETAIL": "exception_detail"
+            in names,
         }
         rt = runtime_text(
             names, known_macros, roots=roots, annotate=self.compact
@@ -5386,6 +5415,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def exception_code(self, name: str, args: list[ast.expr]) -> str:
         """An expression creating a built-in exception value (rt::PyException)."""
+        self.needs_exception_detail = True
         if name == "SystemExit":
             self.note_system_exit()
         codes = [f"rt::ArgV({self.cg(a)})" for a in args]
@@ -5393,6 +5423,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def st_Try(self, s: ast.Try) -> None:
         em = self.em
+        if s.handlers:
+            self.needs_exception_detail = True
         if self.exits_block(s.finalbody):
             raise CompileError(
                 "return, break, continue, and yield inside finally are not supported",
@@ -5491,6 +5523,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return any(walk(s, False) for s in stmts)
 
     def st_Raise(self, s: ast.Raise) -> None:
+        self.needs_exception_detail = True
         if s.exc is None:
             if self.in_handler == 0:
                 raise CompileError(

@@ -4,6 +4,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_
 #include "prelude.h"
+#include "exception_detail.h"
 #include "exceptions.h"
 #include "bytes.h"
 #include "memoryview.h"

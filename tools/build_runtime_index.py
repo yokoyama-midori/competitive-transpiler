@@ -259,21 +259,37 @@ def analyze(headers):
     positions = defaultdict(lambda: defaultdict(set))
     words = {}
     without_comments = {}
-    for mode in ("PROMOTE", "WRAP", "CHECK"):
-        flags = (
-            [] if mode == "CHECK" else [f"-DCOMPETITIVE_TRANSPILER_INT_{mode}"]
-        )
+
+    def record(root, mode: str) -> None:
+        if root is None:
+            raise RuntimeError(f"Missing translation unit cursor for {mode}")
+        for ns in root.get_children():
+            if ns.kind == K.NAMESPACE and ns.spelling == "rt":
+                file = ns.location.file
+                if file is None:
+                    raise RuntimeError("Missing runtime namespace source file")
+                name = Path(file.name).stem
+                ranges[name].update(
+                    candidates(ns, headers[name], without_comments[name])
+                )
+                exported_names(ns, headers[name], positions[name])
+
+    def parse(source_name: str, source: str, flags: list[str]):
         tu = clang.Index.create().parse(
-            "runtime.cc",
+            source_name,
             args=args + flags,
-            unsaved_files=[("runtime.cc", unit)],
+            unsaved_files=[(source_name, source)],
         )
         for diagnostic in tu.diagnostics:
             if diagnostic.severity >= clang.Diagnostic.Error:
                 raise RuntimeError(str(diagnostic))
-        root = tu.cursor
-        if root is None:
-            raise RuntimeError(f"Missing translation unit cursor for {mode}")
+        return tu
+
+    for mode in ("PROMOTE", "WRAP", "CHECK"):
+        flags = (
+            [] if mode == "CHECK" else [f"-DCOMPETITIVE_TRANSPILER_INT_{mode}"]
+        )
+        tu = parse("runtime.cc", unit, flags)
         if not words:
             # Lex the original files, including branches inactive on the host.
             for name, source in headers.items():
@@ -289,16 +305,11 @@ def analyze(headers):
                     if t.kind == clang.TokenKind.IDENTIFIER
                 ]
                 without_comments[name] = blank_comments(source, tokens)
-        for ns in root.get_children():
-            if ns.kind == K.NAMESPACE and ns.spelling == "rt":
-                file = ns.location.file
-                if file is None:
-                    raise RuntimeError("Missing runtime namespace source file")
-                name = Path(file.name).stem
-                ranges[name].update(
-                    candidates(ns, headers[name], without_comments[name])
-                )
-                exported_names(ns, headers[name], positions[name])
+        record(tu.cursor, mode)
+    # The multi-header unit defines the full exception value in
+    # exception_detail.h, which excludes the lightweight definitions.
+    light = parse("runtime_light.cc", '#include "exceptions.h"\n', [])
+    record(light.cursor, "LIGHT")
     return ranges, words, positions
 
 

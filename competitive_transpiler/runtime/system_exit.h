@@ -3,6 +3,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_SYSTEM_EXIT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_SYSTEM_EXIT_H_
 #include "prelude.h"
+#include "exception_detail.h"
 #include "exceptions.h"
 
 namespace rt {

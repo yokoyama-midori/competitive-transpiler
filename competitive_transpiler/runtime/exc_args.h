@@ -4,6 +4,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_EXC_ARGS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_EXC_ARGS_H_
 #include "prelude.h"
+#include "exception_detail.h"
 #include "optional.h"
 #include "exceptions.h"
 #include "vtuple.h"
