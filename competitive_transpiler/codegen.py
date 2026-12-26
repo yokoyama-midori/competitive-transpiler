@@ -1297,6 +1297,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         rt = runtime_text(
             names, known_macros, roots=roots, annotate=self.compact
         )
+        # Apply the cost model only to user code, after the runtime definitions.
+        rt += (
+            "\n#if defined(__GNUC__) && !defined(__clang__)\n"
+            '#pragma GCC optimize("vect-cost-model=dynamic")\n'
+            "#endif\n"
+        )
         if not self.compact:
             return clean_runtime(rt) + "\n" + generated.source
         stream = scan(rt)
