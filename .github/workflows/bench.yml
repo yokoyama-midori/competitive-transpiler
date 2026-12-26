@@ -100,6 +100,17 @@ jobs:
         env:
           PROBLEMS: ${{ matrix.problems }}
         run: |
+          # Both transpiler revisions use the same solution build script.
+          # Keep input generators on the original compiler flags.
+          export CXX="$(command -v g++)"
+          mkdir -p "$RUNNER_TEMP/native"
+          cat > "$RUNNER_TEMP/native/g++" <<'EOF'
+          #!/usr/bin/env bash
+          exec "$CXX" -march=native "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/native/g++"
+          export PATH="$RUNNER_TEMP/native:$PATH"
+          g++ -Q -O2 --help=target | grep -E '^  -m(arch=|avx2 |avx512f )'
           args=(--lc-root "$PWD/.cache/bench/library-checker-problems"
                 --pairs "$PAIRS" --summary "$LC_SUMMARY")
           if [ "$COMPARE_BASELINE" = "true" ]; then
