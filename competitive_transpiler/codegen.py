@@ -1297,17 +1297,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         rt = runtime_text(
             names, known_macros, roots=roots, annotate=self.compact
         )
-        # Apply the cost model only to user code, after the runtime definitions.
-        rt += (
-            "\n#if defined(__GNUC__) && !defined(__clang__)\n"
+        # Keep the same optimization settings across headers and user code.
+        prefix = (
+            "#if defined(__GNUC__) && !defined(__clang__)\n"
             '#pragma GCC optimize("vect-cost-model=dynamic")\n'
             "#endif\n"
         )
         if not self.compact:
-            return clean_runtime(rt) + "\n" + generated.source
+            return prefix + clean_runtime(rt) + "\n" + generated.source
         stream = scan(rt)
         stream.append(generated)
-        return golf_stream(stream)
+        return prefix + golf_stream(stream)
 
     def fcname(self, fi: FuncInfo) -> str:
         """The C++ name of a function. A nested function is a variable (std::function) in the enclosing function, so use a unique name."""
