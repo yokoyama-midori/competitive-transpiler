@@ -1228,8 +1228,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("}")
         out.append("}  // namespace user")
         out += self.gen_hasher_defs()
-        out.append("int main(int argc, char** argv) {")
-        out.append("  rt::SetArgv(argc, argv);")
+        generated = scan("\n".join(out), generated=True)
+        roots = generated.roots()
+        out = []
+        if "Argv" in roots:
+            out.append("int main(int argc, char** argv) {")
+            out.append("  rt::SetArgv(argc, argv);")
+        else:
+            out.append("int main() {")
         out.append("  std::ios::sync_with_stdio(false);")
         out.append("  std::cin.tie(nullptr);")
         out.append("  rt::flush_at_exit = rt::FlushAtExit<rt::FlushStdio>;")
@@ -1261,7 +1267,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         # Flush output and exit without running destructors (avoid stack overflow while freeing long chains at exit)
         out.append("  rt::ExitProcess(0);")
         out.append("}")
-        code = "\n".join(out) + "\n"
+        main = scan("\n".join(out) + "\n", generated=True)
+        roots.update(main.roots())
+        generated.append(main)
         files = list(
             LIBS.runtime_for(self.analysis.used_libs)
         )  # runtime files declared by libs libraries
@@ -1277,8 +1285,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "bigint",
                 "int_promote",
             ]  # arbitrary-precision integers and their operations
-        generated = scan(code, generated=True)
-        roots = generated.roots()
         names = select(roots, required=files)
         if (
             "exception_detail" not in names
