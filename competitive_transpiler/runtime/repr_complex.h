@@ -4,6 +4,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_REPR_COMPLEX_H_
 #include "prelude.h"
 #include "to_str.h"
+#include "float_str.h"
 
 namespace rt {
 

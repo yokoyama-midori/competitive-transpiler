@@ -4,6 +4,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_FORMAT_H_
 #include "prelude.h"
 #include "repr_basic.h"
+#include "float_str.h"
 #include "int_arith.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"

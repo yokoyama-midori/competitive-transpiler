@@ -276,6 +276,7 @@ def conversion_name(t: Type, target: str) -> str:
 _REPR_FILES = frozenset(
     {
         "exception_detail",
+        "float_str",
         "repr_complex",
         "repr_tuple",
         "repr_vtuple",
@@ -302,6 +303,8 @@ def repr_files(t: Type | None) -> set[str]:
             out.update(_REPR_FILES)
         elif value == EXC:
             out.add("exception_detail")
+        elif value == FLOAT:
+            out.add("float_str")
         elif value == COMPLEX:
             out.add("repr_complex")
         elif isinstance(value, TOpt):

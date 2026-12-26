@@ -13,6 +13,7 @@
 #include "prelude.h"
 #include "numbers.h"
 #include "to_str.h"
+#include "float_str.h"
 #include "iter_helpers.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
