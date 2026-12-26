@@ -6614,8 +6614,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         f"rt::Spread({self.as_list_code(spread, self.type_of(inner))})"
                     )
                 else:
-                    self.note_repr(self.type_of(x))
-                    codes.append(self.cg(x))
+                    t = self.type_of(x)
+                    self.note_repr(t)
+                    code = self.cg(x)
+                    # Pass a scalar variable as a temporary so its address is
+                    # not taken.
+                    if isinstance(x, ast.Name) and (
+                        t in (FLOAT, BOOL)
+                        or (t == INT and self.int_overflow != "promote")
+                    ):
+                        code = f"{self.ct(t)}({code})"
+                    codes.append(code)
             # sep/end are evaluated after the arguments (as in Python)
             kwcodes = [self.cg(k.value) for k in kws]
 
