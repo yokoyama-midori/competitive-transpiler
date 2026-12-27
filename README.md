@@ -16,7 +16,7 @@ Execution times on [Library Checker](https://judge.yosupo.jp/) using the same Py
 | [Shortest Path](tests/librarychecker/solutions/shortest_path.py) | [1,982 ms](https://judge.yosupo.jp/submission/423545) | [1,157 ms](https://judge.yosupo.jp/submission/423546) | [385 ms](https://judge.yosupo.jp/submission/424062) |
 | [Convolution](tests/librarychecker/solutions/convolution_mod.py) | [>5,000 ms](https://judge.yosupo.jp/submission/423548) | [718 ms](https://judge.yosupo.jp/submission/423549) | [389 ms](https://judge.yosupo.jp/submission/424063) |
 
-The C++ code was generated with [commit `6597eab`](https://github.com/yokoyama-midori/competitive-transpiler/tree/6597eab) using `--int-overflow=wrap --bounds-check=off`.
+The C++ code was generated with [commit `6597eab`](https://github.com/yokoyama-midori/competitive-transpiler/tree/6597eab) using 64-bit wrapping arithmetic and no bounds checks.
 
 ## Compatibility
 
@@ -51,13 +51,19 @@ g++ -std=c++17 -O2 solution.cpp -o solution
 
 ### Options
 
-| Option | Description | Default |
-| --- | --- | --- |
-| `--int-overflow` | Wrap at 64 bits (`wrap`), raise `OverflowError` (`check`), or use arbitrary-precision integers (`promote`). | `wrap` |
-| `--bounds-check` | Disable bounds checking (`off`) or raise `IndexError` on out-of-range indexing (`check`). | `off` |
-| `--compact` | Minify the generated C++ code to fit within submission size limits. | Off |
+By default, the generated C++ assumes that all integer values, including intermediate results, fit in signed 64 bits and that all indices are in bounds. Integer overflow and out-of-range indexing can cause undefined behavior.
 
-The browser converter enables `--compact` by default.
+| Flag | Default behavior | Effect when enabled |
+| --- | --- | --- |
+| `--bigint` | Signed 64-bit integers | Use arbitrary-precision integers. |
+| `--bounds-check` | No bounds checks | Raise `IndexError` for out-of-range indices. |
+| `--compact` | Readable C++ | Minify the generated C++. |
+
+You can combine flags. For example, if your solution uses large integers and catches `IndexError`:
+
+```bash
+uv run competitive-transpiler solution.py --bigint --bounds-check -o solution.cpp
+```
 
 ## License
 

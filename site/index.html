@@ -39,14 +39,37 @@
   .toolbar { background: var(--bgColor-inset); }
   h1 { font-size: 18px; margin: 0; }
   #settings {
-    inset: 47px 12px auto auto; margin: 0; width: min(360px, calc(100% - 24px));
+    inset: 47px 12px auto auto; margin: 0; width: min(400px, calc(100% - 24px));
+    max-height: calc(100dvh - 59px); overflow-y: auto;
     padding: 14px; border: 1px solid var(--border); border-radius: 8px;
     background: var(--settings-bg); color: var(--fg); box-shadow: 0 4px 16px #0003;
   }
-  .settings-section { display: grid; gap: 12px; }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+  .setting + .setting { margin-top: 16px; }
+  .setting-title { font-weight: 600; }
+  .settings-divider { margin: 14px 0; border: 0; border-top: 1px solid var(--border); }
+  .setting-description { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
   label { display: inline-flex; align-items: center; gap: 6px; }
-  .switch { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  .switch, .segments input { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  .segments {
+    display: grid; grid-template-columns: repeat(2, 1fr); padding: 2px;
+    background: var(--controlTrack-bgColor-rest); border-radius: 8px;
+    box-shadow: inset 0 0 0 1px var(--controlTrack-borderColor-rest);
+  }
+  .segments span {
+    width: 100%; padding: 3px 12px; border: 1px solid transparent; border-radius: 6px;
+    font-size: 14px; line-height: 20px; text-align: center; white-space: nowrap; cursor: pointer;
+  }
+  .segments input:not(:checked) + span:hover { background: var(--controlTrack-bgColor-hover); }
+  .segments input:checked + span {
+    background: var(--controlKnob-bgColor-rest); border-color: var(--controlKnob-borderColor-rest);
+    font-weight: 600; box-shadow: 0 1px 2px #0001;
+  }
+  .segments input:focus-visible + span { outline: 2px solid var(--focus-outlineColor); outline-offset: 1px; }
+  @media (max-width: 400px) {
+    .setting { gap: 10px; }
+    .segments span { padding-inline: 6px; }
+  }
   .switch-track { position: relative; display: block; width: 44px; height: 24px; border: 1px solid transparent; border-radius: 999px; background: var(--toggle-off); cursor: pointer; transition: background .25s; }
   .switch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--controlKnob-bgColor-rest); box-shadow: 0 1px 4px #0003; transition: transform .25s; }
   .switch:checked + .switch-track { background: var(--control-checked-bgColor-rest); }
@@ -191,12 +214,42 @@
       </svg>
     </button>
     <div id="settings" popover aria-label="Settings">
-      <section class="settings-section">
-        <label class="setting-row">Auto-convert <span><input type="checkbox" role="switch" class="switch" id="auto" checked><span class="switch-track" aria-hidden="true"></span></span></label>
-        <label class="setting-row" title="When off, all integer results must fit in signed 64 bits, including intermediate values.">Arbitrary-precision integers <span><input type="checkbox" role="switch" class="switch" id="bigint"><span class="switch-track" aria-hidden="true"></span></span></label>
-        <label class="setting-row">Bounds checking <span><input type="checkbox" role="switch" class="switch" id="boundsCheck"><span class="switch-track" aria-hidden="true"></span></span></label>
-        <label class="setting-row">Compact output <span><input type="checkbox" role="switch" class="switch" id="compact" checked><span class="switch-track" aria-hidden="true"></span></span></label>
-      </section>
+      <div class="setting">
+        <div>
+          <label class="setting-title" for="auto">Auto-convert</label>
+          <p class="setting-description" id="autoDescription">Convert as you type.</p>
+        </div>
+        <label><input type="checkbox" role="switch" class="switch" id="auto" aria-describedby="autoDescription" checked><span class="switch-track" aria-hidden="true"></span></label>
+      </div>
+      <hr class="settings-divider">
+      <div class="setting">
+        <div>
+          <span class="setting-title" id="integerModeLabel">Integer mode</span>
+          <p class="setting-description" id="integerModeDescription">Use 64-bit integers for speed or BigInt for arbitrarily large ones.</p>
+        </div>
+        <div class="segments" id="integerMode" role="radiogroup" aria-labelledby="integerModeLabel" aria-describedby="integerModeDescription">
+          <label>
+            <input type="radio" name="integerMode" id="int64" checked><span>64-bit</span>
+          </label>
+          <label>
+            <input type="radio" name="integerMode" id="bigint"><span>BigInt</span>
+          </label>
+        </div>
+      </div>
+      <div class="setting">
+        <div>
+          <label class="setting-title" for="boundsCheck">Bounds checking</label>
+          <p class="setting-description" id="boundsDescription">Check for out-of-bounds access and raise <code>IndexError</code> at the cost of performance.</p>
+        </div>
+        <label><input type="checkbox" role="switch" class="switch" id="boundsCheck" aria-describedby="boundsDescription"><span class="switch-track" aria-hidden="true"></span></label>
+      </div>
+      <div class="setting">
+        <div>
+          <label class="setting-title" for="compact">Compact output</label>
+          <p class="setting-description" id="compactDescription">Generate smaller, less readable code to fit submission size limits.</p>
+        </div>
+        <label><input type="checkbox" role="switch" class="switch" id="compact" aria-describedby="compactDescription"><span class="switch-track" aria-hidden="true"></span></label>
+      </div>
     </div>
     </div>
   </header>
@@ -527,9 +580,10 @@ colorScheme.addEventListener("change", () => {
   if (!savedTheme) applyTheme(colorScheme.matches);
 });
 const previousMode = load("competitive_transpiler.intOverflow", "");
-$("bigint").checked = load("competitive_transpiler.bigint", previousMode === "promote" ? "1" : "0") === "1";
+const useBigInt = load("competitive_transpiler.bigint", previousMode === "promote" ? "1" : "0") === "1";
+$(useBigInt ? "bigint" : "int64").checked = true;
 $("boundsCheck").checked = ["1", "check"].includes(load("competitive_transpiler.boundsCheck", "0"));
-$("compact").checked = load("competitive_transpiler.compact", "1") === "1";
+$("compact").checked = load("competitive_transpiler.compact", "0") === "1";
 $("auto").checked = load("competitive_transpiler.auto", "1") === "1";
 
 const worker = new Worker("worker.js");
@@ -622,7 +676,8 @@ worker.onmessage = (ev) => {
 
 $("convert").onclick = request;
 for (const id of ["bigint", "boundsCheck", "compact"]) {
-  $(id).addEventListener("change", () => {
+  const control = id === "bigint" ? $("integerMode") : $(id);
+  control.addEventListener("change", () => {
     save("competitive_transpiler." + id, $(id).checked ? "1" : "0");
     request();
   });

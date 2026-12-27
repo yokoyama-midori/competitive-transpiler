@@ -57,7 +57,7 @@ g++ -std=c++17 -O2 build/print_forms.cpp -o build/print_forms
 | --- | --- | --- | --- |
 | CLI / `compile_source` | 無効 | 無効 | 無効 |
 | `tests/run_tests.py` | 無効 | 有効 | 無効 |
-| ブラウザ版 | 無効 | 無効 | 有効 |
+| ブラウザ版 | 無効 | 無効 | 無効 |
 
 既定では中間結果も含めて整数が符号付き 64 ビットに収まることを前提とし、折り返しは保証しない。
 多倍長整数を使う場合は `--bigint`、添字の範囲外で `IndexError` を期待する場合は `--bounds-check` を指定する。
