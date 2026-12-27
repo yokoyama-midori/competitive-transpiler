@@ -429,6 +429,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         self.format_plans: dict[
             int, FormatPlan
         ] = {}  # str.format call (id) -> parsed format
+        self.format_placeholder_types: dict[
+            ast.Name, Type
+        ] = {}  # synthetic str.format field roots -> base element type
         self.none_binops: dict[
             int, str
         ] = {}  # binary operation with None (id) -> TypeError message
@@ -1075,6 +1078,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
 
     def analyze_all(self) -> None:
         self.cur_func = None
+        self.format_placeholder_types.clear()
         self.stmts(self.module_stmts, self.module_scope)
         done: set[int] = set()
         progress = True
@@ -2468,6 +2472,12 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         )
 
     def ty(self, e: ast.expr, scope: Scope, as_stmt: bool = False) -> Type:
+        if isinstance(e, ast.Name):
+            placeholder_type = self.format_placeholder_types.get(e)
+            if placeholder_type is not None:
+                if self.final:
+                    self.expr_types[id(e)] = placeholder_type
+                return placeholder_type
         if self.union_seen and isinstance(e, ast.Compare) and len(e.ops) > 1:
             lowered = self.union_chain(
                 e, scope
@@ -4698,6 +4708,20 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
 
     def call_itertools(self, path: str, e: ast.Call, scope: Scope) -> Type:
         name = path.split(".", 1)[1]
+        if name in ("starmap", "takewhile"):
+            self.args_exact(e, 2, path)
+            elems = self.iter_elems(e.args[1:], scope, path, e)
+            if elems is None:
+                return BOTTOM
+            if name == "takewhile":
+                self.fn_ret(e.args[0], elems, scope, e)
+                return TIter(elems[0])
+            row = elems[0]
+            if not isinstance(row, TTuple):
+                raise CompileError(
+                    "starmap requires fixed-length tuples", e.lineno
+                )
+            return TIter(self.fn_ret(e.args[0], list(row.elems), scope, e))
         if (
             name == "product"
             and len(e.args) == 1
@@ -4920,6 +4944,89 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                 raise CompileError("pairwise takes 1 argument", e.lineno)
             elem = elem_of(args[0])
             return TList(TTuple((elem, elem)))
+        if name in ("count", "repeat"):
+            names = (
+                ("start", "step") if name == "count" else ("object", "times")
+            )
+            what = (
+                "count takes start and step"
+                if name == "count"
+                else "repeat takes an object and an optional times"
+            )
+            if len(args) > 2 or any(k.arg not in names for k in e.keywords):
+                raise CompileError(what, e.lineno)
+            bound: dict[str, ast.expr] = {}
+            for i, a in enumerate(args):
+                bound[names[i]] = a
+            for k in e.keywords:
+                if k.arg in bound:
+                    raise CompileError(
+                        f"{name} got multiple values for argument {k.arg}",
+                        e.lineno,
+                    )
+                assert k.arg is not None
+                bound[k.arg] = k.value
+            if name == "count":
+                start_expr = bound.get("start")
+                step_expr = bound.get("step")
+                start = (
+                    INT if start_expr is None else self.ty(start_expr, scope)
+                )
+                step = INT if step_expr is None else self.ty(step_expr, scope)
+                if start == BOTTOM or step == BOTTOM:
+                    return TIter(BOTTOM)
+                start = INT if start == BOOL else start
+                if step_expr is None:
+                    step = start
+                else:
+                    step = INT if step == BOOL else step
+                if start not in (INT, FLOAT) or step not in (INT, FLOAT):
+                    raise CompileError(
+                        "count supports int and float start and step",
+                        e.lineno,
+                    )
+                if start != step:
+                    raise CompileError(
+                        f"count requires start and step of the same number type ({start} and {step})",
+                        e.lineno,
+                    )
+                return TIter(start)
+            if "object" not in bound:
+                raise CompileError("repeat requires an object", e.lineno)
+            elem = self.ty(bound["object"], scope)
+            times = bound.get("times")
+            if times is not None:
+                tt = self.ty(times, scope)
+                if tt not in (INT, BOOL, BOTTOM):
+                    raise CompileError(
+                        "repeat times must be an integer", e.lineno
+                    )
+            return TIter(elem)
+        if name == "cycle":
+            if kw or len(args) != 1:
+                raise CompileError("cycle takes 1 argument", e.lineno)
+            return TIter(elem_of(args[0]))
+        if name == "islice":
+            if kw or not 2 <= len(args) <= 4:
+                raise CompileError(
+                    "islice takes an iterable and 1 to 3 bounds", e.lineno
+                )
+            elem = elem_of(args[0])
+            for bound_expr in args[1:]:
+                if (
+                    isinstance(bound_expr, ast.Constant)
+                    and bound_expr.value is None
+                ):
+                    continue
+                t = self.ty(bound_expr, scope)
+                if isinstance(t, TOpt):
+                    if t.inner not in (INT, BOOL):
+                        raise CompileError(
+                            "islice bounds must be int or None", e.lineno
+                        )
+                else:
+                    self.expect_int(t, bound_expr)
+            return TIter(elem)
         raise CompileError(f"{path} is not supported", e.lineno)
 
     def call_operator(self, path: str, e: ast.Call, scope: Scope) -> Type:
@@ -5543,6 +5650,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         return STR
 
     def bi_int(self, e: ast.Call, scope: Scope) -> Type:
+        if not e.args and not e.keywords:
+            return INT
         base = self.int_base_arg(e)
         if base is not None:
             t0 = self.tyv(e.args[0], scope)
@@ -5691,6 +5800,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         return COMPLEX
 
     def bi_float(self, e: ast.Call, scope: Scope) -> Type:
+        if not e.args and not e.keywords:
+            return FLOAT
         self.args_exact(e, 1, "float")
         t = self.tyv(e.args[0], scope)
         if isinstance(t, TClass):
@@ -5705,6 +5816,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         return FLOAT
 
     def bi_str(self, e: ast.Call, scope: Scope) -> Type:
+        if not e.args and not e.keywords:
+            return STR
         if e.keywords:
             if e.args or len(e.keywords) != 1 or e.keywords[0].arg != "object":
                 raise CompileError("str takes 1 argument", e.lineno)
@@ -5715,6 +5828,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         return STR
 
     def bi_bool(self, e: ast.Call, scope: Scope) -> Type:
+        if not e.args and not e.keywords:
+            return BOOL
         self.args_exact(e, 1, "bool")
         self.ty(e.args[0], scope)
         return BOOL
@@ -5827,12 +5942,21 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     e.lineno,
                 )
         if keys:
-            if len(e.args) != 1:
-                raise CompileError(
-                    f"{name} supports key= only with a single iterable",
-                    e.lineno,
-                )
-            t = self.tyv(e.args[0], scope)
+            if len(e.args) < 1:
+                raise CompileError(f"{name} is missing arguments", e.lineno)
+            source = e.args[0]
+            if len(e.args) > 1:
+                # Multiple positional arguments with key= are evaluated as a
+                # list and share the single-iterable path. The key is evaluated
+                # once and the first element wins ties.
+                source = getattr(e, "_key_list", None)
+                if source is None:
+                    source = ast.copy_location(
+                        ast.List(elts=list(e.args), ctx=ast.Load()), e
+                    )
+                    e._key_list = source  # type: ignore[attr-defined]
+                self.dunder_calls[id(e)] = source
+            t = self.tyv(source, scope)
             if t == BOTTOM:
                 return BOTTOM
             lv = self.as_list_type(t)

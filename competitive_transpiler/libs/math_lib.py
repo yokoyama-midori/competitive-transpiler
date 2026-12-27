@@ -70,6 +70,7 @@ LIBS.func(
     FLOAT,
     "rt::MathHypot({*})",
     rest=P("coordinates", NUM_KIND),
+    rest_sequence="rt::MathHypotList({*})",
 )
 LIBS.func("math.lgamma", X, FLOAT, "std::lgamma(static_cast<double>({x}))")
 LIBS.func(
@@ -153,10 +154,20 @@ LIBS.func(
 )
 
 LIBS.func(
-    "math.gcd", [], INT, "rt::Gcd({*})", rest=P("integers", INT_FULL_KIND)
+    "math.gcd",
+    [],
+    INT,
+    "rt::Gcd({*})",
+    rest=P("integers", INT_FULL_KIND),
+    rest_sequence="rt::GcdList({*})",
 )
 LIBS.func(
-    "math.lcm", [], INT, "rt::Lcm({*})", rest=P("integers", INT_FULL_KIND)
+    "math.lcm",
+    [],
+    INT,
+    "rt::Lcm({*})",
+    rest=P("integers", INT_FULL_KIND),
+    rest_sequence="rt::LcmList({*})",
 )
 LIBS.func("math.isqrt", [P("n", INT_FULL_KIND)], INT, "rt::ISqrt({n})")
 LIBS.func("math.factorial", [P("n", INT_FULL_KIND)], INT, "rt::Factorial({n})")

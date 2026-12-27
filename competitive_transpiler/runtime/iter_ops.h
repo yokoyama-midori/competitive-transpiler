@@ -68,6 +68,29 @@ class FilterCursor {
   P pred_;
 };
 
+template <typename C, typename P>
+class TakeWhileCursor {
+ public:
+  using Elem = typename C::Elem;
+  using Slot = typename Iter<Elem>::Slot;
+
+  TakeWhileCursor(C cursor, P pred)
+      : cursor_(std::move(cursor)), pred_(std::move(pred)) {}
+
+  std::optional<Slot> operator()() {
+    if (done_) return std::nullopt;
+    auto value = cursor_();
+    if (value && Truth(pred_(CursorElem<Elem>(*value)))) return value;
+    done_ = true;
+    return std::nullopt;
+  }
+
+ private:
+  C cursor_;
+  P pred_;
+  bool done_ = false;
+};
+
 template <typename C, typename F>
 class FlatMapCursor {
  public:

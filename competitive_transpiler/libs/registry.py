@@ -30,9 +30,13 @@ from ..types import (
     NONE,
     STR,
     TFunc,
+    TIter,
+    TList,
     TOpaque,
     TOpt,
+    TTuple,
     TUnion,
+    TVTuple,
     Type,
     is_intlike,
     is_numeric,
@@ -152,6 +156,9 @@ class FuncSpec:
 
     callable_type: TFunc | None = None
     repr_params: tuple[str, ...] = ()  # arguments formatted with Repr/ToStr
+    # C++ format used when a starred sequence supplies the variadic arguments.
+    # The sequence is passed as the first variadic argument (`{*}`).
+    rest_sequence: str | None = None
 
 
 @dataclass(frozen=True)
@@ -268,6 +275,7 @@ class Registry:
         rest: P | None = None,
         callable_params: tuple[Type, ...] | None = None,
         repr_params: tuple[str, ...] = (),
+        rest_sequence: str | None = None,
     ) -> None:
         callable_type = None
         if callable_params is not None:
@@ -285,6 +293,7 @@ class Registry:
             build,
             callable_type,
             repr_params=repr_params,
+            rest_sequence=rest_sequence,
         )
 
     def method(
@@ -394,14 +403,22 @@ class Registry:
         return None
 
     # ------------------------------------------------------------ typing (from Infer)
-    def bind(self, spec: FuncSpec, e: ast.Call) -> dict[str, ast.expr]:
+    def bind(
+        self,
+        spec: FuncSpec,
+        e: ast.Call,
+        positional_args: list[ast.expr] | None = None,
+    ) -> dict[str, ast.expr]:
         """Group positional and keyword arguments by name (checking counts, duplicates, and required arguments)."""
         what = (
             spec.path
             if spec.receiver is None
             else f"{spec.receiver}.{spec.path}"
         )
-        if any(isinstance(a, ast.Starred) for a in e.args) or any(
+        positional_exprs = (
+            list(e.args) if positional_args is None else positional_args
+        )
+        if any(isinstance(a, ast.Starred) for a in positional_exprs) or any(
             k.arg is None for k in e.keywords
         ):
             raise CompileError(
@@ -409,13 +426,13 @@ class Registry:
             )
         names = [p.name for p in spec.params]
         positional = [p.name for p in spec.params if not p.kwonly]
-        if len(e.args) > len(positional) and spec.rest is None:
+        if len(positional_exprs) > len(positional) and spec.rest is None:
             raise CompileError(
                 f"{what} takes at most {len(positional)} positional arguments",
                 e.lineno,
             )
-        args: dict[str, ast.expr] = dict(zip(positional, e.args))
-        for i, a in enumerate(e.args[len(positional) :]):
+        args: dict[str, ast.expr] = dict(zip(positional, positional_exprs))
+        for i, a in enumerate(positional_exprs[len(positional) :]):
             args[f"*{i}"] = a  # variadic positional argument
         for k in e.keywords:
             if k.arg not in names or k.arg in args:
@@ -431,6 +448,117 @@ class Registry:
                 )
         return args
 
+    def expand_star_args(
+        self,
+        infer: "Infer",
+        spec: FuncSpec,
+        e: ast.Call,
+        scope: "Scope",
+    ) -> list[ast.expr]:
+        """Expand a starred positional argument once, before parameter binding."""
+        args = list(e.args)
+        if not any(isinstance(a, ast.Starred) for a in args):
+            return args
+        what = (
+            spec.path
+            if spec.receiver is None
+            else f"{spec.receiver}.{spec.path}"
+        )
+        if spec.build is not None or spec.check is not None:
+            raise CompileError(
+                f"{what} does not support starred arguments", e.lineno
+            )
+        if not isinstance(args[-1], ast.Starred) or any(
+            isinstance(a, ast.Starred) for a in args[:-1]
+        ):
+            raise CompileError(
+                "starred arguments are supported only as the last positional argument",
+                e.lineno,
+            )
+        star = args[-1]
+        assert isinstance(star, ast.Starred)
+        val = star.value
+        prefix = args[:-1]
+        st = unopt(infer.ty(val, scope))
+
+        def synth(node: ast.expr) -> ast.expr:
+            ast.copy_location(node, e)
+            ast.fix_missing_locations(node)
+            return node
+
+        def const(v: int) -> ast.expr:
+            return synth(ast.Constant(value=v))
+
+        def subscript(base: ast.expr, i: int) -> ast.expr:
+            return synth(
+                ast.Subscript(value=base, slice=const(i), ctx=ast.Load())
+            )
+
+        if isinstance(st, TTuple):
+            infer.star_seq_nodes.pop(id(e), None)
+            infer.star_arg_counts.pop(id(e), None)
+            return prefix + [subscript(val, i) for i in range(len(st.elems))]
+        if not (isinstance(st, (TList, TVTuple, TIter)) or st == BOTTOM):
+            raise CompileError(
+                f"starred arguments support only lists and tuples ({st})",
+                e.lineno,
+            )
+        seq: ast.expr = val
+        if isinstance(st, TIter):
+            seq = synth(
+                ast.Call(
+                    func=synth(ast.Name(id="list", ctx=ast.Load())),
+                    args=[val],
+                    keywords=[],
+                )
+            )
+            infer.star_seq_nodes[id(e)] = seq
+        else:
+            infer.star_seq_nodes.pop(id(e), None)
+        positional = [p for p in spec.params if not p.kwonly]
+        n_pos = len(positional)
+        need = max(n_pos - len(prefix), 0)
+        if any(
+            p.default is not REQUIRED for p in positional[len(prefix) : n_pos]
+        ):
+            raise CompileError(
+                "a starred argument followed by a parameter with a default is not supported",
+                e.lineno,
+            )
+        if spec.rest is None:
+            infer.star_arg_counts[id(e)] = (need, True)
+            return prefix + [subscript(seq, j) for j in range(need)]
+        if spec.rest_sequence is None:
+            raise CompileError(
+                f"starred arguments for the variadic arguments of {what} are not supported",
+                e.lineno,
+            )
+        tail = seq
+        if need:
+            tail = synth(
+                ast.Subscript(
+                    value=seq,
+                    slice=synth(
+                        ast.Slice(lower=const(need), upper=None, step=None)
+                    ),
+                    ctx=ast.Load(),
+                )
+            )
+        rest = synth(
+            ast.List(
+                elts=[synth(ast.Starred(value=tail, ctx=ast.Load()))],
+                ctx=ast.Load(),
+            )
+        )
+        rest._rest_sequence = True  # type: ignore[attr-defined]
+        infer.star_arg_counts[id(e)] = (need, False)
+        return (
+            prefix[:n_pos]
+            + [subscript(seq, j) for j in range(need)]
+            + [rest]
+            + prefix[n_pos:]
+        )
+
     def type_call(
         self, infer: "Infer", spec: FuncSpec, e: ast.Call, scope: "Scope"
     ) -> Type:
@@ -439,19 +567,34 @@ class Registry:
             if spec.receiver is None
             else f"{spec.receiver}.{spec.path}"
         )
-        args = self.bind(spec, e)
+        positional = self.expand_star_args(infer, spec, e, scope)
+        if any(isinstance(a, ast.Starred) for a in e.args):
+            infer.bound[id(e)] = positional
+        args = self.bind(spec, e, positional)
         infer.used_libs.add(spec.lib)
         types: dict[str, Type] = {}
         kinds = _kinds(spec, args)
         for name, a in args.items():
-            if (
-                kinds[name].natives
-                and infer.native_path(a, scope) in kinds[name].natives
-            ):
+            kind = kinds[name]
+            if getattr(a, "_rest_sequence", False):
+                t = infer.tyv(a, scope)
+                types[name] = t
+                elem = t.elem if isinstance(t, TList) else BOTTOM
+                if isinstance(elem, TUnion):
+                    raise CompileError(
+                        f"starred argument of {what} has union elements ({elem})",
+                        e.lineno,
+                    )
+                if elem != BOTTOM and not kind.accepts(elem):
+                    raise CompileError(
+                        f"argument {name} of {what} must be {kind.name} ({elem} was passed)",
+                        e.lineno,
+                    )
+                continue
+            if kind.natives and infer.native_path(a, scope) in kind.natives:
                 continue  # e.g. sys.stdout (no type)
             t = infer.tyv(a, scope)
             types[name] = t
-            kind = kinds[name]
             ok = t == BOTTOM or kind.accepts(t)
             if (
                 not ok
@@ -486,8 +629,14 @@ class Registry:
         receiver: ast.expr | None = None,
         expected: Type | None = None,
     ) -> str:
+        plan = gen.analysis.calls.get(e)
+        positional = (
+            list(plan.bound)
+            if plan is not None and plan.bound is not None
+            else None
+        )
         args = self.bind(
-            spec, e
+            spec, e, positional
         )  # same binding as typing (source order: positional, variadic `*0`..., keywords)
         for name in spec.repr_params:
             if name in args:
@@ -497,6 +646,8 @@ class Registry:
         kinds = _kinds(spec, args)
 
         def arg_code(x: ast.expr, n: str) -> str:
+            if getattr(x, "_rest_sequence", False):
+                return gen.cg(x)
             if kinds[n].natives:
                 p = gen.analysis.native_path(x, gen.scope)
                 if p in kinds[n].natives:
@@ -558,8 +709,19 @@ class Registry:
             )
             if receiver is not None:
                 values["self"] = c[0]
+            rest_sequence = any(
+                getattr(x, "_rest_sequence", False) for x in exprs
+            )
+            cpp = spec.cpp
+            if rest_sequence:
+                if spec.rest_sequence is None:
+                    raise CompileError(
+                        "internal error: missing variadic sequence format",
+                        e.lineno,
+                    )
+                cpp = spec.rest_sequence
             if (
-                "{result_ctype}" in spec.cpp
+                "{result_ctype}" in cpp
             ):  # C++ result type (e.g. findall's list[str] vs list[tuple])
                 # An empty container with undecided element types (e.g. Queue()) is filled from the destination type (expected)
                 values["result_ctype"] = gen.ct(
@@ -570,7 +732,7 @@ class Registry:
             result = (
                 spec.build(values)
                 if spec.build is not None
-                else spec.cpp.format(**values)
+                else cpp.format(**values)
             )
             if prechecks:
                 return (

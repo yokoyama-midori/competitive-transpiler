@@ -6,6 +6,7 @@ supported only as literals; they are parsed at transpile time and lowered to the
 
 from __future__ import annotations
 
+import _string  # type: ignore[reportMissingImports]
 import ast
 import re
 import string
@@ -192,6 +193,21 @@ def is_none(e: ast.expr) -> bool:
     return isinstance(e, ast.Constant) and e.value is None
 
 
+def parse_format_field(
+    field: str,
+) -> tuple[str | int, list[tuple[str, str | int]]]:
+    """Split a format field name into its argument name and access operations.
+
+    The argument name is "" for automatic numbering, an int for manual
+    numbering, or a keyword name. Access operations are ("index", int | str)
+    or ("attr", str).
+    """
+    base, rest = _string.formatter_field_name_split(field)
+    return base, [
+        ("attr" if is_attr else "index", key) for is_attr, key in rest
+    ]
+
+
 class FormatPlan:
     """The parsed format string. items is ('lit', string) or ('arg', argument index, conversion, format spec)."""
 
@@ -221,6 +237,7 @@ class StrInfer:
         str_args: dict[int, tuple]
         format_plans: dict[int, FormatPlan]
         percent_plans: dict[int, tuple]
+        format_placeholder_types: dict[ast.Name, Type]
 
         def ty(
             self, e: ast.expr, scope: Scope, as_stmt: bool = False
@@ -439,12 +456,11 @@ class StrInfer:
                 star_types = [BOTTOM] * need
                 star_list = True
             positional = []
-            for i in range(need):
-                sub = ast.Subscript(
-                    value=star, slice=ast.Constant(value=i), ctx=ast.Load()
-                )
-                ast.copy_location(sub, e)
-                positional.append(sub)
+            for i, t in enumerate(star_types):
+                placeholder = ast.Name(id=f"__format_star_{i}", ctx=ast.Load())
+                ast.copy_location(placeholder, e)
+                positional.append(placeholder)
+                self.format_placeholder_types[placeholder] = t
             order = positional
             types = {id(x): t for x, t in zip(positional, star_types)}
         else:
@@ -467,7 +483,13 @@ class StrInfer:
                 raise CompileError(
                     "nested {} in a format spec is not supported", e.lineno
                 )
-            if field == "":
+            try:
+                base, accesses = parse_format_field(field)
+            except ValueError as ex:
+                raise CompileError(
+                    f"invalid format field {{{field}}}: {ex}", e.lineno
+                )
+            if base == "":
                 if manual:
                     raise CompileError(
                         "cannot mix automatic and manual field numbering in a format string",
@@ -481,32 +503,49 @@ class StrInfer:
                         e.lineno,
                     )
                 arg = positional[idx]
-            elif field.isdigit():
+            elif isinstance(base, int):
                 if auto:
                     raise CompileError(
                         "cannot mix automatic and manual field numbering in a format string",
                         e.lineno,
                     )
                 manual = True
-                if int(field) >= len(positional):
+                if base >= len(positional):
                     raise CompileError(
-                        f"format field number {field} exceeds the {len(positional)} arguments",
+                        f"format field number {base} exceeds the {len(positional)} arguments",
                         e.lineno,
                     )
-                arg = positional[int(field)]
-            elif field.isidentifier():
-                if field not in named:
+                arg = positional[base]
+            elif isinstance(base, str) and base.isidentifier():
+                if base not in named:
                     raise CompileError(
-                        f"no argument named {field} in the format string",
+                        f"no argument named {base} in the format string",
                         e.lineno,
                     )
-                arg = named[field]
+                arg = named[base]
             else:
                 raise CompileError(
                     f"format field {{{field}}} is not supported (attribute or index access)",
                     e.lineno,
                 )
-            t = types[id(arg)]
+            expr = arg
+            for kind, key in accesses:
+                if kind == "index":
+                    sl = ast.Constant(value=key)
+                    ast.copy_location(sl, e)
+                    access: ast.expr = ast.Subscript(
+                        value=expr, slice=sl, ctx=ast.Load()
+                    )
+                else:
+                    assert isinstance(key, str)
+                    access = ast.Attribute(value=expr, attr=key, ctx=ast.Load())
+                ast.copy_location(access, e)
+                expr = access
+            t = (
+                self.ty(expr, scope)
+                if accesses or star is not None
+                else types[id(arg)]
+            )
             if (
                 spec
                 and conv is None
@@ -517,12 +556,8 @@ class StrInfer:
                 raise CompileError(
                     f"{t} cannot be used with a format spec", e.lineno
                 )
-            items.append(("arg", order.index(arg), conv, spec))
+            items.append(("arg", order.index(arg), conv, spec, expr))
         if star is not None:
-            items = [
-                ("sarg", it[1], it[2], it[3]) if it[0] == "arg" else it
-                for it in items
-            ]
             self.format_plans[id(e)] = FormatPlan(
                 items,
                 [star],
@@ -541,10 +576,16 @@ class StrInfer:
         for literal, field, spec, conv in parsed:
             if field is None:
                 continue
-            if field == "":
+            try:
+                base, _ = parse_format_field(field)
+            except ValueError as ex:
+                raise CompileError(
+                    f"invalid format field {{{field}}}: {ex}", e.lineno
+                )
+            if base == "":
                 auto += 1
-            elif field.isdigit():
-                manual = max(manual or 0, int(field) + 1)
+            elif isinstance(base, int):
+                manual = max(manual or 0, base + 1)
         if auto and manual is not None:
             raise CompileError(
                 "cannot mix automatic and manual field numbering in a format string",
@@ -860,50 +901,56 @@ class StrGen:
         from .codegen import container_prefix, cpp_str
 
         plan = self.analysis.format_plans[id(e)]
+        overrides: dict[int, str] = {}
         if plan.star_types is not None:
             seq = self.cg(plan.args[0])
             if plan.star_list:
                 seq = f"rt::AsList({seq})"
             seq_name = self.new_tmp("f")
             decls = [f"auto {seq_name} = {seq};"]
+            prefix = (
+                None
+                if plan.star_tuple
+                else (
+                    "List"
+                    if plan.star_list
+                    else container_prefix(self.type_of(plan.args[0]))
+                )
+            )
+            for item in plan.items:
+                if item[0] == "lit":
+                    continue
+                _, i, _, _, expr = item
+                root: ast.expr = expr
+                while isinstance(root, (ast.Subscript, ast.Attribute)):
+                    root = root.value
+                overrides[id(root)] = (
+                    f"std::get<{i}>({seq_name})"
+                    if plan.star_tuple
+                    else f"rt::{prefix}At({seq_name}, {i})"
+                )
+        else:
+            names = [self.new_tmp("f") for _ in plan.args]
+            decls = [
+                f"auto {n} = {self.cg(x)};" for n, x in zip(names, plan.args)
+            ]
+            overrides = {id(x): n for x, n in zip(plan.args, names)}
+        saved = self.expr_overrides
+        self.expr_overrides = saved | overrides
+        try:
             parts = ["rt::Str()"]
             for item in plan.items:
                 if item[0] == "lit":
                     parts.append(cpp_str(item[1]))
                 else:
-                    _, i, conv, spec = item
-                    if plan.star_tuple:
-                        code = f"std::get<{i}>({seq_name})"
-                    else:
-                        prefix = (
-                            "List"
-                            if plan.star_list
-                            else container_prefix(self.type_of(plan.args[0]))
-                        )
-                        code = f"rt::{prefix}At({seq_name}, {i})"
+                    _, _, conv, spec, expr = item
                     parts.append(
-                        self.format_piece(code, plan.star_types[i], conv, spec)
+                        self.format_piece(
+                            self.cg(expr), self.type_of(expr), conv, spec
+                        )
                     )
-            return (
-                "([&]() { "
-                + " ".join(decls)
-                + " return ("
-                + " + ".join(parts)
-                + "); })()"
-            )
-        names = [self.new_tmp("f") for _ in plan.args]
-        decls = [f"auto {n} = {self.cg(x)};" for n, x in zip(names, plan.args)]
-        parts = ["rt::Str()"]
-        for item in plan.items:
-            if item[0] == "lit":
-                parts.append(cpp_str(item[1]))
-            else:
-                _, i, conv, spec = item
-                parts.append(
-                    self.format_piece(
-                        names[i], self.type_of(plan.args[i]), conv, spec
-                    )
-                )
+        finally:
+            self.expr_overrides = saved
         return (
             "([&]() { "
             + " ".join(decls)

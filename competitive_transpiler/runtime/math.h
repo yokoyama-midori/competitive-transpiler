@@ -199,6 +199,59 @@ inline double MathHypot(Args... args) {
   return VectorNorm(vec, max, nan);
 }
 
+template <typename T, typename... Args>
+inline double MathHypotList(const List<T>& items, Args... args) {
+  std::vector<double> vec;
+  vec.reserve(static_cast<size_t>(items.size()) + sizeof...(Args));
+  double max = 0.0;
+  bool nan = false;
+  auto add = [&](double value) {
+    const double v = std::fabs(value);
+    if (std::isnan(v)) nan = true;
+    if (v > max) max = v;
+    vec.push_back(v);
+  };
+  for (const auto& item : items.vec()) {
+    if constexpr (std::is_same_v<std::decay_t<decltype(item)>, Bool8>) {
+      add(static_cast<bool>(item) ? 1.0 : 0.0);
+    } else {
+      add(static_cast<double>(item));
+    }
+  }
+  (add(static_cast<double>(args)), ...);
+  return VectorNorm(vec, max, nan);
+}
+
+template <typename T, typename... Args>
+inline Int GcdList(const List<T>& items, Args... args) {
+  Int result = 0;
+  auto convert = [](const auto& item) -> Int {
+    if constexpr (std::is_same_v<std::decay_t<decltype(item)>, Bool8>) {
+      return Int(static_cast<bool>(item) ? 1 : 0);
+    } else {
+      return static_cast<Int>(item);
+    }
+  };
+  for (const auto& item : items.vec()) result = GcdOf(result, convert(item));
+  ((result = GcdOf(result, args)), ...);
+  return result;
+}
+
+template <typename T, typename... Args>
+inline Int LcmList(const List<T>& items, Args... args) {
+  Int result = 1;
+  auto convert = [](const auto& item) -> Int {
+    if constexpr (std::is_same_v<std::decay_t<decltype(item)>, Bool8>) {
+      return Int(static_cast<bool>(item) ? 1 : 0);
+    } else {
+      return static_cast<Int>(item);
+    }
+  };
+  for (const auto& item : items.vec()) result = LcmOf(result, convert(item));
+  ((result = LcmOf(result, args)), ...);
+  return result;
+}
+
 inline bool MathIsClose(double a, double b, double rel_tol, double abs_tol) {
   if (rel_tol < 0.0 || abs_tol < 0.0)
     Fatal("ValueError", "tolerances must be non-negative");

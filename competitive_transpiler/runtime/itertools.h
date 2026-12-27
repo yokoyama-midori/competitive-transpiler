@@ -538,6 +538,156 @@ List<T> Compress(const List<T>& data, const List<U>& selectors) {
   return result;
 }
 
+// Lazy iterators for count, cycle, repeat, and islice. They pull values on
+// demand, so infinite sequences are never materialized.
+
+template <typename T>
+Iter<T> CountIter(const T& start, const T& step) {
+  return Iter<T>::FromPull(
+      [value = start, step = step,
+       first = true]() mutable -> std::optional<typename Iter<T>::Slot> {
+        if (!first) value = value + step;
+        first = false;
+        return static_cast<typename Iter<T>::Slot>(value);
+      });
+}
+
+template <typename T>
+Iter<T> RepeatForever(const T& value) {
+  return Iter<T>::FromPull([value]() -> std::optional<typename Iter<T>::Slot> {
+    return static_cast<typename Iter<T>::Slot>(value);
+  });
+}
+
+template <typename T>
+Iter<T> RepeatIter(const T& value, const Int& times) {
+  return Iter<T>::FromPull(
+      [value = value,
+       remaining = times]() mutable -> std::optional<typename Iter<T>::Slot> {
+        if (remaining <= Int(0)) return std::nullopt;
+        remaining = remaining - Int(1);
+        return static_cast<typename Iter<T>::Slot>(value);
+      });
+}
+
+// cycle: yields the cached items as they are consumed, then repeats the cache
+// forever. An empty input yields nothing.
+template <typename C>
+class CycleCursor {
+ public:
+  using Elem = typename C::Elem;
+  using Slot = typename Iter<Elem>::Slot;
+
+  explicit CycleCursor(C cursor) : cursor_(std::move(cursor)) {}
+
+  std::optional<Slot> operator()() {
+    if (!exhausted_) {
+      auto value = cursor_();
+      if (value) {
+        items_.push_back(*value);
+        return value;
+      }
+      exhausted_ = true;
+    }
+    if (items_.empty()) return std::nullopt;
+    Slot value = items_[index_];
+    if (++index_ == items_.size()) index_ = 0;
+    return value;
+  }
+
+ private:
+  C cursor_;
+  std::vector<Slot> items_;
+  size_t index_ = 0;
+  bool exhausted_ = false;
+};
+
+template <typename C>
+Iter<typename C::Elem> Cycle(C cursor) {
+  return BoxCursor(CycleCursor<C>(std::move(cursor)));
+}
+
+// islice(iterable, start, stop, step): start and stop are optional and step is
+// a positive optional. The bounds are validated when the iterator is created.
+template <typename C>
+class IsliceCursor {
+ public:
+  using Elem = typename C::Elem;
+  using Slot = typename Iter<Elem>::Slot;
+
+  IsliceCursor(C cursor, const std::optional<Int>& start,
+               const std::optional<Int>& stop, const std::optional<Int>& step)
+      : cursor_(std::move(cursor)),
+        start_(start.value_or(Int(0))),
+        stop_(stop),
+        step_(step.value_or(Int(1))),
+        remaining_(start_) {
+    const Int kMax = Int(std::numeric_limits<int64_t>::max());
+    if (start_ < Int(0) || start_ > kMax) {
+      Fatal("ValueError",
+            "Indices for islice() must be None or an integer: 0 <= x <= "
+            "sys.maxsize.");
+    }
+    if (stop_ && (*stop_ < Int(0) || *stop_ > kMax)) {
+      Fatal("ValueError",
+            "Stop argument for islice() must be None or an integer: 0 <= x "
+            "<= sys.maxsize.");
+    }
+    if (step_ <= Int(0) || step_ > kMax) {
+      Fatal("ValueError",
+            "Step for islice() must be a positive integer or None.");
+    }
+  }
+
+  std::optional<Slot> operator()() {
+    if (done_) return std::nullopt;
+    while (remaining_ > Int(0)) {
+      // The initial start items are consumed even when stop is smaller, but
+      // later skips stop at stop as in CPython.
+      if (!initial_ && stop_ && position_ >= *stop_) {
+        done_ = true;
+        return std::nullopt;
+      }
+      if (!cursor_()) {
+        done_ = true;
+        return std::nullopt;
+      }
+      position_ = position_ + Int(1);
+      remaining_ = remaining_ - Int(1);
+    }
+    initial_ = false;
+    if (stop_ && position_ >= *stop_) {
+      done_ = true;
+      return std::nullopt;
+    }
+    auto value = cursor_();
+    if (!value) {
+      done_ = true;
+      return std::nullopt;
+    }
+    position_ = position_ + Int(1);
+    remaining_ = step_ - Int(1);
+    return value;
+  }
+
+ private:
+  C cursor_;
+  Int start_;
+  std::optional<Int> stop_;
+  Int step_;
+  Int position_ = Int(0);
+  Int remaining_;
+  bool initial_ = true;
+  bool done_ = false;
+};
+
+template <typename C>
+Iter<typename C::Elem> Islice(C cursor, const std::optional<Int>& start,
+                              const std::optional<Int>& stop,
+                              const std::optional<Int>& step) {
+  return BoxCursor(IsliceCursor<C>(std::move(cursor), start, stop, step));
+}
+
 }  // namespace rt
 
 #endif  // COMPETITIVE_TRANSPILER_RUNTIME_ITERTOOLS_H_

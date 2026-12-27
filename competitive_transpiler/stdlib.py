@@ -118,8 +118,10 @@ def qualified_builtin(path: str | None) -> str | None:
     return None
 
 
-# itertools functions (results are built eagerly as lists; infinite count, cycle, and repeat are not supported)
+# itertools functions (the eager functions build lists; count, cycle, repeat, and islice are lazy iterators)
 ITERTOOLS = {
+    "itertools.starmap",
+    "itertools.takewhile",
     "itertools.permutations",
     "itertools.combinations",
     "itertools.combinations_with_replacement",
@@ -132,6 +134,10 @@ ITERTOOLS = {
     "heapq.merge",  # heapq.merge also builds the result eagerly as a list
     "itertools.zip_longest",
     "itertools.compress",
+    "itertools.count",
+    "itertools.cycle",
+    "itertools.repeat",
+    "itertools.islice",
 }
 
 # operator functions. Arithmetic can be called directly or passed as a function to key= etc.; others only as function values.

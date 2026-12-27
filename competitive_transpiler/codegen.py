@@ -1483,7 +1483,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and isinstance(unopt(self.cur_func.ret), TIter)
         )
         capture = "=" if escapes else "&"
-        if name == "filter":
+        if name in ("filter", "takewhile"):
             mapper = (
                 "[](const auto& x) -> const auto& { return x; }"
                 if is_none(fn)
@@ -1494,6 +1494,19 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     unary_arg=lambda: self.elem_of_source(sources[0]),
                 )
             )
+        elif name == "starmap":
+            row = self.elem_of_source(sources[0])
+            assert isinstance(row, TTuple)
+            result = self.type_v(call)
+            assert isinstance(result, TIter)
+            fn_code = self.callable_code(
+                fn,
+                len(row.elems),
+                capture=capture,
+                ret_type=result.elem,
+                unary_arg=lambda: row.elems[0],
+            )
+            mapper = f"[f = {fn_code}](const auto& row) mutable {{ return std::apply(f, row); }}"
         else:
             result = self.analysis.as_list_type(self.type_v(call))
             mapper = self.callable_code(
@@ -1508,6 +1521,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         def build(f: str, cursors: list[str]) -> str:
             if len(cursors) > 1:
                 return f"rt::MapCursorN({f}, {', '.join(cursors)})"
+            if name == "takewhile":
+                return f"rt::TakeWhileCursor({cursors[0]}, {f})"
             method = "FilterCursor" if name == "filter" else "MapCursor"
             return f"rt::{method}({cursors[0]}, {f})"
 
@@ -5759,6 +5774,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def cg_itertools(self, path: str, e: ast.Call) -> str:
         name = path.split(".", 1)[1]
+        if name in ("starmap", "takewhile"):
+            return f"rt::BoxCursor({self.transform_cursor(name, e)})"
         a = list(e.args)
         kw = {k.arg: k.value for k in e.keywords}
 
@@ -5861,6 +5878,62 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::ChainFrom<{self.ct(t, e, ': chain.from_iterable')}>({self.cg(a[0])})"
         if name == "pairwise":
             return f"rt::Pairwise({src(a[0])})"
+        if name in ("count", "repeat"):
+            result = self.type_of(e)
+            assert isinstance(result, TIter)
+            et = self.ct(result.elem, e, f": {name}")
+            names = (
+                ("start", "step") if name == "count" else ("object", "times")
+            )
+            # Preserve source order until the operands have been evaluated.
+            bound: dict[str, ast.expr] = dict(zip(names, a))
+            for k in e.keywords:
+                assert k.arg is not None
+                bound[k.arg] = k.value
+            codes = []
+            for param, x in bound.items():
+                code = self.cg(x)
+                if param == "times" or (name == "count" and result.elem == INT):
+                    code = self.as_int(code, self.type_of(x))
+                codes.append(code)
+
+            def build_iterator(c: list[str]) -> str:
+                args = dict(zip(bound, c))
+                if name == "count":
+                    start = args.get("start", f"{et}(0)")
+                    step = args.get("step", f"{et}(1)")
+                    return f"rt::CountIter<{et}>({start}, {step})"
+                obj = args["object"]
+                if "times" not in args:
+                    return f"rt::RepeatForever<{et}>({obj})"
+                return f"rt::RepeatIter<{et}>({obj}, {args['times']})"
+
+            return self.ordered(list(bound.values()), codes, build_iterator)
+        if name == "cycle":
+            return f"rt::Cycle({self.pull_source(a[0])})"
+        if name == "islice":
+
+            def islice_arg(x: ast.expr) -> str:
+                if isinstance(x, ast.Constant) and x.value is None:
+                    return "std::nullopt"
+                t = self.type_of(x)
+                if isinstance(t, TOpt):
+                    return self.cg(x)
+                return f"std::optional<rt::Int>({self.as_int(self.cg(x), t)})"
+
+            codes = [self.pull_source(a[0])] + [islice_arg(x) for x in a[1:]]
+
+            def build_islice(c: list[str]) -> str:
+                if len(a) == 2:
+                    return (
+                        f"rt::Islice({c[0]}, std::nullopt, {c[1]}, "
+                        "std::nullopt)"
+                    )
+                if len(a) == 3:
+                    return f"rt::Islice({c[0]}, {c[1]}, {c[2]}, std::nullopt)"
+                return f"rt::Islice({c[0]}, {c[1]}, {c[2]}, {c[3]})"
+
+            return self.ordered(list(a), codes, build_islice)
         raise CompileError(f"{path} is not supported", e.lineno)
 
     def cg_exit_callback(self, e: ast.Call) -> str:
@@ -6546,9 +6619,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         a = e.args
         cgv = lambda x, exp=None: self.cgv(x, exp, name)  # noqa: E731
         conv = self.analysis.dunder_calls.get(id(e))
-        if conv is not None and name in (
-            "max",
-            "min",
+        if (
+            conv is not None
+            and isinstance(conv, ast.Call)
+            and name in ("max", "min")
         ):  # 3+ arguments including a union: emit as nested 2-argument calls
             return self.cg(conv)
         if conv is not None and name in (
@@ -6695,6 +6769,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ):  # e.g. int(Decimal)
             return LIBS.emit_unary(name, cgv(a[0]), self.type_v(a[0]))
         if name == "int":
+            if not a and not e.keywords:
+                return self.cg_Constant(ast.Constant(value=0), None)
             base = self.analysis.int_base_arg(e)
             if base is not None:
                 if isinstance(self.type_v(a[0]), TUnion):
@@ -6736,8 +6812,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
             return self.ordered(args, [self.cg(x) for x in args], make)
         if name == "float":
+            if not a and not e.keywords:
+                return self.cg_Constant(ast.Constant(value=0.0), None)
             return f"rt::{conversion_name(self.type_v(a[0]), 'float')}({cgv(a[0])})"
         if name == "str":
+            if not a and not e.keywords:
+                return self.cg_Constant(ast.Constant(value=""), None)
             arg = (
                 a[0]
                 if a
@@ -6771,6 +6851,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.note_repr(self.type_of(a[0]))
             return f"rt::Str(rt::Ascii(rt::Str(rt::Repr({self.cg(a[0])}))))"
         if name == "bool":
+            if not a and not e.keywords:
+                return self.cg_Constant(ast.Constant(value=False), None)
             if self.type_v(a[0]) == MEMORYVIEW:
                 return f"(rt::MemoryViewLen({cgv(a[0])}) != 0)"
             if isinstance(self.type_of(a[0]), TClass):
@@ -6877,8 +6959,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 et = self.ct(self.type_of(e), e, f": {name} value")
                 return f"rt::{name.capitalize()}Default<{et}>({src}, ({et})({cgv(e.keywords[0].value)}))"
             if e.keywords:
-                src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
-                return f"rt::{name.capitalize()}By({src}, {self.callable_code(e.keywords[0].value, 1, unary_arg=lambda: self.elem_of_source(a[0]))})"
+                source = a[0] if len(a) == 1 else conv
+                assert source is not None
+                key = e.keywords[0].value
+                src_tmp = self.new_tmp("src")
+                key_tmp = self.new_tmp("key")
+                src_code = self.as_list_code(cgv(source), self.type_v(source))
+                key_code = self.callable_code(
+                    key,
+                    1,
+                    unary_arg=lambda: self.elem_of_source(source),
+                )
+                return (
+                    "([&]() { "
+                    f"auto {src_tmp} = {src_code}; "
+                    f"auto {key_tmp} = {key_code}; "
+                    f"return rt::{name.capitalize()}By({src_tmp}, {key_tmp}); }})()"
+                )
             if len(a) == 2:
                 t = unopt(self.type_of(e))
                 if isinstance(t, TUnion):
