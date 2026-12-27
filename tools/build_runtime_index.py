@@ -32,6 +32,7 @@ RECORDS = {
     K.CLASS_TEMPLATE_PARTIAL_SPECIALIZATION,
 }
 FUNCTIONS = {K.FUNCTION_DECL, K.FUNCTION_TEMPLATE, K.CXX_METHOD}
+TYPE_ALIASES = {K.TYPE_ALIAS_DECL, K.TYPE_ALIAS_TEMPLATE_DECL}
 
 
 def blank_comments(source: bytes, tokens) -> bytes:
@@ -79,6 +80,10 @@ def candidates(parent, source: bytes, code: bytes):
             # Static data members can have observable initialization effects.
             if any(d.kind == K.VAR_DECL for d in decl.get_children()):
                 continue
+        elif decl.kind in TYPE_ALIASES:
+            # Aliases inside records stay with the enclosing record.
+            if parent.kind != K.NAMESPACE:
+                continue
         elif decl.kind in FUNCTIONS:
             # Keep operators, special members, virtual dispatch and library
             # customization points that may be called without a named use.
@@ -111,14 +116,26 @@ def candidates(parent, source: bytes, code: bytes):
                 continue
         else:
             continue
-        if not decl.spelling or not decl.is_definition():
+        if not decl.spelling:
+            continue
+        # Namespace-level declarations only matter while a live definition
+        # refers to their name. Member declarations stay inside their record.
+        if (
+            decl.kind not in TYPE_ALIASES
+            and not decl.is_definition()
+            and parent.kind != K.NAMESPACE
+        ):
             continue
         lo, hi = decl.extent.start.offset, decl.extent.end.offset
         start = source.rfind(b"\n", 0, lo) + 1
         end = source.find(b"\n", hi) + 1
         if (
             not end
-            or source[start:lo].strip()
+            # Keep leading attributes in the removed range instead of
+            # stranding them in front of the next declaration.
+            or not re.fullmatch(
+                rb"(?:[ \t]|\s*\[\[[^\]]*\]\])*", source[start:lo]
+            )
             or not re.fullmatch(rb"\s*;?\s*(?://.*)?\n", source[hi:end])
         ):
             continue

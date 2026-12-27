@@ -11,7 +11,7 @@ from .cpp_tokens import runtime_tag
 
 DIRECTORY = Path(__file__).with_name("runtime")
 INDEX = DIRECTORY / "INDEX"
-VERSION = 4
+VERSION = 5
 
 
 def fingerprint(headers: dict[str, bytes]) -> str:

@@ -1228,8 +1228,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         out.append("}")
         out.append("}  // namespace user")
         out += self.gen_hasher_defs()
-        out.append("int main(int argc, char** argv) {")
-        out.append("  rt::SetArgv(argc, argv);")
+        generated = scan("\n".join(out), generated=True)
+        roots = generated.roots()
+        out = []
+        if "Argv" in roots:
+            out.append("int main(int argc, char** argv) {")
+            out.append("  rt::SetArgv(argc, argv);")
+        else:
+            out.append("int main() {")
         out.append("  std::ios::sync_with_stdio(false);")
         out.append("  std::cin.tie(nullptr);")
         out.append("  rt::flush_at_exit = rt::FlushAtExit<rt::FlushStdio>;")
@@ -1261,7 +1267,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         # Flush output and exit without running destructors (avoid stack overflow while freeing long chains at exit)
         out.append("  rt::ExitProcess(0);")
         out.append("}")
-        code = "\n".join(out) + "\n"
+        main = scan("\n".join(out) + "\n", generated=True)
+        roots.update(main.roots())
+        generated.append(main)
         files = list(
             LIBS.runtime_for(self.analysis.used_libs)
         )  # runtime files declared by libs libraries
@@ -1277,8 +1285,6 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 "bigint",
                 "int_promote",
             ]  # arbitrary-precision integers and their operations
-        generated = scan(code, generated=True)
-        roots = generated.roots()
         names = select(roots, required=files)
         if (
             "exception_detail" not in names
@@ -3071,29 +3077,44 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 start, stop, step = args[0], args[1], "1"
             else:
                 start, stop, step = args
-            i, a, b, st = (self.new_tmp(x) for x in "iabs")
-            em.emit("{")
-            em.level += 1
-            em.emit(
-                f"rt::Int {a} = {start}; rt::Int {b} = {stop}; rt::Int {st} = {step};"
+            step_expr = it.args[2] if len(it.args) == 3 else None
+            constant_step = (
+                with_scope(iter_scope, lambda: self.const_int_of(step_expr))
+                if step_expr is not None
+                else 1
             )
-            if len(args) == 3:
+            i, b = self.new_tmp("i"), self.new_tmp("b")
+            unit_step = constant_step in (1, -1)
+            if unit_step:
+                # Evaluate bounds once, left to right. A unit step cannot
+                # overflow because the stop value is excluded.
+                comparison, advance = (
+                    ("<", "++") if constant_step == 1 else (">", "--")
+                )
+                em.emit(
+                    f"for (rt::Int {i} = {start}, {b} = {stop}; "
+                    f"{i} {comparison} {b}; {advance}{i}) {{"
+                )
+            else:
+                a, st = self.new_tmp("a"), self.new_tmp("s")
+                em.emit("{")
+                em.level += 1
+                em.emit(
+                    f"rt::Int {a} = {start}; rt::Int {b} = {stop}; rt::Int {st} = {step};"
+                )
                 em.emit(f"rt::CheckRangeStep({st});")
-            advance = (
-                f"{i} = rt::RangeNext({i}, {b}, {st})"
-                if len(args) == 3
-                else f"{i} += {st}"
-            )  # step 1 cannot overflow
-            em.emit(
-                f"for (rt::Int {i} = {a}; rt::RangeContinues({i}, {b}, {st}); {advance}) {{"
-            )
+                em.emit(
+                    f"for (rt::Int {i} = {a}; rt::RangeContinues({i}, {b}, {st}); "
+                    f"{i} = rt::RangeNext({i}, {b}, {st})) {{"
+                )
             em.level += 1
             self.assign_loop_var(target, i, INT, it)
             body_cb()
             em.level -= 1
             em.emit("}")
-            em.level -= 1
-            em.emit("}")
+            if not unit_step:
+                em.level -= 1
+                em.emit("}")
             return
 
         it_type = self.type_of(it)
