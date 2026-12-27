@@ -3967,7 +3967,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(t, TClass):
             return self.class_unary_code(e.op, x, t)
         if isinstance(e.op, ast.USub):
-            if is_intlike(t):
+            if is_intlike(t) and self.int_overflow != "wrap":
                 return f"rt::INeg({self.as_int(x, t)})"
             return f"(-{self.as_int(x, t)})"
         if isinstance(e.op, ast.UAdd):
@@ -4184,11 +4184,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::{container_prefix(kind)}Add({left}, {right})"
             if lt == STR:
                 return f"({left} + {right})"
-            if both_int:
+            if both_int and self.int_overflow != "wrap":
                 return f"rt::IAdd({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} + {self.mixed_num(right, rt, lt)})"
         if isinstance(op, ast.Sub):
-            if both_int:
+            if both_int and self.int_overflow != "wrap":
                 return f"rt::ISub({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} - {self.mixed_num(right, rt, lt)})"
         if isinstance(op, ast.Mult):
@@ -4221,7 +4221,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else:
                     prefix = "List"
                 return f"rt::{prefix}Mul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
-            if both_int:
+            if both_int and self.int_overflow != "wrap":
                 return f"rt::IMul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} * {self.mixed_num(right, rt, lt)})"
         if isinstance(op, ast.Div):
@@ -4248,6 +4248,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             sym = {ast.BitAnd: "&", ast.BitOr: "|", ast.BitXor: "^"}[type(op)]
             if lt == BOOL and rt == BOOL:
                 return f"((bool)(({left}) {sym} ({right})))"
+            if both_int and self.int_overflow == "wrap":
+                return (
+                    f"({self.as_int(left, lt)} {sym} {self.as_int(right, rt)})"
+                )
             return f"((rt::Int)({left}) {sym} (rt::Int)({right}))"
         if isinstance(op, (ast.LShift, ast.RShift)):
             fn = "rt::IShl" if isinstance(op, ast.LShift) else "rt::IShr"

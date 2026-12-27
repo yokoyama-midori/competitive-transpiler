@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
         "--int-overflow",
         choices=INT_OVERFLOW_MODES,
         default=DEFAULT_INT_OVERFLOW,
-        help="Integer overflow: wrap around signed 64-bit (default), "
+        help="Integer overflow: assume all intermediate results fit signed 64-bit (wrap, default), "
         "raise OverflowError (check), or use arbitrary precision (promote).",
     )
     ap.add_argument(

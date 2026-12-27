@@ -63,8 +63,8 @@ def compile_source(
     bounds_check: index bounds checking. "check" raises IndexError out of range;
     "off" does not check (negative indices still count from the end).
     int_overflow: handling of integer operations beyond 64 bits. "check" raises
-    OverflowError, "wrap" wraps around as two's complement without checking, and
-    "promote" makes Python ints arbitrary-precision (the Int class).
+    OverflowError, "wrap" assumes all results (including intermediates) fit in
+    signed 64 bits, and "promote" uses arbitrary-precision integers (the Int class).
     """
     if int_overflow not in INT_OVERFLOW_MODES:
         raise ValueError(

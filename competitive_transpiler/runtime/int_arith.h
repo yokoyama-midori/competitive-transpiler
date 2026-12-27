@@ -3,8 +3,8 @@
 // By default a result that does not fit raises OverflowError (CPython has no
 // such error: the program would continue with a larger integer). Defining
 // COMPETITIVE_TRANSPILER_INT_WRAP (competitive_transpiler --int-overflow=wrap)
-// selects the unchecked behavior instead: the result wraps around in two's
-// complement.
+// selects unchecked behavior: results and intermediate values are assumed to
+// fit in signed 64 bits, and wraparound is not guaranteed.
 
 // The type representing Python int. With --int-overflow=promote, 00b_bigint
 // makes it an arbitrary-precision class.
@@ -104,8 +104,7 @@ bool ComplexKey(const U& x, K& key) {
 
 inline int64_t IAdd(int64_t a, int64_t b) {
 #ifdef COMPETITIVE_TRANSPILER_INT_WRAP
-  return static_cast<int64_t>(static_cast<uint64_t>(a) +
-                              static_cast<uint64_t>(b));
+  return a + b;
 #else
   int64_t r;
   if (__builtin_add_overflow(a, b, &r)) IntOverflow();
@@ -115,8 +114,7 @@ inline int64_t IAdd(int64_t a, int64_t b) {
 
 inline int64_t ISub(int64_t a, int64_t b) {
 #ifdef COMPETITIVE_TRANSPILER_INT_WRAP
-  return static_cast<int64_t>(static_cast<uint64_t>(a) -
-                              static_cast<uint64_t>(b));
+  return a - b;
 #else
   int64_t r;
   if (__builtin_sub_overflow(a, b, &r)) IntOverflow();
@@ -126,8 +124,7 @@ inline int64_t ISub(int64_t a, int64_t b) {
 
 inline int64_t IMul(int64_t a, int64_t b) {
 #ifdef COMPETITIVE_TRANSPILER_INT_WRAP
-  return static_cast<int64_t>(static_cast<uint64_t>(a) *
-                              static_cast<uint64_t>(b));
+  return a * b;
 #else
   int64_t r;
   if (__builtin_mul_overflow(a, b, &r)) IntOverflow();

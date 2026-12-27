@@ -58,7 +58,7 @@ g++ -std=c++17 -O2 build/print_forms.cpp -o build/print_forms
 | CLI / `compile_source` | `wrap` | `off` | 無効 |
 | `tests/run_tests.py` | `check` | `check` | 無効 |
 
-ブラウザ版では圧縮が既定で有効。整数の `wrap` は 64 ビットで折り返し、`check` は範囲外で
+ブラウザ版では圧縮が既定で有効。整数の `wrap` は中間結果も含め符号付き 64 ビットに収まることを前提とし、折り返しは保証しない。`check` は範囲外で
 `OverflowError`、`promote` は多倍長整数を使う。添字の範囲外で `IndexError` を期待するなら
 `--bounds-check=check` にする。まず生成ファイル冒頭のオプションを確認する。
 
