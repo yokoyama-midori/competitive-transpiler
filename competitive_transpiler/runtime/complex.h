@@ -3,7 +3,7 @@
 // equality for mixed int / bool / float / complex operands. A complex value
 // is Complex (std::complex<double>, defined in prelude.h); integers convert
 // through double like float(int), so an integer too large for a double raises
-// OverflowError (in promote mode, via Int::ToDouble()).
+// OverflowError (with --bigint, via Int::ToDouble()).
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_H_
 #include "prelude.h"
@@ -300,7 +300,7 @@ inline Complex ComplexPow(const A& a, const B& b) {
 }
 
 // Equality with an integer operand is exact (2**60 + 1 is not complex(2**60),
-// and a huge promote Int may exceed the double range): ComplexKey (in
+// and a huge Int with --bigint may exceed the double range): ComplexKey (in
 // int_arith.h) converts the complex operand to the integer type exactly, or
 // reports that no such integer exists. Other types compare componentwise.
 template <typename A, typename B>

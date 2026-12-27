@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/matrix_det_mod_2
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import sys
 
 input = sys.stdin.readline

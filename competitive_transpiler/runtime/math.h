@@ -105,7 +105,7 @@ inline int64_t Comb(int64_t n, int64_t k) {
   k = std::min(k, n - k);
   __int128 result = 1;
   for (int64_t i = 1; i <= k; ++i) result = result * (n - k + i) / i;
-#ifndef COMPETITIVE_TRANSPILER_INT_WRAP
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   if (result > INT64_MAX) IntOverflow();
 #endif
   return static_cast<int64_t>(result);
@@ -402,7 +402,7 @@ inline double MathErfc(double x) {
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// --int-overflow=promote: arbitrary-precision integers
+// --bigint: arbitrary-precision integers
 inline Int GcdOf(const Int& a, const Int& b) { return Int::Gcd(a, b); }
 inline Int LcmOf(const Int& a, const Int& b) {
   if (a.IsZero() || b.IsZero()) return Int();

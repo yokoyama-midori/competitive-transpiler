@@ -13,11 +13,13 @@ from .errors import CompileError, Diagnostics
 from .infer import Infer
 from .passes import run_passes
 
-INT_OVERFLOW_MODES = ("check", "wrap", "promote")
-BOUNDS_CHECK_MODES = ("check", "off")
-DEFAULT_INT_OVERFLOW = "wrap"
-DEFAULT_BOUNDS_CHECK = "off"
 MODULE_DUNDERS = ("__name__", "__file__")
+
+
+def _require_bool(name: str, value: object) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a bool, not {type(value).__name__}")
+    return value
 
 
 def module_dunder_references(src: str, filename: str) -> set[str]:
@@ -53,33 +55,32 @@ def compile_source(
     src: str,
     filename: str = "<source>",
     diag: Diagnostics | None = None,
-    int_overflow: str = DEFAULT_INT_OVERFLOW,
-    bounds_check: str = DEFAULT_BOUNDS_CHECK,
     *,
+    bigint: bool = False,
+    bounds_check: bool = False,
     compact: bool = False,
 ) -> str:
     """Compile Python source into a standalone C++ program.
 
-    bounds_check: index bounds checking. "check" raises IndexError out of range;
-    "off" does not check (negative indices still count from the end).
-    int_overflow: handling of integer operations beyond 64 bits. "check" raises
-    OverflowError, "wrap" assumes all results (including intermediates) fit in
-    signed 64 bits, and "promote" uses arbitrary-precision integers (the Int class).
+    By default, all integer values, including intermediate results, are assumed
+    to fit in signed 64 bits; wraparound is not guaranteed, and out-of-range
+    index access has undefined behavior (negative indices still count from the
+    end).
+
+    bigint: use arbitrary-precision integers (the Int class) instead of signed
+    64-bit integers. bounds_check: raise IndexError for out-of-range indices
+    instead of leaving them unchecked. compact: minify the generated C++.
     """
-    if int_overflow not in INT_OVERFLOW_MODES:
-        raise ValueError(
-            f"int_overflow must be one of {INT_OVERFLOW_MODES}: {int_overflow}"
-        )
-    if bounds_check not in BOUNDS_CHECK_MODES:
-        raise ValueError(
-            f"bounds_check must be one of {BOUNDS_CHECK_MODES}: {bounds_check}"
-        )
+    bigint = _require_bool("bigint", bigint)
+    bounds_check = _require_bool("bounds_check", bounds_check)
+    compact = _require_bool("compact", compact)
     diag = diag if diag is not None else Diagnostics()
-    if int_overflow == "promote":
+    if bigint:
         diag.warn(
-            "--int-overflow=promote: integers become arbitrary-precision, but arithmetic on small "
-            "integers is slower than with check. datetime, decimal, pprint, re, and Fraction terminate "
-            "with OverflowError when they receive an integer that does not fit in 64 bits"
+            "--bigint: integers become arbitrary-precision, but arithmetic is "
+            "slower than with 64-bit integers. datetime, decimal, pprint, re, "
+            "and Fraction terminate with OverflowError when they receive an "
+            "integer that does not fit in 64 bits"
         )
     try:
         tree = ast.parse(src, filename)
@@ -100,17 +101,21 @@ def compile_source(
         tree.body[0:0] = ast.parse("\n".join(prelude) + "\n").body
     tree, facts = run_passes(tree)  # AST rewrites (passes.py)
     inf = Infer(tree, diag, facts)
-    inf.int_overflow = int_overflow
+    inf.bigint = bigint
     inf.run()
     analysis = AnalysisResult.seal(inf)
     try:
         cpp = CodeGen(
-            analysis, diag, int_overflow, bounds_check, compact=compact
+            analysis,
+            diag,
+            bigint=bigint,
+            bounds_check=bounds_check,
+            compact=compact,
         ).generate()
     except ValueError as e:  # type inference could not determine the expression type (not convertible to C++)
         raise CompileError(f"an expression has no type: {e}") from e
 
-    header = provenance.header(int_overflow, bounds_check, compact=compact)
+    header = provenance.header(bigint, bounds_check, compact=compact)
     return header + source_comment(src) + cpp
 
 
@@ -142,9 +147,9 @@ def source_comment(src: str) -> str:
 def compile_file(
     path: str | Path,
     diag: Diagnostics | None = None,
-    int_overflow: str = DEFAULT_INT_OVERFLOW,
-    bounds_check: str = DEFAULT_BOUNDS_CHECK,
     *,
+    bigint: bool = False,
+    bounds_check: bool = False,
     compact: bool = False,
 ) -> str:
     p = Path(path)
@@ -152,7 +157,7 @@ def compile_file(
         p.read_text(encoding="utf-8"),
         str(p),
         diag,
-        int_overflow,
-        bounds_check,
+        bigint=bigint,
+        bounds_check=bounds_check,
         compact=compact,
     )

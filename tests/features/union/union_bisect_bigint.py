@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # bisect compares arbitrary-precision ints and floats exactly.
 import bisect
 

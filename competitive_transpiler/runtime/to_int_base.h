@@ -39,9 +39,11 @@ inline Int ToIntBase(const Str& original, Idx base) {
     }
   }
   if (b == 0) b = 10;
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   const size_t digit_start = i;
+#else
   uint64_t value = 0;
-  bool overflow = false;
+#endif
   bool ok = true;
   bool seen_digit = false;
   bool underscore_ok =
@@ -74,9 +76,9 @@ inline Int ToIntBase(const Str& original, Idx base) {
     seen_digit = true;
     underscore_ok = true;
     last_underscore = false;
-    const uint64_t ud = static_cast<uint64_t>(d);
-    if (value > (UINT64_MAX - ud) / static_cast<uint64_t>(b)) overflow = true;
-    value = value * static_cast<uint64_t>(b) + ud;
+#ifndef COMPETITIVE_TRANSPILER_INT_PROMOTE
+    value = value * static_cast<uint64_t>(b) + static_cast<uint64_t>(d);
+#endif
   }
   if (!seen_digit || last_underscore) ok = false;
   if (!ok) {
@@ -91,14 +93,9 @@ inline Int ToIntBase(const Str& original, Idx base) {
     }
     return Int::FromString(negative ? "-" + ds : ds, static_cast<int>(b));
   }
-#endif
-  if (value > (negative ? 9223372036854775808ULL : 9223372036854775807ULL))
-    overflow = true;
-#ifndef COMPETITIVE_TRANSPILER_INT_WRAP
-  if (overflow) IntOverflow();
-#endif
-  (void)overflow;
+#else
   return static_cast<int64_t>(negative ? 0 - value : value);
+#endif
 }
 
 // int(x, base) on a union: strings and bytes parse with the base, and other

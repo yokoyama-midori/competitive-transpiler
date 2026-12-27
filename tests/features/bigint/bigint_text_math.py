@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Converting huge integers to strings, formatting, mixing with
 # floats, and math module functions.
 import math

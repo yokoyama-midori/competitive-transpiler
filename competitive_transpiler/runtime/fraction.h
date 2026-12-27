@@ -78,7 +78,7 @@ inline Fraction FracMake(Int128 n, Int128 d) {
   }
   const Int128 kMax = static_cast<Int128>(INT64_MAX),
                kMin = static_cast<Int128>(INT64_MIN);
-#ifndef COMPETITIVE_TRANSPILER_INT_WRAP
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   if (n > kMax || n < kMin || d > kMax) IntOverflow();
 #endif
   return Fraction(static_cast<int64_t>(n), static_cast<int64_t>(d), 0);

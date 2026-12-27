@@ -29,9 +29,9 @@ struct PyException {
   std::string Str() const { return text; }
 };
 
-// KeyError without exception arguments: its message is repr(key). A promoted
-// Int key is converted like the full exception args, including OverflowError
-// for a value that does not fit an index.
+// KeyError without exception arguments: its message is repr(key). With
+// --bigint, an Int key is converted like the full exception args, including
+// OverflowError for a value that does not fit an index.
 template <typename K>
 std::string KeyErrorText(const K& key) {
   if constexpr (std::is_same_v<K, Int>) {

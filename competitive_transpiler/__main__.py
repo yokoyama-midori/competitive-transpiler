@@ -5,13 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .compiler import (
-    BOUNDS_CHECK_MODES,
-    DEFAULT_BOUNDS_CHECK,
-    DEFAULT_INT_OVERFLOW,
-    INT_OVERFLOW_MODES,
-    compile_file,
-)
+from .compiler import compile_file
 from .errors import CompileError, Diagnostics
 
 
@@ -24,18 +18,17 @@ def main(argv: list[str] | None = None) -> int:
         "-o", "--output", help="Output C++ file (stdout by default)"
     )
     ap.add_argument(
-        "--int-overflow",
-        choices=INT_OVERFLOW_MODES,
-        default=DEFAULT_INT_OVERFLOW,
-        help="Integer overflow: assume all intermediate results fit signed 64-bit (wrap, default), "
-        "raise OverflowError (check), or use arbitrary precision (promote).",
+        "--bigint",
+        action="store_true",
+        help="Use arbitrary-precision integers instead of signed 64-bit integers "
+        "(default: all integer results, including intermediates, must fit in "
+        "signed 64 bits; wraparound is not guaranteed)",
     )
     ap.add_argument(
         "--bounds-check",
-        choices=BOUNDS_CHECK_MODES,
-        default=DEFAULT_BOUNDS_CHECK,
-        help="Index bounds: out-of-range access has undefined behavior (off, default) "
-        "or raises IndexError (check).",
+        action="store_true",
+        help="Check index bounds and raise IndexError for out-of-range access "
+        "(default: out-of-range access has undefined behavior)",
     )
     ap.add_argument(
         "--compact",
@@ -45,21 +38,27 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     diag = Diagnostics()
+
+    def show_warnings() -> None:
+        for lineno, msg in diag.warnings:
+            location = (
+                args.input if lineno is None else f"{args.input}:{lineno}"
+            )
+            print(f"{location}: warning: {msg}", file=sys.stderr)
+
     try:
         cpp = compile_file(
             args.input,
             diag,
-            int_overflow=args.int_overflow,
+            bigint=args.bigint,
             bounds_check=args.bounds_check,
             compact=args.compact,
         )
     except CompileError as e:
-        for lineno, msg in diag.warnings:
-            print(f"{args.input}:{lineno}: warning: {msg}", file=sys.stderr)
+        show_warnings()
         print(e.format(args.input), file=sys.stderr)
         return 2
-    for lineno, msg in diag.warnings:
-        print(f"{args.input}:{lineno}: warning: {msg}", file=sys.stderr)
+    show_warnings()
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:
             f.write(cpp)

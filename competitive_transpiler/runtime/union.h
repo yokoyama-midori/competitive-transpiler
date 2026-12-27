@@ -1,4 +1,4 @@
-// Check for numeric types (Int counts as numeric with promote)
+// Check for numeric types (Int counts as numeric with --bigint)
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
 #include "prelude.h"
@@ -532,7 +532,7 @@ E ElemConvert(const X& x) {
   if constexpr (IsUnionValue<E>::value) {
     using Plain0 = std::conditional_t<std::is_same_v<X, Bool8>, bool, X>;
     // Integer types other than bool (int64_t, int, etc.) go into the Int arm
-    // representing Python int (with promote, Int is a distinct type).
+    // representing Python int (with --bigint, Int is a distinct type).
     using Plain = std::conditional_t<std::is_integral_v<Plain0> &&
                                          !std::is_same_v<Plain0, bool>,
                                      Int, Plain0>;

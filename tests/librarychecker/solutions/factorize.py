@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/factorize
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import math
 import random
 random.seed(0)

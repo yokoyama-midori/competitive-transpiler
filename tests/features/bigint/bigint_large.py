@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Very large integers (tens of thousands to hundreds of
 # thousands of digits): multiplication, division, and conversion
 # to and from decimal and hexadecimal strings. Generated with a

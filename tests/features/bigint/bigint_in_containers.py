@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Use huge integers in lists, dict keys and values, sets,
 # tuples, Optional, unions, Counter, deque, heapq, bisect,
 # and sorted.

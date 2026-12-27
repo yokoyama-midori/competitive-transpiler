@@ -74,7 +74,7 @@ class Module:
 
 
 def unconditional_includes(text: str) -> list[str]:
-    """Names of `#include "name.h"` lines outside `#if` (excluding whole-file include guards). Includes inside `#if` (used only with promote, etc.) are not included."""
+    """Names of `#include "name.h"` lines outside `#if` (excluding whole-file include guards). Includes inside `#if` (used only with --bigint, etc.) are not included."""
     out: list[str] = []
     depth = 0
     for line in text.splitlines():

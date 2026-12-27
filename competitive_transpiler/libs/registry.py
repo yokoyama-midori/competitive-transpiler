@@ -69,8 +69,8 @@ def _plain(gen: Any, e: ast.expr, code: str, t: Type) -> str:
 
 
 def _int_emit(gen: Any, e: ast.expr, code: str, t: Type) -> str:
-    """Library functions operate on 64-bit integers. With promote, Int converts to int64_t (out-of-range values raise OverflowError)."""
-    if gen.int_overflow == "promote" and t != BOOL:
+    """Library functions operate on 64-bit integers. With --bigint, Int converts to int64_t (out-of-range values raise OverflowError)."""
+    if gen.bigint and t != BOOL:
         return f"rt::IdxOf({code})"
     return gen.as_int(code, t)
 

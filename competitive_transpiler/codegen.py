@@ -376,11 +376,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self,
         analysis: AnalysisResult,
         diag: Diagnostics,
-        int_overflow: str = "check",
-        bounds_check: str = "check",
+        bigint: bool = False,
+        bounds_check: bool = False,
         compact: bool = False,
     ):
-        self.int_overflow = int_overflow
+        self.bigint = bigint
         self.bounds_check = bounds_check
         self.compact = compact
         self.analysis = analysis
@@ -1084,8 +1084,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"({ct})({code})"
 
     def mixed_num(self, code: str, t: Type, other: Type) -> str:
-        """In int/float arithmetic, convert the int side to double. With promote, Int cannot be operated on directly with double."""
-        if self.int_overflow == "promote" and other == FLOAT and is_intlike(t):
+        """In int/float arithmetic, convert the int side to double. With --bigint, Int cannot be operated on directly with double."""
+        if self.bigint and other == FLOAT and is_intlike(t):
             return f"(double)({self.as_int(code, t)})"
         return self.as_int(code, t)
 
@@ -1163,9 +1163,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             ):  # make it a constant instead of assigning at runtime (% MOD becomes division by a constant)
                 value, node = const
                 kw = (
-                    "const"
-                    if self.int_overflow == "promote" and ct == "rt::Int"
-                    else "constexpr"
+                    "const" if self.bigint and ct == "rt::Int" else "constexpr"
                 )  # Int cannot be constexpr
                 gl.append(
                     f"{kw} {ct} {self.cname(v)} = {f'INT64_C({value})' if type(value) is int else self.cg(node)};"
@@ -1280,7 +1278,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             ci.is_exc for ci in self.live_classes()
         ):
             files.append("exception_detail")
-        if self.int_overflow == "promote":
+        if self.bigint:
             files += [
                 "bigint",
                 "int_promote",
@@ -1293,10 +1291,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ):  # union keys use the full exception argument conversion
             names = select(roots, required=[*files, "exception_detail"])
         known_macros = {
-            "COMPETITIVE_TRANSPILER_INT_PROMOTE": self.int_overflow
-            == "promote",
-            "COMPETITIVE_TRANSPILER_INT_WRAP": self.int_overflow == "wrap",
-            "COMPETITIVE_TRANSPILER_NO_BOUNDS": self.bounds_check == "off",
+            "COMPETITIVE_TRANSPILER_INT_PROMOTE": self.bigint,
+            "COMPETITIVE_TRANSPILER_NO_BOUNDS": not self.bounds_check,
             "COMPETITIVE_TRANSPILER_EXCEPTION_DETAIL": "exception_detail"
             in names,
         }
@@ -2218,7 +2214,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             )
             return
         if (
-            self.int_overflow == "promote"
+            self.bigint
             and isinstance(t, ast.Name)
             and lt0 == INT
             and rt0 in (INT, BOOL)
@@ -3033,9 +3029,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             em.emit(
                 f"auto {sliced} = rt::SliceRange({a}, {b}, {st}, {lo}, {hi}, {stride});"
             )
-            wide_type = (
-                "rt::Int" if self.int_overflow == "promote" else "__int128"
-            )
+            wide_type = "rt::Int" if self.bigint else "__int128"
             em.emit(f"{wide_type} {value} = {sliced}.first;")
             em.emit(
                 f"for ({wide_type} {index} = 0; {index} < {sliced}.length; ++{index}, {value} += {sliced}.step) {{"
@@ -3557,7 +3551,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             code = self.poly_narrow_code(code, narrow)
             result = narrow[1]
         if (
-            self.int_overflow == "promote"
+            self.bigint
             and expected == FLOAT
             and self.analysis.expr_types.get(id(e)) == INT
         ):
@@ -3688,9 +3682,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(v, bool):
             return "true" if v else "false"
         if isinstance(v, int):
-            if (
-                self.int_overflow == "promote"
-            ):  # make it Int so functions taking Int are selected
+            if self.bigint:  # make it Int so functions taking Int are selected
                 if not -(1 << 63) < v < (1 << 63):  # not writable with INT64_C
                     return f'rt::Int::FromString("{v}")'
                 return f"rt::Int(INT64_C({v}))"
@@ -3903,9 +3895,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """Keep const-reference runtime calls from taking a scalar's address."""
         if isinstance(e, ast.Name):
             t = self.type_of(e)
-            if t in (FLOAT, BOOL) or (
-                t == INT and self.int_overflow != "promote"
-            ):
+            if t in (FLOAT, BOOL) or (t == INT and not self.bigint):
                 return f"{self.ct(t)}({code})"
         return code
 
@@ -3988,7 +3978,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(t, TClass):
             return self.class_unary_code(e.op, x, t)
         if isinstance(e.op, ast.USub):
-            if is_intlike(t) and self.int_overflow != "wrap":
+            if is_intlike(t) and self.bigint:
                 return f"rt::INeg({self.as_int(x, t)})"
             return f"(-{self.as_int(x, t)})"
         if isinstance(e.op, ast.UAdd):
@@ -4027,7 +4017,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             id(e) in self.analysis.none_binops
         ):  # operation with None: evaluate both sides, then TypeError
             return f"rt::OperandError({self.cg(e.left)}, {self.cg(e.right)}, {cpp_str(self.analysis.none_binops[id(e)])})"
-        if self.int_overflow == "promote" and isinstance(e.op, ast.Mod):
+        if self.bigint and isinstance(e.op, ast.Mod):
             product = e.left
             if isinstance(product, ast.BinOp) and isinstance(
                 product.op, ast.Mult
@@ -4048,9 +4038,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                         [self.cg(operand) for operand in operands],
                         lambda c: f"{fn}({', '.join(c)})",
                     )
-        if self.int_overflow == "promote" and isinstance(
-            e.op, (ast.FloorDiv, ast.Mod)
-        ):
+        if self.bigint and isinstance(e.op, (ast.FloorDiv, ast.Mod)):
             k = self.const_int_of(e.right)
             if (
                 k is not None
@@ -4069,7 +4057,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     [self.cg(e.left)],
                     lambda c: f"{fn}({c[0]}, INT64_C({k}))",
                 )
-        if self.int_overflow == "promote" and isinstance(e.op, ast.BitAnd):
+        if self.bigint and isinstance(e.op, ast.BitAnd):
             # (x >> k) & 1 tests a bit without building the shifted huge integer
             for sh, one in ((e.left, e.right), (e.right, e.left)):
                 if (
@@ -4090,7 +4078,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         rt0 = self.type_of(e.right)
         if (
             isinstance(e.op, (ast.FloorDiv, ast.Mod))
-            and self.int_overflow != "promote"
+            and not self.bigint
             and lt0 == INT
             and rt0 == INT
         ):
@@ -4205,11 +4193,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return f"rt::{container_prefix(kind)}Add({left}, {right})"
             if lt == STR:
                 return f"({left} + {right})"
-            if both_int and self.int_overflow != "wrap":
+            if both_int and self.bigint:
                 return f"rt::IAdd({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} + {self.mixed_num(right, rt, lt)})"
         if isinstance(op, ast.Sub):
-            if both_int and self.int_overflow != "wrap":
+            if both_int and self.bigint:
                 return f"rt::ISub({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} - {self.mixed_num(right, rt, lt)})"
         if isinstance(op, ast.Mult):
@@ -4242,12 +4230,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else:
                     prefix = "List"
                 return f"rt::{prefix}Mul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
-            if both_int and self.int_overflow != "wrap":
+            if both_int and self.bigint:
                 return f"rt::IMul({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             return f"({self.mixed_num(left, lt, rt)} * {self.mixed_num(right, rt, lt)})"
         if isinstance(op, ast.Div):
             if (
-                both_int and self.int_overflow == "promote"
+                both_int and self.bigint
             ):  # integers use correctly rounded results
                 return f"rt::TrueDiv({self.as_int(left, lt)}, {self.as_int(right, rt)})"
             fn = (
@@ -4269,7 +4257,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             sym = {ast.BitAnd: "&", ast.BitOr: "|", ast.BitXor: "^"}[type(op)]
             if lt == BOOL and rt == BOOL:
                 return f"((bool)(({left}) {sym} ({right})))"
-            if both_int and self.int_overflow == "wrap":
+            if both_int and not self.bigint:
                 return (
                     f"({self.as_int(left, lt)} {sym} {self.as_int(right, rt)})"
                 )
@@ -4999,9 +4987,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def opt_bound(self, code: str) -> str:
         """Pass std::optional<Int> to the runtime std::optional<int64_t> (out-of-range values clamp to the ends)."""
-        return (
-            f"rt::BoundOf({code})" if self.int_overflow == "promote" else code
-        )
+        return f"rt::BoundOf({code})" if self.bigint else code
 
     def opt(self, x: ast.expr | None) -> str:
         if x is None:

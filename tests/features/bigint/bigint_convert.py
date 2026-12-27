@@ -1,5 +1,5 @@
 # Expected failure: conversion error
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Arbitrary-precision integer conversion and comparison (str,
 # int(str), hex, bin, oct, float, hash, comparisons)
 _M = (1 << 61) - 1

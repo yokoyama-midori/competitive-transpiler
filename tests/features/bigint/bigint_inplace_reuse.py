@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 
 def check(value, operand):
     a = value

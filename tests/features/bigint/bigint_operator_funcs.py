@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Pass operator-module functions and builtins (sum, max, min,
 # abs, hash, divmod, etc.) as functions.
 # Compare against CPython for small integers, values near

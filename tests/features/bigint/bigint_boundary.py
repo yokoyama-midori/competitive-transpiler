@@ -1,5 +1,5 @@
 # Expected failure: build failure
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Integers beyond the 64-bit range (around the points where
 # promotion happens: factorials, Fibonacci, powers, cumulative sums)
 _M = (1 << 61) - 1

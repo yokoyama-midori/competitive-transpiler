@@ -8,6 +8,7 @@ import traceback
 from pathlib import Path
 
 from competitive_transpiler.compiler import compile_source
+from competitive_transpiler.errors import Diagnostics
 from competitive_transpiler.runtime_lib import modules
 
 FEATURES = Path(__file__).parent / "features"
@@ -33,80 +34,80 @@ PROFILES = {
 }
 # Each case exercises a different part of the runtime. Keep both output formats.
 CASES = [
-    ("arith/basic", "wrap", False),
-    ("collections/deque_bfs", "wrap", True),
-    ("functions/nested_recursion", "check", False),
-    ("generators/yield_from", "check", True),
-    ("re/basic", "wrap", False),
-    ("bigint/bigint_large", "promote", True),
-    ("arith/int_limits", "check", True),
-    ("io/open_fd", "wrap", False),
-    ("io/fastio_boilerplate", "wrap", True),
-    ("os/fd_stdin", "promote", False),
-    ("os/portable_descriptors", "wrap", False),
-    ("alias/dict_alias", "wrap", True),
-    ("annotations/fills_empty", "check", False),
-    ("array/basic", "wrap", False),
-    ("array/bytearray_basic", "promote", True),
-    ("bigint/bigint_powmod", "promote", False),
-    ("bigint/bigint_bits", "promote", True),
-    ("bigint/bigint_convert", "promote", False),
-    ("builtins/abs_round_misc", "wrap", False),
-    ("bytes/int_bytes_promote", "promote", True),
-    ("bytes/stdin_buffer", "wrap", False),
-    ("bytes/stdin_readlines", "check", True),
-    ("classes/basic", "wrap", True),
-    ("collections/counter_ops", "promote", False),
-    ("compact/basic", "wrap", True),
-    ("compare/containers_eq", "check", False),
-    ("comps/generator_in_calls", "wrap", True),
-    ("control/break_continue_nested", "promote", False),
-    ("datetime/datetime_basic", "wrap", True),
-    ("datetime/format_and_misc", "check", False),
-    ("decimal/context_quantize", "promote", True),
-    ("dict/int_key_float_lookup", "wrap", False),
-    ("dicts/counting_patterns", "promote", True),
-    ("errors/index_list_get", "check", False),
-    ("errors/zero_int_floordiv", "promote", True),
-    ("eval_order/binop_operands", "wrap", True),
-    ("exceptions/generator_exceptions", "wrap", False),
-    ("exceptions/custom_classes", "check", True),
-    ("floats/repr_grid", "wrap", False),
-    ("floats/methods", "promote", True),
-    ("format/float_spec", "wrap", False),
-    ("format/int_spec", "promote", True),
-    ("fractions/aggregate", "promote", True),
-    ("functools/lru_cache_nested", "wrap", False),
-    ("imports/bisect_basic", "wrap", True),
-    ("infer/container_passing", "check", False),
-    ("io/bytesio_stdin_idiom", "wrap", True),
-    ("iter/adapter_state", "promote", False),
-    ("itertools/combinations", "wrap", True),
-    ("lambdas/map_filter", "check", False),
-    ("lists/append_extend_insert", "wrap", True),
-    ("lit/float_special", "wrap", False),
-    ("logic/bool_truth", "promote", True),
-    ("match/basic", "check", False),
-    ("math/modf_fsum_erfc", "wrap", True),
-    ("math/erfc", "wrap", True),
-    ("math/dist_hypot", "promote", False),
-    ("optional/dict_get_none", "wrap", True),
-    ("perf/recursion_depth", "check", False),
-    ("poly/hash_keys", "promote", False),
-    ("pprint/nesting", "wrap", True),
-    ("queue/bfs", "check", False),
-    ("random/getrandbits", "wrap", True),
-    ("random/sample_choices", "promote", False),
-    ("re/syntax_sweep", "wrap", True),
-    ("scope/comprehension_scope", "wrap", False),
-    ("sets/comparison", "promote", True),
-    ("splitting/branch_same_type", "check", False),
-    ("strings/slice_grid", "wrap", True),
-    ("tuples/as_keys", "promote", False),
-    ("typecheck/type_is", "wrap", True),
-    ("typical/bfs", "check", False),
-    ("union/library_values", "wrap", True),
-    ("walrus/basic", "promote", False),
+    ("arith/basic", "int64", False),
+    ("collections/deque_bfs", "int64", True),
+    ("functions/nested_recursion", "int64", False),
+    ("generators/yield_from", "int64", True),
+    ("re/basic", "int64", False),
+    ("bigint/bigint_large", "bigint", True),
+    ("arith/int_limits", "int64", True),
+    ("io/open_fd", "int64", False),
+    ("io/fastio_boilerplate", "int64", True),
+    ("os/fd_stdin", "bigint", False),
+    ("os/portable_descriptors", "int64", False),
+    ("alias/dict_alias", "int64", True),
+    ("annotations/fills_empty", "int64", False),
+    ("array/basic", "int64", False),
+    ("array/bytearray_basic", "bigint", True),
+    ("bigint/bigint_powmod", "bigint", False),
+    ("bigint/bigint_bits", "bigint", True),
+    ("bigint/bigint_convert", "bigint", False),
+    ("builtins/abs_round_misc", "int64", False),
+    ("bytes/int_bytes_promote", "bigint", True),
+    ("bytes/stdin_buffer", "int64", False),
+    ("bytes/stdin_readlines", "int64", True),
+    ("classes/basic", "int64", True),
+    ("collections/counter_ops", "bigint", False),
+    ("compact/basic", "int64", True),
+    ("compare/containers_eq", "int64", False),
+    ("comps/generator_in_calls", "int64", True),
+    ("control/break_continue_nested", "bigint", False),
+    ("datetime/datetime_basic", "int64", True),
+    ("datetime/format_and_misc", "int64", False),
+    ("decimal/context_quantize", "bigint", True),
+    ("dict/int_key_float_lookup", "int64", False),
+    ("dicts/counting_patterns", "bigint", True),
+    ("errors/index_list_get", "int64", False),
+    ("errors/zero_int_floordiv", "bigint", True),
+    ("eval_order/binop_operands", "int64", True),
+    ("exceptions/generator_exceptions", "int64", False),
+    ("exceptions/custom_classes", "int64", True),
+    ("floats/repr_grid", "int64", False),
+    ("floats/methods", "bigint", True),
+    ("format/float_spec", "int64", False),
+    ("format/int_spec", "bigint", True),
+    ("fractions/aggregate", "bigint", True),
+    ("functools/lru_cache_nested", "int64", False),
+    ("imports/bisect_basic", "int64", True),
+    ("infer/container_passing", "int64", False),
+    ("io/bytesio_stdin_idiom", "int64", True),
+    ("iter/adapter_state", "bigint", False),
+    ("itertools/combinations", "int64", True),
+    ("lambdas/map_filter", "int64", False),
+    ("lists/append_extend_insert", "int64", True),
+    ("lit/float_special", "int64", False),
+    ("logic/bool_truth", "bigint", True),
+    ("match/basic", "int64", False),
+    ("math/modf_fsum_erfc", "int64", True),
+    ("math/erfc", "int64", True),
+    ("math/dist_hypot", "bigint", False),
+    ("optional/dict_get_none", "int64", True),
+    ("perf/recursion_depth", "int64", False),
+    ("poly/hash_keys", "bigint", False),
+    ("pprint/nesting", "int64", True),
+    ("queue/bfs", "int64", False),
+    ("random/getrandbits", "int64", True),
+    ("random/sample_choices", "bigint", False),
+    ("re/syntax_sweep", "int64", True),
+    ("scope/comprehension_scope", "int64", False),
+    ("sets/comparison", "bigint", True),
+    ("splitting/branch_same_type", "int64", False),
+    ("strings/slice_grid", "int64", True),
+    ("tuples/as_keys", "bigint", False),
+    ("typecheck/type_is", "int64", True),
+    ("typical/bfs", "int64", False),
+    ("union/library_values", "int64", True),
+    ("walrus/basic", "bigint", False),
 ]
 
 
@@ -149,8 +150,8 @@ def check_headers(profile):
     )
     ok = True
     for mode, defines in [
-        ("wrap", []),
-        ("promote", ["-DCOMPETITIVE_TRANSPILER_INT_PROMOTE"]),
+        ("int64", []),
+        ("bigint", ["-DCOMPETITIVE_TRANSPILER_INT_PROMOTE"]),
     ]:
         log = Path("build/portability", profile, f"headers-{mode}.log")
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -180,10 +181,14 @@ def check_headers(profile):
 
 
 def feature_cases():
-    from run_tests import compact_of, int_overflow_of, is_pending, rel_name
+    from run_tests import bigint_of, compact_of, is_pending, rel_name
 
     return [
-        (rel_name(path), int_overflow_of(path), compact_of(path))
+        (
+            rel_name(path),
+            "bigint" if bigint_of(path) else "int64",
+            compact_of(path),
+        )
         for path in sorted(FEATURES.rglob("*.py"))
         if not is_pending(path)
     ]
@@ -231,10 +236,11 @@ def run_case(profile, case, mode, compact):
             # the exact status below, including nonzero user exit codes.
             code = compile_source(
                 src.read_text(encoding="utf-8"),
-                filename=src.name,
-                int_overflow=mode,
+                src.name,
+                Diagnostics(),
+                bigint=mode == "bigint",
+                bounds_check=True,
                 compact=compact,
-                bounds_check="check",
             )
             cpp.write_text(code, encoding="utf-8", newline="\n")
             run(build_command(profile), timeout=180, compiling=True)

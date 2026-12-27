@@ -53,14 +53,15 @@ g++ -std=c++17 -O2 build/print_forms.cpp -o build/print_forms
 
 再現時は変換条件をそろえる。 CLI と差分テストでは既定値が違う。
 
-| 入口 | `--int-overflow` | `--bounds-check` | `--compact` |
+| 入口 | `--bigint` | `--bounds-check` | `--compact` |
 | --- | --- | --- | --- |
-| CLI / `compile_source` | `wrap` | `off` | 無効 |
-| `tests/run_tests.py` | `check` | `check` | 無効 |
+| CLI / `compile_source` | 無効 | 無効 | 無効 |
+| `tests/run_tests.py` | 無効 | 有効 | 無効 |
+| ブラウザ版 | 無効 | 無効 | 有効 |
 
-ブラウザ版では圧縮が既定で有効。整数の `wrap` は中間結果も含め符号付き 64 ビットに収まることを前提とし、折り返しは保証しない。`check` は範囲外で
-`OverflowError`、`promote` は多倍長整数を使う。添字の範囲外で `IndexError` を期待するなら
-`--bounds-check=check` にする。まず生成ファイル冒頭のオプションを確認する。
+既定では中間結果も含めて整数が符号付き 64 ビットに収まることを前提とし、折り返しは保証しない。
+多倍長整数を使う場合は `--bigint`、添字の範囲外で `IndexError` を期待する場合は `--bounds-check` を指定する。
+生成ファイル冒頭には有効なオプションだけが記載される。
 
 ## 差分テスト
 
@@ -73,11 +74,11 @@ Python として自然な書き方をそのまま変換できるかも検証対�
 ```sh
 uv run python tests/run_tests.py builtins/print_forms --ref-only -v
 uv run python tests/run_tests.py builtins/print_forms --timing
-uv run python tests/run_tests.py builtins/print_forms --int-overflow=promote --no-pending --compact
+uv run python tests/run_tests.py builtins/print_forms --bigint --no-pending --compact
 ```
 
 `--ref-only` は変換せず CPython の結果だけを見る。`--timing` では変換・C++ ビルド・実行のどこが遅いかを切り分ける。
-テスト先頭の `# Transpiler option: --int-overflow=promote` はコマンドラインの整数設定より優先される。
+テスト先頭の `# Transpiler option: --bigint` はそのテストで多倍長整数を有効にする。
 
 ### 未対応機能を実装する
 
@@ -111,7 +112,7 @@ PYTHONHASHSEED=0 CXX=g++ uv run python tools/measure_pipeline.py --repeat 7 \
   tests/features/match/basic.py > build/pipeline-before.json
 ```
 
-この例は引数の評価順、空リストの型の逆伝播、Union、組み込み関数、分岐を含む。調査対象を代表する入力も必要に応じて加える。各入力を `wrap`・境界検査 `off` で通常と圧縮の両方に変換する。変更後は出力先だけを `build/pipeline-after.json` に変える。重い検査と並行して測らない。
+この例は引数の評価順、空リストの型の逆伝播、Union、組み込み関数、分岐を含む。調査対象を代表する入力も必要に応じて加える。各入力を 64 ビット整数・境界検査なしで通常と圧縮の両方に変換する。変更後は出力先だけを `build/pipeline-after.json` に変える。重い検査と並行して測らない。
 
 1. 条件をそろえる。 同じマシン、Python、コンパイラ、オプション、反復数を使う。`cases` を `path` と `compact` で対応付け、入力と標準出力のハッシュが同じことを確認する。
 2. 時間を比べる。 `compile` は変換、`execute` は生成プログラムの実行。中央値 `median_ms` の悪化幅が、変更前の 10% と前後の大きい方の中央絶対偏差 `mad_ms` の 3 倍を両方超えたら、前後を交互に再測定する。
@@ -189,10 +190,10 @@ uv run python -m http.server 8000 --bind 127.0.0.1 --directory build/site
 | Workflow | 実行条件と役割 |
 | --- | --- |
 | [Python Quality](../../.github/workflows/python-quality.yml) | 対象ファイルの push・PR、または手動。Ruff と Pyright を実行。変換結果は検証しない |
-| [Features](../../.github/workflows/features.yml) | 手動。領域別の差分テスト、ランタイム索引とヘッダー単体の検査。既定では整数の `check` と `promote` を検証 |
+| [Features](../../.github/workflows/features.yml) | 手動。領域別の差分テスト。既定では 64 ビット整数と多倍長整数を検証 |
 | [Portability](../../.github/workflows/portability.yml) | `main` などの対象変更時、または手動。異なる OS・コンパイラでの互換性を検証 |
 | [Pages](../../.github/workflows/pages.yml) | `main` の対象変更時、または手動。ブラウザ版をビルドして公開 |
-| [Size](../../.github/workflows/size.yml) | 手動または Features から任意で呼び出す。wrap・promote それぞれで通常出力と `--compact` のサイズを比較 |
+| [Size](../../.github/workflows/size.yml) | 手動または Features から任意で呼び出す。64 ビット整数・多倍長整数それぞれで通常出力と `--compact` のサイズを比較 |
 | [Library Checker](../../.github/workflows/librarychecker.yml) | 手動。[解答](../../tests/librarychecker/solutions/) を変換し、公式テストケースで正しさを検証 |
 | [Bench](../../.github/workflows/bench.yml) | 手動。選んだケースで実行時間を測定。全ケースの正しさを保証するものではない |
 

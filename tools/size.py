@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOLUTIONS = ROOT / "tests/librarychecker/solutions"
-MODES = ("wrap", "promote")
+MODES = ("int64", "bigint")
 VARIANTS = {
     mode + ("_compact" if compact else ""): (mode, compact)
     for mode in MODES
@@ -31,7 +31,12 @@ LIMIT = 64 * 1024
 
 
 def measure(
-    root: Path, source: Path, variant: str, passes: bool = False
+    root: Path,
+    source: Path,
+    variant: str,
+    passes: bool = False,
+    *,
+    legacy: bool = False,
 ) -> dict:
     mode, compact = VARIANTS[variant]
     # Use a fresh interpreter in the selected checkout, not an installed package.
@@ -44,13 +49,14 @@ def measure(
             "-m",
             "competitive_transpiler",
             str(source),
-            "--int-overflow",
-            mode,
-            "--bounds-check",
-            "off",
             "-o",
             str(output),
         ]
+        if legacy:
+            old_mode = "promote" if mode == "bigint" else "wrap"
+            command.extend([f"--int-overflow={old_mode}", "--bounds-check=off"])
+        elif mode == "bigint":
+            command.append("--bigint")
         if compact:
             command.append("--compact")
         start = time.perf_counter()
@@ -147,7 +153,7 @@ def report(data: dict) -> str:
         "",
         "<details><summary>Per solution (current bytes)</summary>",
         "",
-        "| Problem | wrap | wrap compact | promote | promote compact |",
+        "| Problem | int64 | int64 compact | bigint | bigint compact |",
         "|---|---:|---:|---:|---:|",
     ]
     for name in data["sources_sha256"]:
@@ -276,14 +282,31 @@ def main() -> int:
     for root in roots.values():
         if not (root / "competitive_transpiler/__main__.py").is_file():
             parser.error(f"No transpiler under {root}")
+    # Old baseline checkouts use the value-based CLI. Probe once per run.
+    legacy_baseline = (
+        "baseline" in roots
+        and "--int-overflow"
+        in subprocess.check_output(
+            [
+                sys.executable,
+                "-E",
+                "-S",
+                "-m",
+                "competitive_transpiler",
+                "--help",
+            ],
+            cwd=roots["baseline"],
+            text=True,
+        )
+    )
     results = {variant: {name: {} for name in names} for variant in VARIANTS}
     data = {
         "limit_bytes": LIMIT,
         "variants": {
-            v: {"int_overflow": mode, "compact": compact}
+            v: {"bigint": mode == "bigint", "compact": compact}
             for v, (mode, compact) in VARIANTS.items()
         },
-        "bounds_check": "off",
+        "bounds_check": False,
         "python": platform.python_version(),
         "platform": platform.platform(),
         "jobs": args.jobs,
@@ -307,6 +330,7 @@ def main() -> int:
                 available[name],
                 variant,
                 args.passes and label == "current",
+                legacy=label == "baseline" and legacy_baseline,
             ): (variant, name, label)
             for name in names
             for variant in VARIANTS

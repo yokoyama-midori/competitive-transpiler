@@ -1,5 +1,5 @@
 # Expected failure: conversion error
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Arbitrary-precision integer shifts and bitwise operations
 # (<<, >>, &, |, ^, ~, bit_length, bit_count). Negative numbers
 # are treated as infinitely many two's-complement digits.

@@ -45,8 +45,6 @@
   }
   .settings-section { display: grid; gap: 12px; }
   .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .select-setting { display: grid; }
-  .select-setting select { width: 100%; }
   label { display: inline-flex; align-items: center; gap: 6px; }
   .switch { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   .switch-track { position: relative; display: block; width: 44px; height: 24px; border: 1px solid transparent; border-radius: 999px; background: var(--toggle-off); cursor: pointer; transition: background .25s; }
@@ -55,7 +53,7 @@
   .switch:checked + .switch-track::after { transform: translateX(20px); background: var(--controlKnob-bgColor-checked); }
   .switch:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 3px; }
   @media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }
-  select, button, a.icon-button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
+  button, a.icon-button { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); }
   button:enabled { cursor: pointer; }
   button:enabled:hover { filter: brightness(.93); }
   :root[data-theme="dark"] button:enabled:hover { filter: brightness(1.25); }
@@ -195,15 +193,9 @@
     <div id="settings" popover aria-label="Settings">
       <section class="settings-section">
         <label class="setting-row">Auto-convert <span><input type="checkbox" role="switch" class="switch" id="auto" checked><span class="switch-track" aria-hidden="true"></span></span></label>
+        <label class="setting-row" title="When off, all integer results must fit in signed 64 bits, including intermediate values.">Arbitrary-precision integers <span><input type="checkbox" role="switch" class="switch" id="bigint"><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="setting-row">Bounds checking <span><input type="checkbox" role="switch" class="switch" id="boundsCheck"><span class="switch-track" aria-hidden="true"></span></span></label>
         <label class="setting-row">Compact output <span><input type="checkbox" role="switch" class="switch" id="compact" checked><span class="switch-track" aria-hidden="true"></span></span></label>
-        <label class="select-setting">Integer overflow
-          <select id="intOverflow">
-            <option value="wrap" selected>Assume no overflow (signed 64-bit)</option>
-            <option value="check">Raise an error (signed 64-bit)</option>
-            <option value="promote">Use arbitrary precision</option>
-          </select>
-        </label>
       </section>
     </div>
     </div>
@@ -534,8 +526,9 @@ $("themeToggle").addEventListener("click", () => {
 colorScheme.addEventListener("change", () => {
   if (!savedTheme) applyTheme(colorScheme.matches);
 });
-$("intOverflow").value = load("competitive_transpiler.intOverflow", "wrap");
-$("boundsCheck").checked = load("competitive_transpiler.boundsCheck", "off") === "check";
+const previousMode = load("competitive_transpiler.intOverflow", "");
+$("bigint").checked = load("competitive_transpiler.bigint", previousMode === "promote" ? "1" : "0") === "1";
+$("boundsCheck").checked = ["1", "check"].includes(load("competitive_transpiler.boundsCheck", "0"));
 $("compact").checked = load("competitive_transpiler.compact", "1") === "1";
 $("auto").checked = load("competitive_transpiler.auto", "1") === "1";
 
@@ -586,8 +579,8 @@ function request() {
   setStatus("Converting…");
   worker.postMessage({
     type: "convert", id, src: sourceEditor.state.doc.toString(),
-    intOverflow: $("intOverflow").value,
-    boundsCheck: $("boundsCheck").checked ? "check" : "off",
+    bigint: $("bigint").checked,
+    boundsCheck: $("boundsCheck").checked,
     compact: $("compact").checked,
   });
 }
@@ -628,18 +621,12 @@ worker.onmessage = (ev) => {
 };
 
 $("convert").onclick = request;
-$("intOverflow").addEventListener("change", () => {
-  save("competitive_transpiler.intOverflow", $("intOverflow").value);
-  request();
-});
-$("boundsCheck").addEventListener("change", () => {
-  save("competitive_transpiler.boundsCheck", $("boundsCheck").checked ? "check" : "off");
-  request();
-});
-$("compact").addEventListener("change", () => {
-  save("competitive_transpiler.compact", $("compact").checked ? "1" : "0");
-  request();
-});
+for (const id of ["bigint", "boundsCheck", "compact"]) {
+  $(id).addEventListener("change", () => {
+    save("competitive_transpiler." + id, $(id).checked ? "1" : "0");
+    request();
+  });
+}
 $("auto").addEventListener("change", () => save("competitive_transpiler.auto", $("auto").checked ? "1" : "0"));
 const copyButton = $("copy");
 let copyFeedbackTimer;

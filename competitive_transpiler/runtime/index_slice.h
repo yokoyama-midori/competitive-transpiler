@@ -6,8 +6,9 @@
 // (0 <= i < n) takes one comparison: as an unsigned number, a negative i is
 // huge. The rest is on a slow path, and the error is raised by a function that
 // is not inlined (it builds a std::string). With
-// COMPETITIVE_TRANSPILER_NO_BOUNDS (competitive_transpiler --bounds-check=off)
-// the range is not checked; a negative i is still counted from the end.
+// COMPETITIVE_TRANSPILER_NO_BOUNDS (competitive_transpiler without
+// --bounds-check) the range is not checked; a negative i is still counted from
+// the end.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_INDEX_SLICE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_INDEX_SLICE_H_
 #include "prelude.h"
@@ -184,7 +185,7 @@ inline Str StrSlice(const Str& s, std::optional<int64_t> lo,
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-// --int-overflow=promote: when indices and slice ends are Int
+// --bigint: when indices and slice ends are Int
 template <typename T>
 List<T> ListSlice(const List<T>& list, const std::optional<Int>& lo,
                   const std::optional<Int>& hi,

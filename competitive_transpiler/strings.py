@@ -663,7 +663,7 @@ class StrGen:
 
     if TYPE_CHECKING:
         analysis: AnalysisResult
-        int_overflow: str
+        bigint: bool
 
         def type_of(self, e: ast.expr) -> Type: ...
         def cg(self, e: ast.expr, expected: Type | None = None) -> str: ...
@@ -973,9 +973,7 @@ class StrGen:
             elif ty in "diu":
                 if isinstance(t, TUnion):
                     v = f"rt::{conversion_name(t, 'int')}({v})"
-                elif (
-                    self.int_overflow == "promote"
-                ):  # float truncates toward zero; int stays Int (preserving huge values)
+                elif self.bigint:  # float truncates toward zero; int stays Int (preserving huge values)
                     v = (
                         f"rt::{conversion_name(t, 'int')}({v})"
                         if t == FLOAT

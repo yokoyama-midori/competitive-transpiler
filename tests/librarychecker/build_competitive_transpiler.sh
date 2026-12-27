@@ -10,10 +10,29 @@ src=$1
 out=$2
 mkdir -p "$out"
 # If the first 10 lines of the solution contain
-# "# transpile option: --int-overflow=promote", use that value.
-opt="$(sed -n '1,10p' "$root/$src" 2>/dev/null | grep -oE -- '--int-overflow=(check|wrap|promote)' | head -1 || true)"
-[ -n "$opt" ] || opt="$(sed -n '1,10p' "$src" 2>/dev/null | grep -oE -- '--int-overflow=(check|wrap|promote)' | head -1 || true)"
-args=("${opt:---int-overflow=wrap}" --bounds-check=off)
+# "# Transpiler option: --bigint", transpile with arbitrary-precision integers.
+args=()
+bigint=false
+if sed -n '1,10p' "$root/$src" 2>/dev/null | grep -qE -- 'Transpiler option:.*--bigint\b' || \
+    sed -n '1,10p' "$src" 2>/dev/null | grep -qE -- 'Transpiler option:.*--bigint\b'; then
+    bigint=true
+fi
+# Old CLIs (used as benchmark baselines) lack --bigint; map it to --int-overflow.
+old_cli=false
+if [ "$transpiler_root" != "$root" ] \
+    && (cd "$transpiler_root" && uv run python -m competitive_transpiler --help 2>/dev/null) | grep -q -- '--int-overflow'; then
+    old_cli=true
+fi
+if [ "$old_cli" = true ]; then
+    if [ "$bigint" = true ]; then
+        args+=(--int-overflow=promote)
+    else
+        args+=(--int-overflow=wrap)
+    fi
+    args+=(--bounds-check=off)
+elif [ "$bigint" = true ]; then
+    args+=(--bigint)
+fi
 # With LC_COMPACT=true (workflow input), run every transpile with --compact.
 if [ "${LC_COMPACT:-}" = "true" ]; then args+=(--compact); fi
 (cd "$transpiler_root" && uv run python -m competitive_transpiler "$src" -o "$out/a.cpp" "${args[@]}")

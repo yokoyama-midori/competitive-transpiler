@@ -1,7 +1,7 @@
 // Web Worker that performs conversion. Runs competitive_transpiler
 // inside Pyodide (CPython in the browser).
 // Communicates with the page (index.html) by messages:
-//   Page -> Worker: { type: "convert", id, src, intOverflow,
+//   Page -> Worker: { type: "convert", id, src, bigint,
 //                     boundsCheck, compact }
 //   Worker -> Page: { type: "status", text } / { type: "ready" } /
 //                     { type: "result", id, ms, cpp, error, warnings }
@@ -14,7 +14,7 @@ const CONVERT_PY = `
 import json
 
 
-def convert(src, int_overflow, bounds_check, compact):
+def convert(src, bigint, bounds_check, compact):
     from competitive_transpiler.compiler import compile_source
     from competitive_transpiler.errors import CompileError, Diagnostics
 
@@ -22,8 +22,8 @@ def convert(src, int_overflow, bounds_check, compact):
     cpp = None
     error = None
     try:
-        cpp = compile_source(src, "main.py", diag, int_overflow, bounds_check,
-                             compact=compact)
+        cpp = compile_source(src, "main.py", diag, bigint=bigint,
+                             bounds_check=bounds_check, compact=compact)
     except CompileError as e:
         error = e.format("main.py")
     except RecursionError:
@@ -70,7 +70,7 @@ self.onmessage = async (ev) => {
   try {
     const convert = await ready;
     const t0 = performance.now();
-    const out = JSON.parse(convert(m.src, m.intOverflow, m.boundsCheck, m.compact));
+    const out = JSON.parse(convert(m.src, m.bigint, m.boundsCheck, m.compact));
     postMessage({ type: "result", id: m.id, ms: performance.now() - t0, ...out });
   } catch (e) {
     postMessage({ type: "result", id: m.id, ms: 0, cpp: null, warnings: [], error: "Runtime error: " + e.message });

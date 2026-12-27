@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 big = 10 ** 30
 print([x for x in range(-big, big, big // 3)[-4::-2]])
 print([x for x in range(0, big)[-5::2]])

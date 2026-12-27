@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/min_cost_b_flow
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import heapq
 import sys
 

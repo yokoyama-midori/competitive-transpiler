@@ -327,9 +327,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
     def _indexes(self):
         return self
 
-    int_overflow = (
-        "check"  # --int-overflow (set by the compiler before running)
-    )
+    bigint = False  # --bigint (set by the compiler before running)
 
     def __init__(
         self,
@@ -2564,7 +2562,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         if isinstance(v, bool):
             return BOOL
         if isinstance(v, int):
-            if abs(v) > INT64_MAX and self.int_overflow != "promote":
+            if abs(v) > INT64_MAX and not self.bigint:
                 raise CompileError(
                     "integer literals beyond 64 bits are not supported",
                     e.lineno,

@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/primitive_root
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import sys
 
 input = sys.stdin.readline

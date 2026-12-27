@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # math.gcd and math.lcm: 0, negative numbers, values near 2^62,
 # near 2^63 (absolute value of the minimum), 2^64, huge integers,
 # and three or more arguments.

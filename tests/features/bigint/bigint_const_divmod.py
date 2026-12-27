@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # // and % with constants (literals and constant globals): small
 # integers, values near 2^62, huge integers, negative numbers,
 # and negative constants.

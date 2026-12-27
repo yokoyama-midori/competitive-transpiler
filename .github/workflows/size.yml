@@ -38,7 +38,7 @@ jobs:
           path: baseline-transpiler
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.0
-      - name: Measure regular and compact outputs (wrap and promote)
+      - name: Measure regular and compact outputs (int64 and bigint)
         env:
           PROBLEMS: ${{ inputs.problems }}
           BASELINE_REF: ${{ inputs.baseline_ref }}

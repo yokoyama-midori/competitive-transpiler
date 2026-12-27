@@ -19,7 +19,7 @@ struct Hasher {
 // get a sign, and -1 becomes -2, since -1 is reserved). Equal int, float,
 // bool and complex values therefore hash alike: 1, 1.0, True and 1+0j are
 // the same dict key, with no int64 range limit on integral floats.
-// Hasher<Int> (promote mode, below) implements the same int64 formula
+// Hasher<Int> (bigint mode, below) implements the same int64 formula
 // through Int::Hash().
 template <>
 struct Hasher<int64_t> {

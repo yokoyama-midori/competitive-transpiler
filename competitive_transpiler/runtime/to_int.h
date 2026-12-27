@@ -51,21 +51,13 @@ inline Int StrToInt(const Str& original) {
   }
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
   return Int::FromString(negative ? "-" + digits : digits);
-#endif
+#else
   uint64_t value = 0;
-  bool overflow = false;
   for (char c : digits) {
-    const uint64_t d = static_cast<uint64_t>(c - '0');
-    if (value > (UINT64_MAX - d) / 10) overflow = true;
-    value = value * 10 + d;
+    value = value * 10 + static_cast<uint64_t>(c - '0');
   }
-  if (value > (negative ? 9223372036854775808ULL : 9223372036854775807ULL))
-    overflow = true;
-#ifndef COMPETITIVE_TRANSPILER_INT_WRAP
-  if (overflow) IntOverflow();
-#endif
-  (void)overflow;
   return static_cast<int64_t>(negative ? 0 - value : value);
+#endif
 }
 
 // Converts a string-like value (Str or Bytes) to an int. The Bytes overload

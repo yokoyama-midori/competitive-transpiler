@@ -163,7 +163,7 @@ b ─┘                   b ─┘                   b ─→ [4]
 
 | 値の種類 | C++ での表現と共有の仕方 |
 | --- | --- |
-| 数値・文字列 | C++ の値として保持する。`b = a` の後で `b += ...` としても `a` は変わらない。整数は `wrap`・`check` で [64 ビット整数](../../competitive_transpiler/runtime/int_arith.h)、`promote` で [多倍長整数](../../competitive_transpiler/runtime/bigint.h)。文字列は [rt::Str](../../competitive_transpiler/runtime/prelude.h) |
+| 数値・文字列 | C++ の値として保持する。`b = a` の後で `b += ...` としても `a` は変わらない。整数は既定で [64 ビット整数](../../competitive_transpiler/runtime/int_arith.h)、`--bigint` で [多倍長整数](../../competitive_transpiler/runtime/bigint.h)。文字列は [rt::Str](../../competitive_transpiler/runtime/prelude.h) |
 | リスト・辞書・集合 | [List](../../competitive_transpiler/runtime/list.h) と [Dict](../../competitive_transpiler/runtime/dict.h) は `std::shared_ptr` で格納先を共有する。[Set](../../competitive_transpiler/runtime/set.h) は内部に `Dict` を持つ |
 | 固定長タプル | `std::tuple`。タプルをコピーしても要素がリストなら、そのリストの中身は共有される |
 | ユーザー定義クラスのインスタンス | `std::shared_ptr` で同じインスタンスを参照する |

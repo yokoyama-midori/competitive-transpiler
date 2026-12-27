@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/division_of_big_integers
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import sys
 
 input = sys.stdin.readline

@@ -15,17 +15,17 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Value for --int-overflow (check, promote, or both for both)"
+        description: "Integer mode: int64, bigint, or both"
         required: false
         default: "both"
         type: choice
-        options: [both, check, promote]
+        options: [both, int64, bigint]
       areas:
         description: "Areas to run (space-separated, e.g. arith lists; empty means all areas)"
         required: false
         default: ""
       size:
-        description: Measure regular and compact sizes for wrap and promote in parallel
+        description: Measure regular and compact sizes for int64 and bigint in parallel
         type: boolean
         default: false
 
@@ -57,7 +57,7 @@ jobs:
           from pathlib import Path
 
           mode = os.environ["MODE"] or "both"
-          modes = ["check", "promote"] if mode == "both" else [mode]
+          modes = ["int64", "bigint"] if mode == "both" else [mode]
           areas = os.environ["AREAS"].split()
           all_areas = sorted(p.name for p in Path("tests/features").iterdir() if p.is_dir())
           if not areas:
@@ -68,14 +68,14 @@ jobs:
           include = []
           for m in modes:
               for a in areas:
-                  if a == "pending" and m != "check":
-                      # pending/ expects failure under check; it
-                      # passes under promote, so skip it here.
+                  if a == "pending" and m != "int64":
+                      # pending/ expects failure under int64; it
+                      # may pass under bigint, so skip it here.
                       continue
                   include.append({"area": a, "mode": m, "id": f"{m}-{a}"})
-          if "check" in modes:
+          if "int64" in modes:
               for a in areas:
-                  include.append({"area": a, "mode": "check", "compact": True, "id": f"compact-check-{a}"})
+                  include.append({"area": a, "mode": "int64", "compact": True, "id": f"compact-int64-{a}"})
           print(json.dumps({"include": include}))
           PY
           )
@@ -99,10 +99,9 @@ jobs:
           MODE: ${{ matrix.mode }}
           COMPACT: ${{ matrix.compact }}
         run: |
-          # pending/ also matches an area name, so exclude it
-          # when not running under check.
           extra=""
-          if [ "$MODE" != "check" ]; then extra="--no-pending"; fi
+          # pending/ expects failure under int64; it may pass under bigint.
+          if [ "$MODE" = "bigint" ]; then extra="--bigint --no-pending"; fi
           if [ "$COMPACT" = "true" ]; then extra="$extra --compact"; fi
           # shellcheck disable=SC2086
-          uv run python tests/run_tests.py "$AREA/" --int-overflow="$MODE" $extra
+          uv run python tests/run_tests.py "$AREA/" $extra

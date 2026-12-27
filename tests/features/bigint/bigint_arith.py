@@ -1,5 +1,5 @@
 # Expected failure: conversion error
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import math
 # Arbitrary-precision integer arithmetic (+, -, *, //, %, divmod,
 # **, pow, gcd). Random values are deterministic; print a

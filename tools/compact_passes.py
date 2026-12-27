@@ -65,8 +65,7 @@ def measure(source: Path, mode: str, expected: Path) -> dict[str, int]:
         result = compile_source(
             source.read_text(encoding="utf-8"),
             str(source),
-            int_overflow=mode,
-            bounds_check="off",
+            bigint=mode == "bigint",
             compact=True,
         )
     if result.encode() != expected.read_bytes():

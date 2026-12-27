@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # Check integer bit tests (x >> k) & 1 and &, |, ^ on small
 # integers, huge integers, and negative numbers.
 _s = 88172645463325252

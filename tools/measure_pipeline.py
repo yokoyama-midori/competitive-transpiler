@@ -130,13 +130,7 @@ def measure(path: Path, compact: bool, repeat: int, cxx: str) -> dict:
     src = path.read_text(encoding="utf-8")
 
     def convert() -> str:
-        return compiler.compile_source(
-            src,
-            str(path),
-            int_overflow="wrap",
-            bounds_check="off",
-            compact=compact,
-        )
+        return compiler.compile_source(src, str(path), compact=compact)
 
     cpp = convert()
     elapsed = []
@@ -224,8 +218,8 @@ def main() -> None:
         "cxx": execute([cxx, "--version"]).decode().splitlines()[0],
         "flags": FLAGS,
         "hash_seed": os.environ.get("PYTHONHASHSEED", "random"),
-        "int_overflow": "wrap",
-        "bounds_check": "off",
+        "bigint": False,
+        "bounds_check": False,
         "repeat": args.repeat,
         "cases": [
             measure(path, compact, args.repeat, cxx)

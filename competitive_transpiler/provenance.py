@@ -26,18 +26,29 @@ def commit() -> str:
     return _commit
 
 
-def header(int_overflow: str, bounds_check: str, compact: bool = False) -> str:
-    """Return the header that names the transpiler version and the applied options."""
+def header(
+    bigint: bool = False,
+    bounds_check: bool = False,
+    compact: bool = False,
+) -> str:
+    """Return the header that names the transpiler version and the enabled options."""
     sha = commit()
     source = REPO_URL if sha == "unknown" else f"{REPO_URL}/tree/{sha}"
     lines = [
         "// Transpiled from Python to C++ by Competitive Transpiler.",
         f"// {source}",
     ]
-    options = f"--int-overflow={int_overflow} --bounds-check={bounds_check}"
-    if compact:
-        options += " --compact"
-    lines.append(f"// Options: {options}")
+    options = [
+        flag
+        for flag, enabled in (
+            ("--bigint", bigint),
+            ("--bounds-check", bounds_check),
+            ("--compact", compact),
+        )
+        if enabled
+    ]
+    if options:
+        lines.append(f"// Options: {' '.join(options)}")
     return "\n".join(lines) + "\n"
 
 

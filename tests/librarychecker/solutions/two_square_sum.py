@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/two_square_sum
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import math
 import random
 random.seed(0)

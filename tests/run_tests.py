@@ -29,10 +29,15 @@ Verify each tests/features/*.py file separately, in this order
   expected.
 
 - A leading comment in the first ten lines such as
-  "# Transpiler option: --int-overflow=promote" transpiles only
-  that test with that value (overriding --int-overflow on the
-  command line). Use it for tests that fail under the default
-  (check), such as arbitrary-precision integer tests.
+  "# Transpiler option: --bigint" transpiles only that test
+  with that option (overriding the command line). Use it for
+  tests that need arbitrary-precision integers, which are not
+  the default (int64). "# Transpiler option: --compact" also
+  selects compact output for that test.
+
+- Tests are transpiled with --bounds-check so that index errors
+  raise IndexError like CPython. Pass --no-bounds-check to turn
+  the check off.
 
 perf/ tests measure runtime, so run them one at a time after
 all other tests finish (to avoid CPython timing out under
@@ -74,8 +79,8 @@ if shutil.which("mold"):
         "-fuse-ld=mold"
     )  # Mold links faster than GNU ld; otherwise default linker.
 
-INT_OVERFLOW = "check"  # --int-overflow: overflow handling
-BOUNDS_CHECK = "check"  # --bounds-check: subscript bounds check
+BIGINT = False  # --bigint: arbitrary-precision integer mode
+BOUNDS_CHECK = True  # --bounds-check: subscript bounds check
 COMPACT = False  # --compact: minimize the output C++
 SANITIZE = "address"  # --sanitize: g++ sanitizer (none for perf/)
 
@@ -150,19 +155,14 @@ FAILURE_KINDS = (
 )
 
 
-OPTION_RE = re.compile(
-    r"^#\s*Transpiler option:\s*"
-    r"--int-overflow=(check|wrap|promote)",
-    re.M,
-)
+BIGINT_RE = re.compile(r"^#\s*Transpiler option:.*--bigint\b", re.M)
 COMPACT_RE = re.compile(r"^#\s*Transpiler option:.*--compact\b", re.M)
 
 
-def int_overflow_of(path: Path) -> str:
-    """Read the overflow mode override from the first ten lines, if present."""
+def bigint_of(path: Path) -> bool:
+    """Check whether the test header requests arbitrary-precision integers."""
     head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:10])
-    m = OPTION_RE.search(head)
-    return m.group(1) if m else INT_OVERFLOW
+    return bool(BIGINT_RE.search(head))
 
 
 def compact_of(path: Path) -> bool:
@@ -194,9 +194,9 @@ class Job:
         # Optimize only perf/, which measures performance; skip it
         # otherwise to keep build times low.
         self.opt = "-O2" if self.perf else "-O0"
-        self.int_overflow = int_overflow_of(
-            path
-        )  # --int-overflow (per-test leading-comment override)
+        self.bigint = (
+            bigint_of(path) or BIGINT
+        )  # --bigint (per-test header or the overall option)
         self.compact = (
             compact_of(path) or COMPACT
         )  # --compact (per-test setting, or the overall one)
@@ -281,7 +281,7 @@ def stage_convert(job: Job) -> None:
         job.cpp = compile_file(
             job.path,
             Diagnostics(),
-            int_overflow=job.int_overflow,
+            bigint=job.bigint,
             bounds_check=BOUNDS_CHECK,
             compact=job.compact,
         )
@@ -538,16 +538,14 @@ def main() -> int:
         help="run under CPython only (no transpiler)",
     )
     ap.add_argument(
-        "--int-overflow",
-        choices=("check", "wrap", "promote"),
-        default="check",
-        help="transpiler --int-overflow (with wrap, overflowing tests do not match CPython)",
+        "--bigint",
+        action="store_true",
+        help="transpile all tests with --bigint (default: int64; a leading '# Transpiler option: --bigint' opts a test in)",
     )
     ap.add_argument(
-        "--bounds-check",
-        choices=("check", "off"),
-        default="check",
-        help="transpiler --bounds-check (with off, tests expecting IndexError do not match CPython)",
+        "--no-bounds-check",
+        action="store_true",
+        help="transpile without --bounds-check (default: check index bounds; tests expecting IndexError need the check)",
     )
     ap.add_argument(
         "--compact",
@@ -557,7 +555,7 @@ def main() -> int:
     ap.add_argument(
         "--no-pending",
         action="store_true",
-        help="skip pending/ tests (they declare expected failures for check mode, so skip them in promote and similar modes)",
+        help="skip pending/ tests (they expect failure under int64, so skip them with --bigint)",
     )
     ap.add_argument(
         "--timing",
@@ -583,10 +581,10 @@ def main() -> int:
 
     if args.ref_only:
         return ref_only(files, args.v)
-    global INT_OVERFLOW, BOUNDS_CHECK, COMPACT, FAIL_FAST, SANITIZE, RUN_TIMEOUT
+    global BIGINT, BOUNDS_CHECK, COMPACT, FAIL_FAST, SANITIZE, RUN_TIMEOUT
     FAIL_FAST = not args.keep_going
-    INT_OVERFLOW = args.int_overflow
-    BOUNDS_CHECK = args.bounds_check
+    BIGINT = args.bigint
+    BOUNDS_CHECK = not args.no_bounds_check
     COMPACT = args.compact
     SANITIZE = args.sanitize
     if SANITIZE != "none":

@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/convolution_mod_2_64
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import sys
 
 # Each prime supports transforms of length 2**20. Their product exceeds

@@ -1,5 +1,5 @@
 # competitive-verifier: PROBLEM https://judge.yosupo.jp/problem/sum_of_totient_function
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 import sys
 
 MOD = 998244353

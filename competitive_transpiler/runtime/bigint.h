@@ -1,4 +1,4 @@
-// Arbitrary-precision integers (used only with --int-overflow=promote).
+// Arbitrary-precision integers (used only with --bigint).
 //   BigInt: sign and magnitude (base 2^32 limbs), with Python int semantics
 //   (floor division, two's-complement bit operations, CPython-compatible hash).
 //   Int: a one-word value representing a Python int. The low bit is 1 for a
@@ -1367,7 +1367,7 @@ class BigInt {
   }
 };
 
-// Int: Python int in promote mode. A one-word (8-byte) value w.
+// Int: Python int with --bigint. A one-word (8-byte) value w.
 //   Low bit 1: a small integer (63-bit; the value is w arithmetic-shifted
 //   right by one). Low bit 0:
 //   a pointer to a large integer (reference-counted BigInt).

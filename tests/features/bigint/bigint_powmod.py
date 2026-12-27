@@ -1,4 +1,4 @@
-# Transpiler option: --int-overflow=promote
+# Transpiler option: --bigint
 # pow(a, e, m): moduli up to 63 bits (odd and even), 1,
 # negative, and huge; exponents of 0, large values, and negative;
 # negative bases and bases larger than the modulus.

@@ -1,7 +1,6 @@
 // Python int operations accepting Int (arbitrary-precision integers) with
-// --int-overflow=promote. With check and wrap, Int is an alias for int64_t, so
-// this chunk is unused (the int64_t versions are in 03_int_arith and
-// 04_numbers).
+// --bigint. Without --bigint, Int is an alias for int64_t, so these definitions
+// are unused (the int64_t versions are in int_arith.h and numbers.h).
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_INT_PROMOTE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_INT_PROMOTE_H_
 #include "prelude.h"
