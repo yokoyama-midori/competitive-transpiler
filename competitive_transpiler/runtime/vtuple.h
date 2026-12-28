@@ -4,6 +4,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_VTUPLE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_VTUPLE_H_
 #include "prelude.h"
+#include "list.h"
 #include "index_slice.h"
 #include "tuplecmp.h"
 #include "dict.h"

@@ -3220,24 +3220,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             em.emit("}")
             return
 
-        stream_type = unopt(it_type)
-        if is_text_stream_type(stream_type) or stream_type == BINARY_STREAM:
+        if is_text_stream_type(it_type):
             # Iterate a stream one line at a time so input() keeps reading
-            # the same underlying position after a break or an early unbind.
+            # the same underlying position after a break.
             code = with_scope(iter_scope, lambda: self.cg(it))
             if isinstance(it_type, TOpt):
                 code = self.unwrap(
                     code, "TypeError", "'NoneType' object is not iterable"
                 )
-            is_text = is_text_stream_type(stream_type)
-            elem = STR if is_text else BYTES
+            if unopt(it_type) != TEXT_STREAM:
+                code = f"rt::TextStreamOf({code})"
             n = self.new_tmp("it")
             em.emit("{")
             em.level += 1
             em.emit(f"auto {n} = rt::StreamLineIter({code});")
             em.emit(f"while (rt::HasNext({n})) {{")
             em.level += 1
-            self.assign_loop_var(target, f"rt::Next({n})", elem, it)
+            self.assign_loop_var(target, f"rt::Next({n})", STR, it)
             body_cb()
             em.level -= 1
             em.emit("}")
