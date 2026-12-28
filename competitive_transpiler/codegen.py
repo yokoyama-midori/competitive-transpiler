@@ -185,6 +185,37 @@ CPP_RESERVED = {
     "NULL",
     "errno",
     "assert",
+    "CHAR_BIT",
+    "MB_LEN_MAX",
+    *{
+        f"{kind}_{limit}"
+        for kind in (
+            "CHAR",
+            "SCHAR",
+            "UCHAR",
+            "SHRT",
+            "USHRT",
+            "INT",
+            "UINT",
+            "LONG",
+            "ULONG",
+            "LLONG",
+            "ULLONG",
+            "SIZE",
+            "PTRDIFF",
+            "INTPTR",
+            "UINTPTR",
+            "INTMAX",
+            "UINTMAX",
+        )
+        for limit in ("MIN", "MAX")
+    },
+    *{
+        f"{kind}{bits}_{suffix}"
+        for kind in ("INT", "UINT")
+        for bits in (8, 16, 32, 64)
+        for suffix in ("MIN", "MAX", "C")
+    },
 }
 
 # str method name -> runtime function name
@@ -1701,6 +1732,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             for n in ast.walk(stmt)
             if isinstance(n, ast.Name)
         }
+        if guards and self.analysis.union_seen:
+            seen_union: set[int] = set()
+
+            def add_union_arms(node: ast.AST) -> None:
+                if id(node) in seen_union:
+                    return
+                seen_union.add(id(node))
+                ud = self.analysis.union_memo.get(id(node))
+                if ud is None:
+                    return
+                for arm in ud[1].arms:
+                    guard_names.add(arm.var.name)
+                    if arm.expr is not None:
+                        add_union_arms(arm.expr)
+
+            for stmt in guards:
+                for n in ast.walk(stmt):
+                    add_union_arms(n)
         deferred: list[str] = []
         assert fi.scope is not None
         for v in fi.scope.all_vars():
@@ -1913,13 +1962,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(t, ast.Name):
             return self.lookup(t, store=True).ty
         if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Slice):
-            bt = self.type_of(t.value)
+            bt = unopt(self.type_of(t.value))
             return (
                 bt if isinstance(bt, TList) else None
             )  # a value assigned to a slice must have list form
         if isinstance(t, ast.Subscript):
-            bt = self.type_of(t.value)
+            bt = unopt(self.type_of(t.value))
             if isinstance(bt, TList):
+                return bt.elem
+            if isinstance(bt, TDeque):
                 return bt.elem
             if isinstance(bt, TDict):
                 return bt.val
@@ -2206,9 +2257,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit(f"rt::Extend({left}, {right});")
             return
         if isinstance(lt, TSet) and isinstance(s.op, ast.BitOr):
-            self.em.emit(
-                f"rt::SetUpdate({left}, {self.as_list_code(right, rt)});"
-            )
+            source = self.as_list_code(right, rt)
+            if isinstance(rt, TSet):
+                source = self.widen_elements(
+                    source, rt.elem, lt.elem, s, ": set element type"
+                )
+            self.em.emit(f"rt::SetUpdate({left}, {source});")
             return
         if (
             isinstance(lt, TDict)
@@ -2462,11 +2516,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 f"auto {tmp} = {self.as_list_code(value, vt)};"
             )  # evaluate the right side first
             self.em.emit(
-                f"rt::SliceAssign({self.cg(target.value)}, {self.opt(sl.lower)}, {self.opt(sl.upper)}, "
+                f"rt::SliceAssign({self.sub_base(target.value)}, {self.opt(sl.lower)}, {self.opt(sl.upper)}, "
                 f"{self.opt(sl.step)}, {tmp});"
             )
         elif isinstance(target, ast.Subscript):
-            bt = self.type_of(target.value)
+            bt = unopt(self.type_of(target.value))
             if isinstance(bt, TClass):
                 fi = self.analysis.dunder(bt, "__setitem__")
                 assert fi is not None
@@ -2488,7 +2542,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 tmp = self.new_tmp("v")
                 self.em.emit(f"auto {tmp} = {value};")
                 self.em.emit(
-                    f"rt::SetItem({self.cg(target.value)}, {self.index_code(target.slice, bt)}, {tmp});"
+                    f"rt::SetItem({self.sub_base(target.value)}, {self.index_code(target.slice, bt)}, {tmp});"
                 )
             elif isinstance(bt, (TList, TDeque)) and not isinstance(
                 target.slice, ast.Slice
@@ -2512,7 +2566,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 ):
                     value = f"rt::ConvertList<{self.ct(et.elem, node, ': list element type')}>({value})"  # convert list[str] to elements of list[Optional[str]] (element-wise on the new list)
                 self.em.emit(
-                    f"rt::{container_prefix(bt)}AtStore({self.cg(target.value)}, {self.index_code(target.slice, bt)}) = {value};"
+                    f"rt::{container_prefix(bt)}AtStore({self.sub_base(target.value)}, {self.index_code(target.slice, bt)}) = {value};"
                 )
             else:
                 self.em.emit(f"{self.cg(target)} = {value};")
@@ -3645,9 +3699,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     "insert elements before using the container",
                     getattr(e, "lineno", None),
                 )
-            if isinstance(src, TList) and isinstance(arm, TList) and src != arm:
-                et = self.ct(arm.elem, e, ": element of a union list")
-                code = f"rt::ConvertList<{et}>({code})"
+            # Equal settled types have the same representation. Wrap the
+            # original handle so mutations through the union remain visible.
             return f"{du}::Of<{index}>({code})"
         return code
 
@@ -4113,22 +4166,25 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 )
         lt, rt = unopt(lt0), unopt(rt0)
         res = self.analysis.expr_types.get(id(e))
+        expected_inner = unopt(expected) if expected is not None else None
         if (
             isinstance(res, TList)
-            and isinstance(expected, TList)
-            and self.converts_to_union_list(e, res, expected)
+            and isinstance(expected_inner, TList)
+            and self.converts_to_union_list(e, res, expected_inner)
         ):
             # The result is converted after evaluation; never widen the input lists.
             expected = None
         elif (
             isinstance(e.op, ast.Add)
             and isinstance(res, TList)
-            and isinstance(expected, TList)
-            and is_complete(expected)
+            and isinstance(expected_inner, TList)
+            and is_complete(expected_inner)
         ):
-            res = expected
-        if isinstance(expected, (TList, TSet)) and is_complete(expected):
-            exp_side = expected  # when it can widen to the expected type ([None] * n), use the expected type
+            res = expected_inner
+        if isinstance(expected_inner, (TList, TSet)) and is_complete(
+            expected_inner
+        ):
+            exp_side = expected_inner  # when it can widen to the expected type ([None] * n), use the expected type
         else:
             exp_side = res if isinstance(res, (TList, TSet)) else None
 
@@ -4690,7 +4746,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         return f"rt::MakeList<{et}>({{{items}}})"
 
     def cg_Tuple(self, e: ast.Tuple, expected) -> str:
-        t = self.resolve_type(self.type_of(e), expected, e)
+        own = self.type_of(e)
+        t = self.resolve_type(own, expected, e)
         if (
             isinstance(t, TTuple)
             and isinstance(expected, TTuple)
@@ -4698,6 +4755,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and len(t.elems) == len(expected.elems)
         ):
             t = expected
+        if (
+            isinstance(t, TTuple)
+            and isinstance(own, TTuple)
+            and isinstance(expected, TTuple)
+            and len(t.elems) == len(own.elems) == len(expected.elems)
+        ):
+            # An undecided element elsewhere in the tuple keeps the whole
+            # expected type incomplete; choose compatible element types here.
+            chosen = []
+            for cur, own_e, want in zip(t.elems, own.elems, expected.elems):
+                if not is_complete(own_e) and is_complete(want) and want != cur:
+                    try:
+                        if join(own_e, want, elem_union=True) == want:
+                            cur = want
+                    except JoinError:
+                        pass
+                chosen.append(cur)
+            t = TTuple(tuple(chosen))
         if isinstance(
             t, TVTuple
         ):  # destination is tuple[T, ...]: build with its own type (cg rebuilds it)
@@ -5786,7 +5861,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             result = self.type_of(e)
             assert isinstance(result, TList)
             t = result.elem
-            return f"rt::ChainFrom<{self.ct(t, e, ': chain(*x)')}>({self.cg(a[0].value)})"
+            outer = self.type_of(a[0].value)
+            return f"rt::ChainFrom<{self.ct(t, e, ': chain(*x)')}>({self.as_list_code(self.cg(a[0].value), outer)})"
         if name == "compress":
             return f"rt::Compress({src(a[0])}, {src(a[1])})"
         if name == "zip_longest":
@@ -5823,7 +5899,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             }[name]
             return f"rt::{fn}({src(a[0])}, {rcode})"
         if name == "product" and len(a) == 1 and isinstance(a[0], ast.Starred):
-            return f"rt::ProductOfLists({self.cg(a[0].value)})"
+            elem = self.type_of(e).elem.elem  # type: ignore[attr-defined]
+            outer = self.type_of(a[0].value)
+            return f"rt::ProductOfLists<{self.ct(elem, e, ': product(*x)')}>({self.as_list_code(self.cg(a[0].value), outer)})"
         if name == "product":
             repeat = kw.get("repeat")
             srcs = [src(x) for x in a]
@@ -5875,7 +5953,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             )
         if name == "chain.from_iterable":
             t = self.type_of(e).elem  # type: ignore[attr-defined]
-            return f"rt::ChainFrom<{self.ct(t, e, ': chain.from_iterable')}>({self.cg(a[0])})"
+            outer = self.type_of(a[0])
+            return f"rt::ChainFrom<{self.ct(t, e, ': chain.from_iterable')}>({self.as_list_code(self.cg(a[0]), outer)})"
         if name == "pairwise":
             return f"rt::Pairwise({src(a[0])})"
         if name in ("count", "repeat"):
@@ -6072,7 +6151,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return LIBS.emit_call(self, LIBS.funcs[path], e, expected=expected)
         if path == "builtins.zip_star":
             elem = self.type_of(e).elem.elem  # type: ignore[attr-defined]
-            return f"rt::ZipStar<{self.ct(elem, e, ': zip(*x)')}>({self.cg(e.args[0])})"
+            outer = self.type_of(e.args[0])
+            return f"rt::ZipStar<{self.ct(elem, e, ': zip(*x)')}>({self.as_list_code(self.cg(e.args[0]), outer)})"
         if path in GENERIC:
             codes = [self.cg(e.args[0])] + [self.cg(a) for a in e.args[1:]]
             return self.ordered(
@@ -6199,6 +6279,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             decl = ", ".join(f"const auto& {name}" for name in names)
             return f"[]({decl}) {{ return rt::{f.id.capitalize()}({', '.join(names)}); }}"
         if f.id == "input" and self.analysis.func_of(f.id, self.scope) is None:
+            if nargs == 1:
+                self.note_repr(unary_arg() if unary_arg is not None else None)
+                return "[](const auto& prompt) { return rt::Input(rt::ToStr(prompt)); }"
             return "[]() { return rt::Input(); }"
         if f.id == "print" and self.analysis.func_of(f.id, self.scope) is None:
             self.note_repr(unary_arg() if unary_arg is not None else None)
@@ -6341,7 +6424,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         base = self.cg(f.value)
         bt = self.type_of(f.value)
         if f.attr == "get" and isinstance(bt, TDict):
-            return f"[&](const auto& k_) {{ return rt::Get({base}, k_, {self.ct(bt.val, f, ': dict value')}()); }}"
+            return f"[&](const auto& k_) {{ return rt::Get<{self.ct(bt.val, f, ': dict value')}>({base}, k_, {self.ct(bt.val, f, ': dict value')}()); }}"
         if isinstance(bt, TDict):
             self.note_key_repr(bt)
             self.note_repr(None)
@@ -6404,6 +6487,31 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         """The element type of the list expression as_list_code builds for e."""
         lt = self.analysis.as_list_type(self.type_of(e))
         return lt.elem if isinstance(lt, TList) else None
+
+    def widen_elements(
+        self,
+        source: str,
+        src_elem: Type | None,
+        dst_elem: Type | None,
+        node: ast.AST,
+        what: str,
+    ) -> str:
+        """Convert a newly built list of elements when its element type widens to dst_elem."""
+        if (
+            src_elem is None
+            or dst_elem is None
+            or not is_complete(src_elem)
+            or not is_complete(dst_elem)
+            or src_elem == dst_elem
+        ):
+            return source
+        try:
+            widened = join(src_elem, dst_elem, elem_union=True) == dst_elem
+        except JoinError:
+            widened = False
+        if widened:
+            return f"rt::ConvertList<{self.ct(dst_elem, node, what)}>({source})"
+        return source
 
     def as_list_code(self, code: str, t: Type) -> str:
         """Turn an iterable value into a list expression (keep lists; convert set/dict/str)."""
@@ -6662,14 +6770,34 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if not a:
                 t = self.resolve_type(self.type_of(e), expected, e)
                 return f"{self.ct(t, e, ': empty set()')}()"
-            return (
-                f"rt::SetOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
-            )
+            source = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
+            t = unopt(expected) if expected is not None else None
+            if isinstance(t, TSet):
+                lv = self.analysis.as_list_type(self.type_v(a[0]))
+                source = self.widen_elements(
+                    source,
+                    lv.elem if lv is not None else None,
+                    t.elem,
+                    e,
+                    ": set element type",
+                )
+            return f"rt::SetOf({source})"
         if name == "frozenset":
             if not a:
                 t = self.resolve_type(self.type_of(e), expected, e)
                 return f"{self.ct(t, e, ': empty frozenset()')}()"
-            return f"rt::FrozenSetOf({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
+            source = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
+            t = unopt(expected) if expected is not None else None
+            if isinstance(t, TSet):
+                lv = self.analysis.as_list_type(self.type_v(a[0]))
+                source = self.widen_elements(
+                    source,
+                    lv.elem if lv is not None else None,
+                    t.elem,
+                    e,
+                    ": frozenset element type",
+                )
+            return f"rt::FrozenSetOf({source})"
         if name == "dict":
             if a:
                 return f"rt::PlainCopy({cgv(a[0])})"
@@ -7378,6 +7506,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         codes = []
         for i, x in enumerate(a):
             expected = self.method_arg_expected(rt, n, i)
+            if isinstance(rt, TDict) and n == "get" and i == 1:
+                expected = self.type_of(e)
             code = emit_arg(x, expected)
             # Only materialize elements and keys, not indices or converted values.
             dict_key = (
@@ -7587,7 +7717,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     len(a) == 1 or default_none
                 ):  # default is None (result Optional): missing keys yield None
                     return f"rt::GetOpt<{self.ct(self.type_of(e), e, ': dict.get value')}>({recv}, {args[0]})"
-                return f"rt::Get({recv}, {args[0]}, {args[1]})"
+                return f"rt::Get<{self.ct(self.type_of(e), e, ': dict.get value')}>({recv}, {args[0]}, {args[1]})"
             if n == "pop":
                 if default_none:
                     return f"rt::PopOpt<{self.ct(self.type_of(e), e, ': dict.pop value')}>({recv}, {args[0]})"

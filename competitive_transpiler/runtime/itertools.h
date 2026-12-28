@@ -129,25 +129,30 @@ List<std::tuple<Ts...>> Product(const List<Ts>&... lists) {
 }
 
 // product(*lists): the number of lists is known at run time. Each result is a
-// VTuple.
-template <typename T>
-List<VTuple<T>> ProductOfLists(const List<List<T>>& lists) {
+// VTuple. Each entry may be any iterable, including a Union of iterables.
+template <typename T, typename Outer>
+List<VTuple<T>> ProductOfLists(const List<Outer>& lists) {
   const auto& ls = lists.vec();
   const size_t n = ls.size();
   List<VTuple<T>> result;
+  std::vector<List<T>> inner;
+  inner.reserve(n);
+  bool empty = false;
   for (const auto& l : ls) {
-    if (l.vec().empty()) return result;
+    inner.push_back(AsListTyped<T>(l));
+    if (inner.back().vec().empty()) empty = true;
   }
+  if (empty) return result;
   std::vector<size_t> idx(n, 0);
   while (true) {
     std::vector<typename VTuple<T>::Slot> items;
     items.reserve(n);
-    for (size_t i = 0; i < n; ++i) items.push_back(ls[i].vec()[idx[i]]);
+    for (size_t i = 0; i < n; ++i) items.push_back(inner[i].vec()[idx[i]]);
     result.vec().push_back(VTuple<T>(std::move(items)));
     int64_t pos = static_cast<int64_t>(n) - 1;
     while (pos >= 0) {
       if (++idx[static_cast<size_t>(pos)] <
-          ls[static_cast<size_t>(pos)].vec().size())
+          inner[static_cast<size_t>(pos)].vec().size())
         break;
       idx[static_cast<size_t>(pos)] = 0;
       --pos;
@@ -155,13 +160,6 @@ List<VTuple<T>> ProductOfLists(const List<List<T>>& lists) {
     if (pos < 0) break;
   }
   return result;
-}
-
-inline List<VTuple<Int>> ProductOfLists(const List<Range>& ranges) {
-  List<List<Int>> lists;
-  lists.vec().reserve(ranges.vec().size());
-  for (const auto& r : ranges.vec()) lists.vec().push_back(RangeToList(r));
-  return ProductOfLists(lists);
 }
 
 // product(a, repeat=n) with a run-time n.
@@ -271,7 +269,7 @@ List<VTuple<T>> ZipStar(const Outer& outer) {
   std::vector<std::vector<T>> cols;
   size_t n = std::numeric_limits<size_t>::max();
   for (const auto& r : rows.vec()) {
-    const auto inner = AsList(r);
+    const auto inner = AsListTyped<T>(r);
     cols.emplace_back(inner.vec().begin(), inner.vec().end());
     n = std::min(n, cols.back().size());
   }
@@ -479,19 +477,9 @@ List<T> ChainFrom(const Outer& outer) {
   List<T> result;
   const auto lists = IterList(outer);
   for (const auto& inner : lists.vec()) {
-    const auto items = IterList(inner);
+    const auto items = AsListTyped<T>(inner);
     result.vec().insert(result.vec().end(), items.vec().begin(),
                         items.vec().end());
-  }
-  return result;
-}
-
-template <typename T>
-List<T> ChainFrom(const List<Range>& outer) {
-  List<T> result;
-  for (const auto& r : outer.vec()) {
-    List<Int> values = RangeToList(r);
-    for (const auto& value : values.vec()) result.vec().push_back(value);
   }
   return result;
 }

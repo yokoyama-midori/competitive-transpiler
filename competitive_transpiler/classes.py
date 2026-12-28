@@ -1135,6 +1135,12 @@ class ClassCodegen:
         """Constructors, string conversion, and comparison operators. Emitted after method declarations and before definitions."""
         out: list[str] = []
         for ci in self.live_classes():
+            call = self.class_truth_expr("o", ci)
+            if call is not None:
+                out.append(
+                    f"inline bool Truth(const std::shared_ptr<{ci.name}>& o) {{ return o && ({call}); }}"
+                )
+        for ci in self.live_classes():
             n = ci.name
             init = ci.methods.get("__init__")
             params = init.params[1:] if init is not None else []
@@ -1639,14 +1645,27 @@ class ClassCodegen:
             return self.mcall(fi, [b, a])
         return None
 
-    def class_truth(self, code: str, t) -> str:
-        ci = self.analysis.classes[t.name]
+    def class_truth_expr(self, code: str, ci) -> str | None:
+        """The expression testing a class instance's truthiness, or None for the pointer check."""
         b, n = ci.methods.get("__bool__"), ci.methods.get("__len__")
         if self.called(b):
             return self.mcall(b, [code])
         if self.called(n):
             return f"({self.mcall(n, [code])} != 0)"
-        return f"({code} != nullptr)"
+        return None
+
+    def class_truth(self, code: str, t) -> str:
+        ci = self.analysis.classes[t.name]
+        expr = self.class_truth_expr(code, ci)
+        if expr is None:
+            return f"({code} != nullptr)"
+        if not t.nullable:
+            return expr
+        obj = self.new_tmp("obj")
+        return (
+            f"([&]() {{ const auto& {obj} = {code}; "
+            f"return {obj} && ({self.class_truth_expr(obj, ci)}); }})()"
+        )
 
     def class_iter_code(self, code: str, t) -> str:
         fi = self.analysis.classes[t.name].methods["__iter__"]

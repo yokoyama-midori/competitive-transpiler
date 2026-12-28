@@ -41,41 +41,49 @@ void SetItem(const Dict<Complex, V>& dict, const Probe& key,
 }
 #endif
 
-template <typename K, typename V>
-V Get(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
-      const typename Identity<V>::Type& fallback) {
+template <typename R, typename K, typename V>
+R Get(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
+      const R& fallback) {
   auto* entry = dict.Find(key);
-  return entry == nullptr ? fallback : entry->second;
+  return entry == nullptr ? fallback : R(entry->second);
 }
 
-template <typename K, typename V, typename = std::enable_if_t<IsInt<K>>>
-V Get(const Dict<K, V>& dict, double key,
-      const typename Identity<V>::Type& fallback) {
+template <typename R, typename K, typename V,
+          typename = std::enable_if_t<IsInt<K>>>
+R Get(const Dict<K, V>& dict, double key, const R& fallback) {
   K converted;
-  return IntegralFloatKey(key, converted) ? Get(dict, converted, fallback)
+  return IntegralFloatKey(key, converted) ? Get<R>(dict, converted, fallback)
                                           : fallback;
 }
 
 // A complex key matches a plain numeric key only when it is a real number
 // equal to it (1+0j matches 1, 1.0 and True), as in CPython.
-template <typename K, typename V,
+template <typename R, typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
-V Get(const Dict<K, V>& dict, Complex key,
-      const typename Identity<V>::Type& fallback) {
+R Get(const Dict<K, V>& dict, Complex key, const R& fallback) {
   K converted;
-  return ComplexKey(key, converted) ? Get(dict, converted, fallback) : fallback;
+  return ComplexKey(key, converted) ? Get<R>(dict, converted, fallback)
+                                    : fallback;
 }
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 // The reverse: an int key into a complex-keyed dict.
-template <typename V, typename Probe,
+template <typename R, typename V, typename Probe,
           typename = std::enable_if_t<std::is_same_v<std::decay_t<Probe>, Int>>>
-V Get(const Dict<Complex, V>& dict, const Probe& key,
-      const typename Identity<V>::Type& fallback) {
+R Get(const Dict<Complex, V>& dict, const Probe& key, const R& fallback) {
   Complex converted;
-  return ComplexKey(key, converted) ? Get(dict, converted, fallback) : fallback;
+  return ComplexKey(key, converted) ? Get<R>(dict, converted, fallback)
+                                    : fallback;
 }
 #endif
+
+// A None key is not in a dict whose keys are not Optional.
+template <typename R, typename K, typename V, typename U,
+          typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>
+R Get(const Dict<K, V>& dict, const std::optional<U>& key, const R& fallback) {
+  if (!key) return fallback;
+  return Get<R>(dict, *key, fallback);
+}
 
 template <typename K, typename V>
 V SetDefault(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
@@ -160,6 +168,21 @@ V DictPop(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
   return value;
 }
 
+template <typename K, typename V, typename U,
+          typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>
+V DictPop(const Dict<K, V>& dict, const std::optional<U>& key) {
+  if (!key) RaiseKeyError(key);
+  return DictPop(dict, *key);
+}
+
+template <typename K, typename V, typename U,
+          typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>
+V DictPop(const Dict<K, V>& dict, const std::optional<U>& key,
+          const typename Identity<V>::Type& fallback) {
+  if (!key) return fallback;
+  return DictPop(dict, *key, fallback);
+}
+
 template <typename K, typename V, typename = std::enable_if_t<IsInt<K>>>
 V DictPop(const Dict<K, V>& dict, double key,
           const typename Identity<V>::Type& fallback) {
@@ -221,6 +244,13 @@ T PopOpt(const Dict<Complex, V>& dict, const Probe& key) {
   return ComplexKey(key, converted) ? PopOpt<T>(dict, converted) : T();
 }
 #endif
+
+template <typename T, typename K, typename V, typename U,
+          typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>
+T PopOpt(const Dict<K, V>& dict, const std::optional<U>& key) {
+  if (!key) return T();
+  return PopOpt<T>(dict, *key);
+}
 
 template <typename K, typename V>
 void Update(const Dict<K, V>& dict, const Dict<K, V>& other) {

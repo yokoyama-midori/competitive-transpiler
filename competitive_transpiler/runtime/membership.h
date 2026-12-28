@@ -34,6 +34,16 @@ bool SetIn(double value, const Set<T>& set) {
   T converted;
   return IntegralFloatKey(value, converted) && set.Contains(converted);
 }
+template <typename K, typename V, typename U,
+          typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>
+bool DictIn(const std::optional<U>& key, const Dict<K, V>& dict) {
+  return key && DictIn(*key, dict);
+}
+template <typename T, typename U,
+          typename = std::enable_if_t<!OptionalTraits<T>::is_optional>>
+bool SetIn(const std::optional<U>& value, const Set<T>& set) {
+  return value && SetIn(*value, set);
+}
 // `x in (a, b, c)`: the elements of a tuple used this way have the same type.
 template <typename U, typename... Ts>
 bool TupleIn(const U& x, const std::tuple<Ts...>& tuple) {

@@ -12,6 +12,9 @@
 namespace rt {
 
 template <typename T>
+class Deque;
+
+template <typename T>
 T ShallowCopy(const T& x) {
   return x;  // numbers, strings and tuples are immutable (a tuple's elements
              // are shared)
@@ -22,7 +25,24 @@ List<T> ShallowCopy(const List<T>& x) {
 }
 template <typename K, typename V>
 Dict<K, V> ShallowCopy(const Dict<K, V>& x) {
-  return Copy(x);
+  Dict<K, V> result(x.Mode());
+  result.CopyFactoryFrom(x);
+  x.ForEach([&](const typename Dict<K, V>::Entry& e) {
+    result.Upsert(e.first, V()) = e.second;
+  });
+  return result;
+}
+template <typename T>
+Set<T> ShallowCopy(const Set<T>& x) {
+  Set<T> result;
+  x.ForEach([&](const T& v) { result.Add(v); });
+  return result;
+}
+template <typename T>
+Deque<T> ShallowCopy(const Deque<T>& x) {
+  Deque<T> result(x.maxlen());
+  result.vec() = x.vec();
+  return result;
 }
 
 template <typename T>
@@ -35,6 +55,8 @@ template <typename K, typename V>
 Dict<K, V> DeepCopy(const Dict<K, V>& x);
 template <typename T>
 Set<T> DeepCopy(const Set<T>& x);
+template <typename T>
+Deque<T> DeepCopy(const Deque<T>& x);
 template <typename... Ts>
 std::tuple<Ts...> DeepCopy(const std::tuple<Ts...>& x);
 
@@ -60,6 +82,12 @@ Set<T> DeepCopy(const Set<T>& x) {
   const auto items =
       AsList(x);  // keep the temporary list alive while iterating
   for (const auto& item : items.vec()) result.Add(DeepCopy(T(item)));
+  return result;
+}
+template <typename T>
+Deque<T> DeepCopy(const Deque<T>& x) {
+  Deque<T> result(x.maxlen());
+  for (const auto& item : x.vec()) result.vec().push_back(DeepCopy(T(item)));
   return result;
 }
 template <typename... Ts>

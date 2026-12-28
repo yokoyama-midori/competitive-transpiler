@@ -629,6 +629,25 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                 self.func_by_node[id(s)] = self.funcs[s.name]
             elif isinstance(s, (ast.Import, ast.ImportFrom)):
                 self.collect_import(s)
+                if isinstance(s, ast.ImportFrom) and s.module == "sys":
+                    for alias in s.names:
+                        name = alias.asname or alias.name
+                        path = f"sys.{alias.name}"
+                        if path not in STREAM_SLOTS or bindings[name] < 2:
+                            continue
+                        # Rebinding turns the imported name into a variable.
+                        # Snapshot the stream at import time, even if a later
+                        # assignment only runs on some control-flow paths.
+                        self.native[path] = path
+                        init = ast.Assign(
+                            targets=[ast.Name(id=name, ctx=ast.Store())],
+                            value=ast.Name(id=path, ctx=ast.Load()),
+                        )
+                        self.module_stmts.append(
+                            ast.fix_missing_locations(
+                                ast.copy_location(init, s)
+                            )
+                        )
             elif self.is_native_alias(s, bindings):
                 continue
             elif is_typevar_decl(s):
@@ -2487,6 +2506,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                 if self.final:
                     self.expr_types[id(e)] = t
                 return t
+        ud = None
         if self.union_seen and isinstance(
             e,
             (
@@ -2501,17 +2521,16 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             ud = self.union_dispatch(
                 e, scope, as_stmt
             )  # type union operands per arm
-            if ud is not None:
-                if self.final:
-                    self.expr_types[id(e)] = ud.rtype
-                return ud.rtype
-        m = getattr(self, "ty_" + type(e).__name__, None)
-        if m is None:
-            raise unsupported(e, "expression")
-        if isinstance(e, ast.Call):
-            t = m(e, scope, as_stmt)
+        if ud is not None:
+            t = ud.rtype
         else:
-            t = m(e, scope)
+            m = getattr(self, "ty_" + type(e).__name__, None)
+            if m is None:
+                raise unsupported(e, "expression")
+            if isinstance(e, ast.Call):
+                t = m(e, scope, as_stmt)
+            else:
+                t = m(e, scope)
         n = self.union_narrow.get(id(e))
         if (
             n is not None and t == n[0]
@@ -4150,16 +4169,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             return self.call_reduce(e, scope)
         if (
             path == "builtins.zip_star"
-        ):  # zip(*x): x is a list of iterables; the result is a list of column tuples (runtime length)
+        ):  # zip(*x): x is an iterable of iterables; the result is a list of column tuples (runtime length)
             t = self.ty(e.args[0], scope)
-            ut = unopt(t)
-            if isinstance(ut, TUnion) or (
-                isinstance(ut, TList) and isinstance(unopt(ut.elem), TUnion)
-            ):
-                raise CompileError(
-                    f"zip(*x) does not support x containing a union ({t})",
-                    e.lineno,
-                )
             outer = None if t == BOTTOM else self.as_list_type(t)
             if t != BOTTOM and outer is None:
                 raise CompileError(
@@ -4728,24 +4739,16 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             and isinstance(e.args[0], ast.Starred)
             and not e.keywords
         ):
-            # product(*list of lists): the count is decided at runtime; elements are tuples with runtime length
+            # product(*x): x is an iterable of iterables; the count is decided at runtime
             outer = self.as_list_type(self.ty(e.args[0].value, scope))
-            if (
-                outer is not None
-                and outer.elem != BOTTOM
-                and not isinstance(outer.elem, (TList, TRange))
-            ):
+            elem_t: Type = outer.elem if outer is not None else BOTTOM
+            inner = None if elem_t == BOTTOM else self.as_list_type(elem_t)
+            if outer is not None and elem_t != BOTTOM and inner is None:
                 raise CompileError(
-                    f"product(*x) requires x to be a list of lists ({outer})",
+                    f"product(*x) requires iterable elements ({outer})",
                     e.lineno,
                 )
-            elem_t: Type = outer.elem if outer is not None else BOTTOM
-            if isinstance(elem_t, TRange):
-                elem = INT
-            elif isinstance(elem_t, TList):
-                elem = elem_t.elem
-            else:
-                elem = BOTTOM
+            elem = BOTTOM if inner is None else inner.elem
             return TList(TVTuple(elem))
         if (
             name == "chain"
@@ -5092,11 +5095,25 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
     # Functions using only ordering, independent of element type: union values (comparable arms) can be passed
     UNION_OK_NATIVES = {
         "collections.Counter",
+        "collections.deque",
+        "copy.copy",
+        "copy.deepcopy",
+        "builtins.zip_star",
         "heapq.heappush",
         "heapq.heappop",
         "heapq.heapify",
         "heapq.heappushpop",
         "heapq.heapreplace",
+        "itertools.chain",
+        "itertools.chain.from_iterable",
+        "itertools.combinations",
+        "itertools.combinations_with_replacement",
+        "itertools.compress",
+        "itertools.pairwise",
+        "itertools.permutations",
+        "itertools.product",
+        "itertools.zip_longest",
+        "queue.deque",
     }
     COMPARING_NATIVES = {
         "heapq.heappush",
@@ -7248,6 +7265,9 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     result = join(rt.val, ts[1], self.lossy_cb(e, "dict.pop"))
                 except JoinError:
                     result = union_of(rt.val, ts[1])
+                if ts[1] == NONE:
+                    # pop(key, None) only reads the value; the stored type stays
+                    return result
                 self.refine(f.value, TDict(rt.key, result), scope)
                 return result
             return rt.val

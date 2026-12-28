@@ -54,6 +54,30 @@ List<T> AsList(const std::tuple<T, Ts...>& tuple) {
              tuple);
   return result;
 }
+// Conversion of one element to T (union.h specializes this for a union target).
+template <typename T>
+struct ElementCaster {
+  template <typename X>
+  static T Cast(const X& x) {
+    return static_cast<T>(x);
+  }
+};
+
+// An iterable converted to a list with elements of type T (which may be a
+// union type; union.h adds the overload for a Union value).
+template <typename T, typename X>
+List<T> AsListTyped(const X& x) {
+  auto items = AsList(x);
+  if constexpr (std::is_same_v<decltype(items), List<T>>) {
+    return items;
+  } else {
+    List<T> result;
+    result.vec().reserve(items.vec().size());
+    for (const auto& item : items.vec())
+      result.vec().push_back(ElementCaster<T>::Cast(item));
+    return result;
+  }
+}
 template <typename Out, typename... Ts, typename Convert>
 List<Out> TupleToList(const std::tuple<Ts...>& tuple, Convert convert) {
   List<Out> result;

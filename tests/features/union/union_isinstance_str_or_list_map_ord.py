@@ -1,4 +1,3 @@
-# Expected failure: build failure
 # An argument accepting str or list[int], with list(map(ord, seq)) in
 # an isinstance branch (passing union-type elements to ord)
 class H:

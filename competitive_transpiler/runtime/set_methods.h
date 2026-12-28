@@ -92,6 +92,21 @@ void SetRemove(const Set<Complex>& set, const Probe& value) {
 }
 #endif
 
+// An Optional value whose None state cannot be an element of the set is
+// simply absent, matching Python for a set of non-Optional elements.
+template <typename T, typename U,
+          typename = std::enable_if_t<!OptionalTraits<T>::is_optional>>
+void Discard(const Set<T>& set, const std::optional<U>& value) {
+  if (value) Discard(set, *value);
+}
+
+template <typename T, typename U,
+          typename = std::enable_if_t<!OptionalTraits<T>::is_optional>>
+void SetRemove(const Set<T>& set, const std::optional<U>& value) {
+  if (!value) RaiseKeyError(value);
+  SetRemove(set, *value);
+}
+
 template <typename T>
 T SetPop(const Set<T>& set) {
   if (set.size() == 0) Fatal("KeyError", "'pop from an empty set'");
@@ -259,6 +274,12 @@ template <typename T,
 bool FrozenSetIn(Complex value, const FrozenSet<T>& set) {
   T converted;
   return ComplexKey(value, converted) && set.Contains(converted);
+}
+
+template <typename T, typename U,
+          typename = std::enable_if_t<!OptionalTraits<T>::is_optional>>
+bool FrozenSetIn(const std::optional<U>& value, const FrozenSet<T>& set) {
+  return value && FrozenSetIn(*value, set);
 }
 
 template <typename T>

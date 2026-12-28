@@ -150,6 +150,13 @@ R GetOpt(const Dict<Complex, V>& dict, const Probe& key) {
 }
 #endif
 
+template <typename R, typename K, typename V, typename U,
+          typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>
+R GetOpt(const Dict<K, V>& dict, const std::optional<U>& key) {
+  if (!key) return R();
+  return GetOpt<R>(dict, *key);
+}
+
 // next(it, default) where the result type R can hold the default (None).
 template <typename R, typename T, typename U>
 R NextOrAs(const Iter<T>& it, const U& fallback) {

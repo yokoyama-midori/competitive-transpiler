@@ -26,7 +26,7 @@ comparison
 length optional
 concat optional
 membership optional
-tuplecmp optional
+tuplecmp optional triggers=TupleCount,TupleIndex
 iter_helpers
 list_methods optional triggers=Append,Clear,Count,Extend,Insert,Pop,Reverse,Reversed
 erase optional
@@ -47,14 +47,14 @@ iterators optional
 generator optional
 iter_ops optional triggers=ZipIter,EnumerateIter,YieldFromIter,YieldFromList,IterUntil,MapIter,MapInput,MapIterN,UnpackMap,FilterIter,FilterTruthyIter,JoinIter
 range optional triggers=MakeRange,RangeIter,RangeReversed,RangeEqual,RangeContains,RangeIndex,RangeCountValue,SliceRangeValue,SliceRange,RangeLen,RangeNext,RangeContinues,CheckRangeStep
-copy optional
+copy optional triggers=ShallowCopy,DeepCopy
 vtuple optional triggers=VTuple
-itertools optional
+itertools optional triggers=SumOf
 deque optional
 heapq_bisect optional
 format optional triggers=Format
 complex_format optional triggers=Format
-charord optional
+charord optional triggers=Ord
 argv optional
 sys optional
 random optional

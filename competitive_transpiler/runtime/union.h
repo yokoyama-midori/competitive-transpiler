@@ -3,10 +3,13 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
 #include "prelude.h"
 #include "containers.h"
+#include "iter_helpers.h"
 #include "io.h"
 #include "str_methods.h"
 #include "numbers.h"
 #include "to_int.h"
+#include "charord.h"
+#include "copy.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"
 #include "int_promote.h"
@@ -530,17 +533,32 @@ U MaxUnion(const A& a, const B& b) {
 template <typename E, typename X>
 E ElemConvert(const X& x) {
   if constexpr (IsUnionValue<E>::value) {
-    using Plain0 = std::conditional_t<std::is_same_v<X, Bool8>, bool, X>;
-    // Integer types other than bool (int64_t, int, etc.) go into the Int arm
-    // representing Python int (with --bigint, Int is a distinct type).
-    using Plain = std::conditional_t<std::is_integral_v<Plain0> &&
-                                         !std::is_same_v<Plain0, bool>,
-                                     Int, Plain0>;
-    return E::template Of<UnionIndexOf<Plain, typename E::V>()>(Plain(x));
+    if constexpr (IsUnionValue<X>::value) {
+      return std::visit(
+          [](const auto& arm) -> E { return ElemConvert<E>(arm); }, x.v);
+    } else {
+      using Plain0 = std::conditional_t<std::is_same_v<X, Bool8>, bool, X>;
+      // Integer types other than bool (int64_t, int, etc.) go into the Int
+      // arm representing Python int (with --bigint, Int is a distinct type).
+      using Plain = std::conditional_t<std::is_integral_v<Plain0> &&
+                                           !std::is_same_v<Plain0, bool>,
+                                       Int, Plain0>;
+      return E::template Of<UnionIndexOf<Plain, typename E::V>()>(Plain(x));
+    }
   } else {
     return static_cast<E>(x);
   }
 }
+
+// Element conversion for AsListTyped: a union target adopts any arm.
+template <typename... Ts>
+struct ElementCaster<UnionValue<Ts...>> {
+  using U = UnionValue<Ts...>;
+  template <typename X>
+  static U Cast(const X& x) {
+    return ElemConvert<U>(x);
+  }
+};
 
 template <typename T, typename... Ts>
 VTuple<T> ToVTupleUnion(const std::tuple<Ts...>& t) {
@@ -574,6 +592,8 @@ List<E> UnionToList(const UnionValue<Ts...>& u) {
         if constexpr (IsNum<T>) {
           Fatal("TypeError", std::string("'") + ArithTypeName<T>() +
                                  "' object is not iterable");
+        } else if constexpr (std::is_same_v<T, std::tuple<>>) {
+          return List<E>();
         } else {
           List<E> out;
           if constexpr (IsList<T>::value) {
@@ -588,6 +608,13 @@ List<E> UnionToList(const UnionValue<Ts...>& u) {
         }
       },
       u.v);
+}
+
+// A Union whose active arm is iterable, converted to a list with elements of
+// the requested type.
+template <typename T, typename... Ts>
+List<T> AsListTyped(const UnionValue<Ts...>& u) {
+  return UnionToList<T>(u);
 }
 
 // The Python name of the type of a value in an arm (for the messages of the
@@ -756,6 +783,21 @@ bool operator>=(const UnionValue<Ts...>& a, const UnionValue<Ts...>& b) {
   return !(a < b);
 }
 
+// Higher-order calls such as map(ord, values) receive the tagged element.
+template <typename... Ts>
+Int Ord(const UnionValue<Ts...>& u) {
+  return std::visit(
+      [](const auto& x) -> Int {
+        if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Str>) {
+          return Ord(x);
+        } else {
+          Fatal("TypeError", "ord() expected string of length 1, but " +
+                                 ArmTypeName(x) + " found");
+        }
+      },
+      u.v);
+}
+
 // type(x).__name__ of the value that a Union holds
 template <typename... Ts>
 std::string UnionTypeName(const UnionValue<Ts...>& u) {
@@ -880,6 +922,15 @@ R SumUnion(const List<UnionValue<Ts...>>& xs, const S& start) {
   return acc;
 }
 
+// sum() over a list of Unions, when sum is used as a function value.
+template <typename... Ts>
+auto SumOf(const List<UnionValue<Ts...>>& list) {
+  using R = std::conditional_t<
+      (std::is_same_v<Ts, Complex> || ...), Complex,
+      std::conditional_t<(std::is_floating_point_v<Ts> || ...), double, Int>>;
+  return SumUnion<R>(list, 0);
+}
+
 // A new list (the result of split(), sorted(), ...) passed to a variable that
 // holds a list of Unions: the same elements, as Unions.
 template <typename E, typename T>
@@ -951,6 +1002,18 @@ Int UnionRound(const T& value) {
             "type " + ArmTypeName(x) + " doesn't define __round__ method");
     }
   });
+}
+
+template <typename... Ts>
+UnionValue<Ts...> ShallowCopy(const UnionValue<Ts...>& u) {
+  return std::visit(
+      [](const auto& x) -> UnionValue<Ts...> { return ShallowCopy(x); }, u.v);
+}
+
+template <typename... Ts>
+UnionValue<Ts...> DeepCopy(const UnionValue<Ts...>& u) {
+  return std::visit(
+      [](const auto& x) -> UnionValue<Ts...> { return DeepCopy(x); }, u.v);
 }
 
 }  // namespace rt

@@ -326,6 +326,9 @@ class UnionInfer:
     ) -> UnionDispatch | None:
         child = self.union_child(e, scope)
         if child is None:
+            # Refinement can merge a union of lists into one list. Codegen
+            # must not dispatch on a tag from an earlier inference pass.
+            self.union_memo.pop(id(e), None)
             return None
         if scope.kind not in ("module", "func", "comp"):
             raise CompileError(
@@ -768,6 +771,7 @@ class UnionInfer:
     ) -> UnionDispatchStmt | None:
         child = self.union_store_child(s, scope)
         if child is None:
+            self.union_memo.pop(id(s), None)
             return None
         if scope.kind not in ("module", "func", "comp"):
             raise CompileError(

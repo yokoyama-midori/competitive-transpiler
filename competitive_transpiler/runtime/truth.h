@@ -18,6 +18,10 @@ inline bool Truth(bool x) { return x; }
 inline bool Truth(const Bool8& x) { return static_cast<bool>(x); }
 inline bool Truth(const std::string& x) { return !x.empty(); }
 inline bool Truth(const NoneType&) { return false; }
+// Objects of user-defined classes: None (null) is false; a class with __bool__
+// or __len__ defines an ADL Truth overload.
+template <typename T>
+bool Truth(const std::shared_ptr<T>& value);
 template <typename T>
 bool Truth(const List<T>& x) {
   return x.size() > 0;

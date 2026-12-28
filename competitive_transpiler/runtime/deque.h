@@ -173,6 +173,22 @@ template <typename T>
 bool operator!=(const Deque<T>& a, const Deque<T>& b) {
   return !(a.vec() == b.vec());
 }
+template <typename T>
+bool operator<(const Deque<T>& a, const Deque<T>& b) {
+  return a.vec() < b.vec();
+}
+template <typename T>
+bool operator<=(const Deque<T>& a, const Deque<T>& b) {
+  return !(b.vec() < a.vec());
+}
+template <typename T>
+bool operator>(const Deque<T>& a, const Deque<T>& b) {
+  return b.vec() < a.vec();
+}
+template <typename T>
+bool operator>=(const Deque<T>& a, const Deque<T>& b) {
+  return !(a.vec() < b.vec());
+}
 
 template <typename T, typename U>
 bool DequeIn(const U& x, const Deque<T>& d) {
