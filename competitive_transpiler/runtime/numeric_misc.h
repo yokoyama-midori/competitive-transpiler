@@ -107,7 +107,9 @@ D DictFromPairs(const List<std::tuple<K, V>>& pairs) {
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 inline std::tuple<Int, Int> DivMod(const Int& a, const Int& b) {
-  return {FloorDiv(a, b), Mod(a, b)};
+  Int q, r;
+  Int::FloorDivMod(a, b, q, r);
+  return {std::move(q), std::move(r)};
 }
 #endif
 
