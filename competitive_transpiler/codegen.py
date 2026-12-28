@@ -4173,7 +4173,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             and self.converts_to_union_list(e, res, expected_inner)
         ):
             # The result is converted after evaluation; never widen the input lists.
-            expected = None
+            expected_inner = None
         elif (
             isinstance(e.op, ast.Add)
             and isinstance(res, TList)
