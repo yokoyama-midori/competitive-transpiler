@@ -45,17 +45,6 @@ List<List<T>> EmptyRows(int64_t count) {
   return result;
 }
 
-// list[int] -> list[float] and the like: a new list with converted elements.
-template <typename T, typename U>
-List<T> ConvertList(const List<U>& list) {
-  List<T> result;
-  result.vec().reserve(list.vec().size());
-  for (const auto& x : list.vec())
-    result.vec().push_back(static_cast<T>(
-        x));  // Some types, such as Int to double, do not convert implicitly
-  return result;
-}
-
 template <typename T>
 struct ListElemTraits {
   static constexpr bool is_list = false;
@@ -70,12 +59,32 @@ struct ListElemTraits<List<T>> {
 template <typename T, typename U>
 List<T> ConvertListDeep(const List<U>& list);
 
+template <typename T, typename U>
+T ConvertValue(const U& x);
+
+template <typename T>
+T ConvertValue(const NoneType& x);
+
+// Tuple values whose element types differ are converted element by element.
+template <typename T, typename U>
+struct TupleConvertTraits : std::false_type {};
+
+template <typename T>
+struct IsTupleTarget : std::false_type {};
+
+template <typename... Ts>
+struct IsTupleTarget<std::tuple<Ts...>> : std::true_type {};
+
 // Element-wise conversion that also descends into nested lists (None -> empty
 // optional, int -> float, ...).
 template <typename T, typename U>
 T ConvertValue(const U& x) {
-  if constexpr (ListElemTraits<T>::is_list) {
+  if constexpr (std::is_same_v<T, U>) {
+    return x;
+  } else if constexpr (ListElemTraits<T>::is_list) {
     return ConvertListDeep<typename ListElemTraits<T>::elem>(x);
+  } else if constexpr (TupleConvertTraits<T, U>::value) {
+    return TupleConvertTraits<T, U>::Convert(x);
   } else {
     return static_cast<T>(x);
   }
@@ -97,6 +106,25 @@ List<T> ConvertListDeep(const List<U>& list) {
   for (const auto& x : list.vec()) result.vec().push_back(ConvertValue<T>(x));
   return result;
 }
+
+// A new list with converted elements.
+template <typename T, typename U>
+List<T> ConvertList(const List<U>& list) {
+  return ConvertListDeep<T>(list);
+}
+
+template <typename... Ts, typename... Us>
+struct TupleConvertTraits<std::tuple<Ts...>, std::tuple<Us...>>
+    : std::true_type {
+  static std::tuple<Ts...> Convert(const std::tuple<Us...>& t) {
+    static_assert(sizeof...(Ts) == sizeof...(Us), "tuple lengths must match");
+    return std::apply(
+        [](const auto&... xs) -> std::tuple<Ts...> {
+          return std::tuple<Ts...>(ConvertValue<Ts>(xs)...);
+        },
+        t);
+  }
+};
 
 template <typename T>
 List<T> MakeList(std::initializer_list<T> values) {

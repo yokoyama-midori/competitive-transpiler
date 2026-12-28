@@ -557,6 +557,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             key=lambda r: first_def[r],
         )
         param_root = {wa.find(d): n for d, n in wa.param_def.items()}
+        store_roots = set(store_web.values())
         by_name: dict[str, list[int]] = {}
         for r in roots:
             by_name.setdefault(wa.def_name[r], []).append(r)
@@ -568,11 +569,27 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         )
         web_var: dict[int, Var] = {}
         for name, rs in by_name.items():
-            base = scope.vars[name]
+            if name in wa.captured:
+                continue  # Late-bound reads must see subsequent assignments.
+            base: Var | None = scope.vars[name]
+            if (
+                scope.kind == "module"
+                and self.has_module_fallback(name)
+                and wa.find(wa.undef[name]) in rs
+                and wa.find(wa.undef[name]) not in store_roots
+            ):
+                # Reads before the first assignment refer to the builtin,
+                # import, function, or class binding that the variable shadows.
+                undef_root = wa.find(wa.undef[name])
+                rs = [r for r in rs if r != undef_root]
+                scope.vars.pop(name, None)
+                base = None
             used_base = False
             for r in rs:
                 is_param_web = r in param_root
-                if is_param_web or (not used_base and name not in params):
+                if base is not None and (
+                    is_param_web or (not used_base and name not in params)
+                ):
                     v = base
                     used_base = True
                 else:
@@ -592,6 +609,15 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         for nid, r in store_web.items():
             if r in web_var:
                 self.store_var[nid] = web_var[r]
+
+    def has_module_fallback(self, name: str) -> bool:
+        """Whether a module name is bound to a builtin, import, function, or class before a variable assignment."""
+        return (
+            name in BUILTINS
+            or name in self.native
+            or self.func_of(name, self.module_scope) is not None
+            or name in self.classes
+        )
 
     # ------------------------------------------------------------ collection
     def collect(self) -> None:
@@ -1174,12 +1200,14 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         """
         if self.final:
             return old
-        if {old, new} == {INT, FLOAT}:
+        if {unopt(old), unopt(new)} == {INT, FLOAT}:
             # A variable (or parameter/return) that holds both int and float
             # values keeps them as separate arms so that printing preserves
             # the Python type.  Expression results still follow Python's
             # int/float promotion (see join).
             t = union_of(INT, FLOAT)
+            if isinstance(old, TOpt) or isinstance(new, TOpt):
+                t = opt_of(t)
         else:
             try:
                 t = join(old, new, self.lossy_cb(node, label))
@@ -1232,6 +1260,15 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             isinstance(t, TTuple)
             and any(Infer.holds_reference(a) for a in t.elems)
         )
+
+    @classmethod
+    def has_shared_ref(cls, t: Type) -> bool:
+        """Whether t holds a mutable container, possibly behind Optional or a union."""
+        if isinstance(t, TOpt):
+            return cls.has_shared_ref(t.inner)
+        if isinstance(t, TUnion):
+            return any(cls.has_shared_ref(a) for a in t.arms)
+        return is_shared_ref(t)
 
     def refine_shared(
         self, expr: ast.expr, src: Type, dst: Type, scope: Scope
@@ -1705,8 +1742,18 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     v = self.var_of(target, scope, store=True)
                     if v is not None and v.ann is None:
                         v.ann = self.ann_to_type(hint)
+        escapes = scope.kind != "module" and any(
+            isinstance(target, ast.Name)
+            and (
+                target.id in scope.global_names
+                or target.id in scope.nonlocal_names
+            )
+            for target in s.targets
+        )
         if len(s.targets) == 1 and isinstance(s.targets[0], ast.Attribute):
             s.value = self.rewrite_bound_method(s.value, scope)
+            escapes = True
+        if escapes:  # the lambda outlives this frame (a module or enclosing frame owns it)
             for node in ast.walk(s.value):
                 if isinstance(node, ast.Lambda):
                     node._py_escape = True  # type: ignore[attr-defined]
@@ -1714,6 +1761,37 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
         for target in s.targets:
             self.assign_target(target, t, scope, s)
             self.alias_back(s.value, target, t, scope)
+        self.share_targets(s.value, s.targets, scope)
+
+    def target_type(self, target: ast.expr, scope: Scope) -> Type | None:
+        if isinstance(target, ast.Name):
+            v = self.var_of(target, scope, store=True)
+            return None if v is None else v.ty
+        if isinstance(target, ast.Attribute):
+            v = self.field_var(target, scope)
+            return None if v is None else v.ty
+        return None
+
+    def share_targets(
+        self, value: ast.expr, targets: list[ast.expr], scope: Scope
+    ) -> None:
+        """Targets of a chained assignment share one container and its type."""
+        if self.final or len(targets) < 2:
+            return
+        common = BOTTOM
+        try:
+            for target in targets:
+                ty = self.target_type(target, scope)
+                # Share the container's element type, not a target's other
+                # possible bindings (e.g. a string in a different branch).
+                if ty is None or not is_shared_ref(unopt(ty)):
+                    return
+                common = join(common, unopt(ty), elem_union=True)
+        except JoinError:
+            return
+        for target in targets:
+            self.refine(target, common, scope)
+        self.refine(value, common, scope)
 
     def rewrite_bound_method(self, e: ast.expr, scope: Scope) -> ast.expr:
         """Turn a method bound to an instance into an equivalent lambda."""
@@ -1790,6 +1868,17 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             if v is not None:
                 v.ann = at
         if s.value is not None:
+            if (
+                scope.kind != "module"
+                and isinstance(s.target, ast.Name)
+                and (
+                    s.target.id in scope.global_names
+                    or s.target.id in scope.nonlocal_names
+                )
+            ):
+                for node in ast.walk(s.value):
+                    if isinstance(node, ast.Lambda):
+                        node._py_escape = True  # type: ignore[attr-defined]
             t = self.ty(s.value, scope)
             self.assign_target(s.target, t, scope, s)
             self.alias_back(s.value, s.target, t, scope)
@@ -2379,7 +2468,7 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             if v is not None:
                 self.refine_shared(value, t, v.ty, scope)
             return
-        if not any(is_shared_ref(a) for a in union_arms(t)):
+        if not self.has_shared_ref(t):
             return
         if isinstance(target, ast.Subscript) and not isinstance(
             target.slice, ast.Slice
@@ -3031,17 +3120,23 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
 
     def join_value_elem(self, a: Type, b: Type, on_lossy=None) -> Type:
         """Join of list-element/dict-value types. int and float become a union, not float (each element keeps its type)."""
-        if {a, b} == {INT, FLOAT}:
+        if {unopt(a), unopt(b)} == {INT, FLOAT}:
             self.union_seen = True
-            return union_of(INT, FLOAT)
+            result = union_of(INT, FLOAT)
+            if isinstance(a, TOpt) or isinstance(b, TOpt):
+                return opt_of(result)
+            return result
         return self.join_expr(a, b, on_lossy)
 
     def concat_elem(self, a: Type, b: Type, node: ast.AST, label: str) -> Type:
         """Element type after list concatenation; keep int and float as a union."""
-        if {unopt(a), unopt(b)} == {INT, FLOAT}:
-            self.union_seen = True
-            return union_of(INT, FLOAT)
-        return join(a, b, self.lossy_cb(node, label))
+        on_lossy = self.lossy_cb(node, label)
+        if {unopt(a), unopt(b)} == {INT, FLOAT} or (
+            isinstance(unopt(a), (TTuple, TVTuple))
+            and isinstance(unopt(b), (TTuple, TVTuple))
+        ):
+            return self.join_value_elem(a, b, on_lossy)
+        return join(a, b, on_lossy)
 
     def join_expr(self, a: Type, b: Type, on_lossy=None) -> Type:
         """Join of two value types inside an expression (conditional expression, and/or, list elements).
@@ -3071,13 +3166,8 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
             return self.ty(e.orelse, scope)
         a = self.ty(e.body, scope)
         b = self.ty(e.orelse, scope)
-        if {unopt(a), unopt(b)} == {INT, FLOAT}:
-            self.union_seen = True
-            return union_of(
-                INT, FLOAT
-            )  # the result is one of the branches, so preserve its type
         try:
-            return self.join_expr(
+            return self.join_value_elem(
                 a, b, self.lossy_cb(e, "conditional expression")
             )
         except JoinError:
@@ -4538,6 +4628,18 @@ class Infer(Queries, ClassInfer, StrInfer, UnionInfer):
                     if (f.id == "sum" and elem == FLOAT)
                     else (INT if f.id == "sum" else elem)
                 )
+            if f.id == "sum" and len(arg_types) == 2:
+                t = value_type(arg_types[0])
+                st = value_type(arg_types[1])
+                if t == BOTTOM:
+                    return st
+                if self.as_list_type(t) is None and is_numeric(t):
+                    # A numeric first argument raises TypeError when the
+                    # function value is called; keep the signature usable.
+                    if st == BOTTOM:
+                        return BOTTOM
+                    if is_numeric(st):
+                        return st
         lam = self.eta_expand(f, len(arg_types), scope)
         if lam is not None:
             self.eta_nodes[id(f)] = lam

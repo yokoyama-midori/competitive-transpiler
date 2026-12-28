@@ -42,7 +42,6 @@ from .types import (
     TUnion,
     TVTuple,
     Type,
-    fill_holes,
     union_merge,
     union_of,
     unopt,
@@ -252,7 +251,7 @@ class UnionInfer:
     ) -> None:
         """Propagate container types learned on temporary arms to the original operand."""
         if any(a.var.ty != a.type for a in ud.arms):
-            arms = tuple(fill_holes(a.type, a.var.ty) for a in ud.arms)
+            arms = tuple(a.var.ty for a in ud.arms)
             if arms != ud.key:
                 self.refine(ud.child, union_of(*arms), scope)
 

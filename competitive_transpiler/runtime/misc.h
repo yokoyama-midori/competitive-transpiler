@@ -49,12 +49,12 @@ inline void CheckStarArgumentCount(size_t count, size_t required, bool exact) {
     Fatal("TypeError", "too many positional arguments");
 }
 
-inline int64_t BitLength(Idx x) {
+inline int64_t BitLength(int64_t x) {
   uint64_t u = x < 0 ? 0 - static_cast<uint64_t>(x) : static_cast<uint64_t>(x);
   return u == 0 ? 0 : 64 - __builtin_clzll(u);
 }
 
-inline int64_t BitCount(Idx x) {
+inline int64_t BitCount(int64_t x) {
   uint64_t u = x < 0 ? 0 - static_cast<uint64_t>(x) : static_cast<uint64_t>(x);
   return __builtin_popcountll(u);
 }

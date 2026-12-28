@@ -212,6 +212,38 @@ VTuple<T> VTupleMul(Idx n, const VTuple<T>& t) {
   return VTupleMul(t, n);
 }
 
+// Element-wise conversions between tuples with different element types.
+template <typename T>
+struct IsTupleTarget<VTuple<T>> : std::true_type {};
+
+template <typename T, typename U>
+struct TupleConvertTraits<VTuple<T>, VTuple<U>> : std::true_type {
+  static VTuple<T> Convert(const VTuple<U>& x) {
+    std::vector<typename VTuple<T>::Slot> items;
+    items.reserve(x.vec().size());
+    for (const auto& e : x.vec())
+      items.push_back(
+          static_cast<typename VTuple<T>::Slot>(ConvertValue<T>(e)));
+    return VTuple<T>(std::move(items));
+  }
+};
+
+template <typename T, typename... Ts>
+struct TupleConvertTraits<VTuple<T>, std::tuple<Ts...>> : std::true_type {
+  static VTuple<T> Convert(const std::tuple<Ts...>& t) {
+    std::vector<typename VTuple<T>::Slot> items;
+    items.reserve(sizeof...(Ts));
+    std::apply(
+        [&](const auto&... xs) {
+          (items.push_back(
+               static_cast<typename VTuple<T>::Slot>(ConvertValue<T>(xs))),
+           ...);
+        },
+        t);
+    return VTuple<T>(std::move(items));
+  }
+};
+
 // A tuple as a tuple[T, ...]: the same elements (a tuple is immutable, so this
 // is a copy of values).
 template <typename T, typename... Ts>

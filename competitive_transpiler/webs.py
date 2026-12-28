@@ -63,6 +63,7 @@ def _names_of(target: ast.expr) -> set[str]:
 class WebAnalysis:
     def __init__(self, splittable: set[str], params: list[str]) -> None:
         self.splittable = set(splittable)
+        self.captured: set[str] = set()
         self.params = list(params)
         self.parent: list[int] = []  # union-find (elements are assignment IDs)
         self.def_name: list[str] = []
@@ -145,8 +146,10 @@ class WebAnalysis:
         prev = self.use_defs.get(id(node))
         self.use_defs[id(node)] = (node, (prev[1] | ids) if prev else set(ids))
 
-    def loads(self, e, state: dict, shadow: frozenset = frozenset()) -> None:
-        """Record variable reads in an expression. Comprehension variables shadow outer variables."""
+    def loads(
+        self, e, state: dict | None, shadow: frozenset = frozenset()
+    ) -> None:
+        """Record reads, using None for deferred reads in lambda bodies."""
         if e is None:
             return
         if isinstance(e, ast.Name):
@@ -155,12 +158,20 @@ class WebAnalysis:
                 and e.id in self.splittable
                 and e.id not in shadow
             ):
-                self.record_use(e, state)
+                if state is None:
+                    self.captured.add(e.id)
+                else:
+                    self.record_use(e, state)
             return
         if isinstance(e, ast.Lambda):
-            self.loads(
-                e.body, state, shadow | frozenset(a.arg for a in e.args.args)
+            for default in (*e.args.defaults, *e.args.kw_defaults):
+                self.loads(default, state, shadow)
+            params = frozenset(
+                a.arg
+                for a in ast.iter_child_nodes(e.args)
+                if isinstance(a, ast.arg)
             )
+            self.loads(e.body, None, shadow | params)
             return
         if isinstance(
             e, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)

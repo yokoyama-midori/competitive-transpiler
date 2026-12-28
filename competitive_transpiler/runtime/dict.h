@@ -94,11 +94,17 @@ struct Hasher<Int> {
 };
 #endif
 
+template <>
+struct Hasher<NoneType> {
+  size_t operator()(NoneType) const {
+    return static_cast<size_t>(0x9e3779b97f4a7c15ULL);
+  }
+};
+
 template <typename T>
 struct Hasher<std::optional<T>> {
   size_t operator()(const std::optional<T>& value) const {
-    return value ? Hasher<T>()(*value)
-                 : static_cast<size_t>(0x9e3779b97f4a7c15ULL);
+    return value ? Hasher<T>()(*value) : Hasher<NoneType>()(NoneType{});
   }
 };
 

@@ -54,7 +54,7 @@ void Extend(const List<T>& list, const List<U>& other) {
   // Copy first so that list.extend(list) works. The elements are converted
   // to T (for example, tuples into an Optional list of tuples).
   std::vector<typename List<U>::Slot> copy(other.vec());
-  for (auto& x : copy) list.vec().push_back(x);
+  for (auto& x : copy) list.vec().push_back(ConvertValue<T>(x));
 }
 
 template <typename T>

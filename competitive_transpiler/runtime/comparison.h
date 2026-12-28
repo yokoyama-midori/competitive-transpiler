@@ -13,6 +13,46 @@ template <typename T>
 bool operator!=(const List<T>& a, const List<T>& b) {
   return !(a.vec() == b.vec());
 }
+
+// Python compares numeric elements by value, including nested bool/int grids.
+template <typename T, typename U>
+struct MixedNumericElements
+    : std::bool_constant<IsNum<T> && IsNum<U> && !std::is_same_v<T, U>> {};
+template <typename T, typename U>
+struct MixedNumericElements<List<T>, List<U>> : MixedNumericElements<T, U> {};
+
+template <typename T, typename U,
+          std::enable_if_t<MixedNumericElements<T, U>::value, int> = 0>
+bool operator==(const List<T>& a, const List<U>& b) {
+  if (a.vec().size() != b.vec().size()) return false;
+  return std::equal(
+      a.vec().begin(), a.vec().end(), b.vec().begin(),
+      [](const auto& x, const auto& y) {
+        // Converting an integer to double can lose low bits above 2^53.
+        if constexpr ((std::is_same_v<T, Int> && std::is_same_v<U, double>) ||
+                      (std::is_same_v<U, Int> && std::is_same_v<T, double>)) {
+          const auto equal = [](const Int& i, double d) {
+#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
+            return CompareDouble(i, d) == 0;
+#else
+            return d >= -0x1p63 && d < 0x1p63 && d == std::trunc(d) &&
+                   static_cast<Int>(d) == i;
+#endif
+          };
+          if constexpr (std::is_same_v<T, Int>)
+            return equal(x, y);
+          else
+            return equal(y, x);
+        } else {
+          return x == y;
+        }
+      });
+}
+template <typename T, typename U,
+          std::enable_if_t<MixedNumericElements<T, U>::value, int> = 0>
+bool operator!=(const List<T>& a, const List<U>& b) {
+  return !(a == b);
+}
 template <typename T>
 bool operator<(const List<T>& a, const List<T>& b) {
   return a.vec() < b.vec();

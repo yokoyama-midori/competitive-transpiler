@@ -15,7 +15,7 @@
 
 namespace rt {
 
-inline int64_t BitLength(Idx x);
+inline int64_t BitLength(int64_t x);
 
 // Supply the MT19937 initial state for Python's integer seed convention.
 // The standard engine then owns the recurrence and output tempering.

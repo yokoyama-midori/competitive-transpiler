@@ -33,7 +33,7 @@ from .libs.sys_lib import (
     STREAM_SLOTS,
     TEXT_STREAM,
 )
-from .optional import OptGen
+from .optional import BUILTIN_NONE_MESSAGES, OptGen
 from .order import OrderPlan
 from .representation import Representation
 from .runtime_lib import clean_runtime, runtime_text, select
@@ -2026,13 +2026,28 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return
         tmp = self.new_tmp("v")
         vt = self.type_of(s.value)
-        self.em.emit(
-            f"auto {tmp} = {self.cg(s.value, self.target_type(s.targets[0]))};"
-        )
+        expected = self.target_type(s.targets[0])
+        # Keep the RHS untagged when only some targets need a union tag.
+        # assign_value handles names and sequence slots independently.
+        if (
+            expected is not None
+            and isinstance(unopt(expected), TUnion)
+            and is_complete(vt)
+            and not isinstance(vt, (TOpt, TUnion))
+            and all(
+                isinstance(t, ast.Name)
+                or (
+                    isinstance(t, ast.Subscript)
+                    and not isinstance(t.slice, ast.Slice)
+                    and isinstance(self.type_v(t.value), (TList, TDeque))
+                )
+                for t in s.targets
+            )
+        ):
+            expected = vt
+        self.em.emit(f"auto {tmp} = {self.cg(s.value, expected)};")
         for t in s.targets:
-            self.assign_value(
-                t, tmp, vt, s, raw=True
-            )  # the value was built for the first target; convert it to other target types (e.g. unions)
+            self.assign_value(t, tmp, vt, s, raw=True)
 
     def st_AnnAssign(self, s: ast.AnnAssign) -> None:
         if self.emit_join_builder(s):
@@ -2234,7 +2249,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.em.emit("}")
             return
         left = self.cg(t)
-        right = self.cg(s.value, exp)
+        if (
+            isinstance(lt, TList)
+            and isinstance(s.op, ast.Add)
+            and self.converts_list_to(self.type_of(s.value), lt)
+        ):
+            right = self.cg(s.value)  # Extend converts the elements
+        else:
+            right = self.cg(s.value, exp)
         if isinstance(rt0, TOpt) and isinstance(lt, (TList, TSet)):
             right = self.unwrap(
                 right, "TypeError", "'NoneType' object is not iterable"
@@ -3198,6 +3220,31 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             em.emit("}")
             return
 
+        stream_type = unopt(it_type)
+        if is_text_stream_type(stream_type) or stream_type == BINARY_STREAM:
+            # Iterate a stream one line at a time so input() keeps reading
+            # the same underlying position after a break or an early unbind.
+            code = with_scope(iter_scope, lambda: self.cg(it))
+            if isinstance(it_type, TOpt):
+                code = self.unwrap(
+                    code, "TypeError", "'NoneType' object is not iterable"
+                )
+            is_text = is_text_stream_type(stream_type)
+            elem = STR if is_text else BYTES
+            n = self.new_tmp("it")
+            em.emit("{")
+            em.level += 1
+            em.emit(f"auto {n} = rt::StreamLineIter({code});")
+            em.emit(f"while (rt::HasNext({n})) {{")
+            em.level += 1
+            self.assign_loop_var(target, f"rt::Next({n})", elem, it)
+            body_cb()
+            em.level -= 1
+            em.emit("}")
+            em.level -= 1
+            em.emit("}")
+            return
+
         if (
             isinstance(it, ast.Call)
             and isinstance(it.func, ast.Name)
@@ -3591,19 +3638,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             code = f"rt::ToUnionList<{self.ct(target.elem, e)}>({code})"
             result = target
         if isinstance(target, TUnion):
-            if (
-                isinstance(expected, TOpt)
-                and isinstance(src, TOpt)
-                and src != expected
-            ):
-                code = f"rt::UnionOptionalAdopt<{self.ct(expected.inner, e)}>({code})"
+            if isinstance(expected, TOpt) and isinstance(src, TOpt):
+                if src != expected:
+                    code = f"rt::UnionOptionalAdopt<{self.ct(expected.inner, e)}>({code})"
                 result = expected
             else:
                 code = self.union_code(code, emitted, target, e)
-                if emitted is not None and not isinstance(emitted, TOpt):
+                if emitted is not None:
                     result = target
         if isinstance(target, TVTuple) and isinstance(src, TTuple):
             code = f"rt::ToVTuple<{self.ct(target.elem, e)}>({code})"  # tuples are immutable, so they can be rebuilt as tuple[T, ...]
+            result = target
+        elif (
+            isinstance(target, TVTuple)
+            and isinstance(src, TVTuple)
+            and target != src
+        ):
+            code = f"rt::ConvertValue<{self.ct(target, e)}>({code})"
             result = target
         elif (
             isinstance(expected, TOpt)
@@ -3645,8 +3696,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self, code: str, src: Type | None, dst: TUnion, e: ast.AST | None
     ) -> str:
         """Convert a value of type src to union dst (an arm if src is an arm; rebuild a union by arm mapping)."""
-        if src is None or src == dst or isinstance(src, TOpt):
+        if src is None or src == dst:
             return code
+        if isinstance(src, TOpt):
+            # An Optional used in a non-Optional union context: None is not
+            # representable in dst, so stop with a TypeError at runtime.
+            inner = self.unwrap(
+                code, "TypeError", "'NoneType' object cannot be used here"
+            )
+            return self.union_code(inner, src.inner, dst, e)
         du = self.ct(dst, e)
         if isinstance(src, TUnion):
             indices = []
@@ -4070,12 +4128,28 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return (0, divisor - 1) if divisor > 0 else (divisor + 1, 0)
         return None
 
+    def converts_list_to(self, src: Type, expected: Type) -> bool:
+        """Whether a list value can be converted element by element to the expected list type."""
+        src, expected = unopt(src), unopt(expected)
+        if not (
+            isinstance(src, TList)
+            and isinstance(expected, TList)
+            and src != expected
+            and src.elem != BOTTOM
+            and is_complete(expected)
+        ):
+            return False
+        try:
+            return join(src, expected, elem_union=True) == expected
+        except JoinError:
+            return False
+
     def copied_list_operand(self, e: ast.expr, expected: Type | None) -> str:
         """Concatenation and extend convert individual elements, not the input handle."""
-        if isinstance(expected, TList) and isinstance(expected.elem, TUnion):
-            src = self.type_of(e)
-            if isinstance(src, TList) and src.elem in expected.elem.arms:
-                return self.cg(e)
+        if expected is not None and self.converts_list_to(
+            self.type_of(e), expected
+        ):
+            return self.cg(e)
         return self.cg(e, expected)
 
     def cg_BinOp(self, e: ast.BinOp, expected) -> str:
@@ -5792,10 +5866,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         unary = {"abs", "len", "repr", *UNARY_CONVERSIONS}
         if (
             isinstance(e, ast.Name)
-            and e.id in unary
-            and len(params) != 1
             and self.analysis.var_of(e, self.scope) is None
             and self.analysis.func_of(e.id, self.scope) is None
+            and (
+                (e.id in unary and len(params) != 1)
+                or (e.id == "sum" and len(params) not in (1, 2))
+            )
         ):
             result = "void" if ft.ret == NONE else self.ct(ft.ret, e)
             return (
@@ -5837,8 +5913,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 # the variable or invalidate a reference to a container slot.
                 code = f"{self.ct(ty, arg)}({code})"
             codes.append(code)
+        callee = self.fcname(fi)
+        # A library overload found by argument-dependent lookup can win
+        # over a Python function when an argument needs implicit conversion.
+        if any(
+            self.analysis.expr_types.get(id(arg)) != ty
+            for arg, ty in zip(bound, target.parameters, strict=True)
+        ):
+            callee = f"({callee})"
         call = self.ordered(
-            list(bound), codes, lambda c: f"{self.fcname(fi)}({', '.join(c)})"
+            list(bound), codes, lambda c: f"{callee}({', '.join(c)})"
         )
         # The value of a None-returning function (void in C++) is None after the call
         return (
@@ -6315,7 +6399,47 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     "cannot determine the argument type of len used as a function value",
                     f.lineno,
                 )
-            return f"[](const auto& v_) {{ return rt::{container_prefix(unary_arg())}Len(v_); }}"
+            arg_type = unary_arg()
+            arg = "v_"
+            if isinstance(arg_type, TOpt):
+                arg = self.unwrap(
+                    arg, "TypeError", BUILTIN_NONE_MESSAGES["len"]
+                )
+                arg_type = arg_type.inner
+            if isinstance(arg_type, TUnion):
+                from .unions import py_type_name
+
+                def arm_length(arm: Type, value: str) -> str:
+                    if arm == MEMORYVIEW:
+                        return f"rt::MemoryViewLen({value})"
+                    if arm in (STR, BYTES) or any(
+                        isinstance(arm, kind)
+                        for kind, _ in _CONTAINER_PREFIXES
+                        if kind is not TIter
+                    ):
+                        return f"rt::{container_prefix(arm)}Len({value})"
+                    msg = f"object of type '{py_type_name(arm)}' has no len()"
+                    return (
+                        f'(rt::Fatal("TypeError", {cpp_str(msg)}), rt::Int{{}})'
+                    )
+
+                body = self.visit_union(arg, arg_type, "rt::Int", arm_length)
+                return f"[](const auto& v_) {{ return {body}; }}"
+            return f"[](const auto& v_) {{ return rt::{container_prefix(arg_type)}Len({arg}); }}"
+        if (
+            f.id == "sum"
+            and self.analysis.func_of(f.id, self.scope) is None
+            and nargs == 2
+        ):
+            acc = (
+                self.ct(ret_type, f, ": sum value")
+                if ret_type is not None and ret_type != BOTTOM
+                else "std::decay_t<decltype(v1_)>"
+            )
+            return (
+                f"[](const auto& v0_, const auto& v1_) {{ "
+                f"return rt::SumStart<{acc}>(rt::IterList(v0_), v1_); }}"
+            )
         fi = self.analysis.func_of(f.id, self.scope)
         if fi is not None:
             names = [f"a{i}_" for i in range(nargs)]
@@ -7111,7 +7235,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     fn = "MinUnion" if name == "min" else "MaxUnion"
                     return self.ordered(
                         list(a),
-                        [self.cg(x) for x in a],
+                        [cgv(x) for x in a],
                         lambda c: f"rt::{fn}<{u}>({c[0]}, {c[1]})",
                     )
             if len(a) == 1:
@@ -7153,13 +7277,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             src = a[0]
             code = self.as_list_code(cgv(src), self.type_v(src))
             key = next((k.value for k in e.keywords if k.arg == "key"), None)
+            reverse = next(
+                (self.cond(k.value) for k in e.keywords if k.arg == "reverse"),
+                "false",
+            )
             if key is not None and self.analysis.is_cmp_key(key, self.scope):
-                return f"rt::SortedCmp({code}, {self.callable_code(key.args[0], 2)}, {self.kw(e, 'reverse', 'false')})"  # type: ignore[attr-defined]
+                return f"rt::SortedCmp({code}, {self.callable_code(key.args[0], 2)}, {reverse})"  # type: ignore[attr-defined]
             if key is not None and not (
                 isinstance(key, ast.Constant) and key.value is None
             ):
-                return f"rt::SortedBy({code}, {self.callable_code(key, 1, unary_arg=lambda: self.elem_of_source(src))}, {self.kw(e, 'reverse', 'false')})"
-            return f"rt::Sorted({code}, {self.kw(e, 'reverse', 'false')})"
+                return f"rt::SortedBy({code}, {self.callable_code(key, 1, unary_arg=lambda: self.elem_of_source(src))}, {reverse})"
+            return f"rt::Sorted({code}, {reverse})"
         if name == "reversed":
             if isinstance(unopt(self.type_v(a[0])), TRange):
                 return f"rt::RangeReversed({cgv(a[0])})"
@@ -7605,18 +7733,23 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     else f"rt::Pop({recv})"
                 )
             if n == "sort":
+                reverse = (
+                    f"rt::Truth({kwmap['reverse']})"
+                    if "reverse" in kwmap
+                    else "false"
+                )
                 key = next(
                     (k.value for k in e.keywords if k.arg == "key"), None
                 )
                 if key is not None and self.analysis.is_cmp_key(
                     key, self.scope
                 ):
-                    return f"rt::SortCmp({recv}, {self.callable_code(key.args[0], 2)}, {kwmap.get('reverse', 'false')})"  # type: ignore[attr-defined]
+                    return f"rt::SortCmp({recv}, {self.callable_code(key.args[0], 2)}, {reverse})"  # type: ignore[attr-defined]
                 if key is not None and not (
                     isinstance(key, ast.Constant) and key.value is None
                 ):
-                    return f"rt::SortBy({recv}, {self.callable_code(key, 1, unary_arg=lambda: rt.elem)}, {kwmap.get('reverse', 'false')})"
-                return f"rt::Sort({recv}, {kwmap.get('reverse', 'false')})"
+                    return f"rt::SortBy({recv}, {self.callable_code(key, 1, unary_arg=lambda: rt.elem)}, {reverse})"
+                return f"rt::Sort({recv}, {reverse})"
             if n == "reverse":
                 return f"rt::Reverse({recv})"
             if n == "clear":

@@ -545,6 +545,12 @@ E ElemConvert(const X& x) {
                                        Int, Plain0>;
       return E::template Of<UnionIndexOf<Plain, typename E::V>()>(Plain(x));
     }
+  } else if constexpr (std::is_constructible_v<E, const X&>) {
+    return static_cast<E>(x);
+  } else if constexpr (TupleConvertTraits<E, X>::value) {
+    return ConvertValue<E>(x);
+  } else if constexpr (IsTupleTarget<E>::value) {
+    Fatal("TypeError", "cannot convert a value to a tuple element type");
   } else {
     return static_cast<E>(x);
   }
