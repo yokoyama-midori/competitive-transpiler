@@ -13,7 +13,9 @@ namespace rt {
 
 inline bool Truth(int64_t x) { return x != 0; }
 inline bool Truth(double x) { return x != 0.0; }
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 inline bool Truth(Complex x) { return x != Complex{}; }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 inline bool Truth(bool x) { return x; }
 inline bool Truth(const Bool8& x) { return static_cast<bool>(x); }
 inline bool Truth(const std::string& x) { return !x.empty(); }

@@ -224,6 +224,17 @@ inline bool RangeContains(const Range& r, const Int& x) {
   return (x - r.start) % r.step == Int(0);
 }
 
+// Evaluate both operands before checking whether the probe is integral.
+inline bool RangeContainsFloat(const Range& r, double x) {
+  Int key;
+  return IntegralFloatKey(x, key) && RangeContains(r, key);
+}
+
+inline bool RangeContainsComplex(const Range& r, const Complex& x) {
+  Int key;
+  return ComplexKey(x, key) && RangeContains(r, key);
+}
+
 inline Int RangeIndex(const Range& r, const Int& x) {
   if (!RangeContains(r, x)) Fatal("ValueError", "x is not in range");
   return (x - r.start) / r.step;

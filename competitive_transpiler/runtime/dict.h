@@ -72,6 +72,7 @@ struct Hasher<float> {
   }
 };
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <>
 struct Hasher<Complex> {
   size_t operator()(const Complex& value) const {
@@ -84,6 +85,7 @@ struct Hasher<Complex> {
     return hashed == ~uint64_t{0} ? ~uint64_t{0} - 1 : hashed;
   }
 };
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 template <>

@@ -136,6 +136,7 @@ template <typename A, typename B>
 bool UnionCrossEq(const A&, const B&) {
   return false;
 }
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 // A complex compares with the other numeric types by value (1+0j == 1).
 template <typename T,
           std::enable_if_t<IsNum<T> || std::is_same_v<T, Bool8>, int> = 0>
@@ -147,6 +148,7 @@ template <typename T,
 bool UnionCrossEq(const T& a, const Complex& b) {
   return ComplexEq(a, b);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 // Numbers and tuple elements compare by value, even when their types differ.
 template <typename A, typename B>

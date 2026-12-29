@@ -17,6 +17,7 @@ void SetItem(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
   dict.Upsert(key, value) = value;
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
 void SetItem(const Dict<K, V>& dict, Complex key,
@@ -40,6 +41,7 @@ void SetItem(const Dict<Complex, V>& dict, const Probe& key,
   SetItem(dict, converted, value);
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename R, typename K, typename V>
 R Get(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
@@ -56,6 +58,7 @@ R Get(const Dict<K, V>& dict, double key, const R& fallback) {
                                           : fallback;
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 // A complex key matches a plain numeric key only when it is a real number
 // equal to it (1+0j matches 1, 1.0 and True), as in CPython.
 template <typename R, typename K, typename V,
@@ -76,6 +79,7 @@ R Get(const Dict<Complex, V>& dict, const Probe& key, const R& fallback) {
                                     : fallback;
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 // A None key is not in a dict whose keys are not Optional.
 template <typename R, typename K, typename V, typename U,
@@ -100,6 +104,7 @@ V SetDefault(const Dict<K, V>& dict, double key,
   return SetDefault(dict, converted, value);
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
 V SetDefault(const Dict<K, V>& dict, Complex key,
@@ -123,6 +128,7 @@ V SetDefault(const Dict<Complex, V>& dict, const Probe& key,
   return SetDefault(dict, converted, value);
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename K, typename V>
 V DictPop(const Dict<K, V>& dict, const typename Identity<K>::Type& key) {
@@ -140,6 +146,7 @@ V DictPop(const Dict<K, V>& dict, double key) {
   return DictPop(dict, converted);
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
 V DictPop(const Dict<K, V>& dict, Complex key) {
@@ -157,6 +164,7 @@ V DictPop(const Dict<Complex, V>& dict, const Probe& key) {
   return DictPop(dict, converted);
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename K, typename V>
 V DictPop(const Dict<K, V>& dict, const typename Identity<K>::Type& key,
@@ -191,6 +199,7 @@ V DictPop(const Dict<K, V>& dict, double key,
                                           : fallback;
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
 V DictPop(const Dict<K, V>& dict, Complex key,
@@ -210,6 +219,7 @@ V DictPop(const Dict<Complex, V>& dict, const Probe& key,
                                     : fallback;
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 // dict.pop(key, None): the value as T (an optional of the value type), or None
 // when the key is missing.
@@ -229,6 +239,7 @@ T PopOpt(const Dict<K, V>& dict, double key) {
   return IntegralFloatKey(key, converted) ? PopOpt<T>(dict, converted) : T();
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename T, typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
 T PopOpt(const Dict<K, V>& dict, Complex key) {
@@ -244,6 +255,7 @@ T PopOpt(const Dict<Complex, V>& dict, const Probe& key) {
   return ComplexKey(key, converted) ? PopOpt<T>(dict, converted) : T();
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename T, typename K, typename V, typename U,
           typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>

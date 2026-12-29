@@ -23,7 +23,7 @@ from competitive_transpiler.runtime_index import (
     VERSION,
     fingerprint,
 )
-from competitive_transpiler.runtime_lib import modules
+from competitive_transpiler.runtime_lib import evaluate_conditionals, modules
 
 RECORDS = {
     K.CLASS_DECL,
@@ -63,6 +63,24 @@ def directive_line(source: bytes, offset: int) -> bool:
         if not source[previous_start:previous_end].rstrip().endswith(b"\\"):
             return False
         start = previous_start
+
+
+def safe_conditionals(code: bytes) -> bool:
+    """Only allow self-contained branches parsed in both integer modes."""
+    stack: list[bool] = []  # whether each branch has seen its #else
+    for directive in re.findall(rb"^[ \t]*#(.*)", code, re.M):
+        directive = directive.strip()
+        if re.fullmatch(
+            rb"ifn?def\s+COMPETITIVE_TRANSPILER_INT_PROMOTE", directive
+        ):
+            stack.append(False)
+        elif directive == b"else" and stack and not stack[-1]:
+            stack[-1] = True
+        elif directive == b"endif" and stack:
+            stack.pop()
+        else:
+            return False
+    return not stack
 
 
 def candidates(parent, source: bytes, code: bytes):
@@ -148,9 +166,10 @@ def candidates(parent, source: bytes, code: bytes):
             and not directive_line(code, len(tail) - 1)
         ):
             continue
-        if (
-            re.search(rb"^\s*#", source[start:end], re.M)
-            or b"\\\n" in source[start:end]
+        if b"\\\n" in source[start:end]:
+            continue
+        if re.search(rb"^[ \t]*#", code[start:end], re.M) and (
+            decl.kind not in FUNCTIONS or not safe_conditionals(code[start:end])
         ):
             continue
         yield start, end, decl.spelling
@@ -365,6 +384,34 @@ def make_module(ranges, words, symbols):
     }
 
 
+def omission_groups(source: bytes, definitions):
+    """Index overloads excluded by each feature guard using the bundler's rules."""
+    macros = re.findall(
+        rb"^#ifndef (COMPETITIVE_TRANSPILER_OMIT_\w+)$", source, re.M
+    )
+    if not macros or not definitions:
+        return {}
+    # Substitute byte offsets for ordinary lines so identical signatures in
+    # different branches can be distinguished after conditional evaluation.
+    lines = []
+    offset = 0
+    for line in source.splitlines(keepends=True):
+        lines.append(
+            line.decode() if line.lstrip().startswith(b"#") else str(offset)
+        )
+        offset += len(line)
+    groups = {}
+    for macro in sorted(set(macros)):
+        name = macro.decode()
+        removed = set(lines).difference(
+            evaluate_conditionals(lines, {name: True})
+        )
+        starts = [start for start, *_ in definitions if str(start) in removed]
+        if starts:
+            groups[name] = starts
+    return groups
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -386,6 +433,9 @@ def main():
     }
     scopes = {("rt",): 0}
     for name, module in data["modules"].items():
+        omissions = omission_groups(headers[name], module["definitions"])
+        if omissions:
+            module["omissions"] = omissions
         # Validate exact token boundaries, including macro expansion locations.
         exports = defaultdict(list)
         for i, word in words[name]:

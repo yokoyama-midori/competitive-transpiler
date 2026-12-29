@@ -1351,6 +1351,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             "COMPETITIVE_TRANSPILER_NO_BOUNDS": not self.bounds_check,
             "COMPETITIVE_TRANSPILER_EXCEPTION_DETAIL": "exception_detail"
             in names,
+            "COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS": not (
+                {
+                    "complex",
+                    "complex_ops",
+                    "cmath",
+                    "repr_complex",
+                }.intersection(names)
+                or "RangeContainsComplex" in roots
+            ),
         }
         groups = self.comparisons.finish(roots, names)
         if groups:
@@ -4522,18 +4531,13 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if t in (INT, BOOL):
                     return f"rt::RangeContains({b}, rt::Int({code}))"
                 if t == FLOAT:
-                    return (
-                        f"([&]() {{ rt::Int __k; return "
-                        f"rt::IntegralFloatKey(static_cast<double>({code}), "
-                        f"__k) && rt::RangeContains({b}, __k); }})()"
-                    )
+                    return f"rt::RangeContainsFloat({b}, {code})"
                 if t == COMPLEX:
-                    return (
-                        f"([&]() {{ rt::Int __k; return "
-                        f"rt::ComplexKey({code}, __k) && "
-                        f"rt::RangeContains({b}, __k); }})()"
-                    )
-                return f"(static_cast<void>({code}), false)"
+                    return f"rt::RangeContainsComplex({b}, {code})"
+                return (
+                    f"(static_cast<void>({code}), "
+                    f"static_cast<void>({b}), false)"
+                )
 
             if isinstance(at, TUnion):
                 return self.visit_union(
@@ -4684,7 +4688,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             if isinstance(op, (ast.In, ast.NotIn)) and isinstance(
                 unopt(bt), TRange
             ):
-                has = f"rt::RangeContains({b}, {a})"
+                if at in (INT, BOOL):
+                    has = f"rt::RangeContains({b}, {a})"
+                else:
+                    has = range_member(a, at, b)
                 return has if isinstance(op, ast.In) else f"(!{has})"
             if isinstance(op, (ast.In, ast.NotIn)) and isinstance(
                 bt, (TList, TSet, TDict)

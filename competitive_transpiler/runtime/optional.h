@@ -131,6 +131,7 @@ R GetOpt(const Dict<K, V>& dict, double key) {
   return IntegralFloatKey(key, converted) ? GetOpt<R>(dict, converted) : R();
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 // A complex key matches a plain numeric key only through its real part when
 // the imaginary part is zero (1+0j matches 1), as in CPython.
 template <typename R, typename K, typename V,
@@ -149,6 +150,7 @@ R GetOpt(const Dict<Complex, V>& dict, const Probe& key) {
   return ComplexKey(key, converted) ? GetOpt<R>(dict, converted) : R();
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename R, typename K, typename V, typename U,
           typename = std::enable_if_t<!OptionalTraits<K>::is_optional>>

@@ -37,15 +37,13 @@ template <typename K>
 bool IntegralFloatKey(double key, K& out) {
   if (!std::isfinite(key) || std::floor(key) != key) return false;
   if constexpr (std::is_integral_v<K>) {
+    // The inclusive maximum can round up to 2^63 when converted to double.
     if (key < static_cast<double>(std::numeric_limits<K>::lowest()) ||
-        key > static_cast<double>(std::numeric_limits<K>::max()))
+        key >= std::ldexp(1.0, std::numeric_limits<K>::digits))
       return false;
     out = static_cast<K>(key);
   } else {
-    if (key < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
-        key > static_cast<double>(std::numeric_limits<int64_t>::max()))
-      return false;
-    out = K(static_cast<int64_t>(key));
+    out = K::FromDouble(key);
   }
   return true;
 }
@@ -75,14 +73,6 @@ bool ComplexKey(const U& x, K& key) {
     if (x.imag() != 0) return false;
     double r = x.real();
     if constexpr (IsInt<K>) {
-#ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
-      if constexpr (std::is_same_v<K, Int>) {
-        if (!std::isfinite(r) || std::floor(r) != r) return false;
-        key = Int::FromDouble(r);
-        return true;
-      }
-#endif
-      if (r >= 0x1p63) return false;
       return IntegralFloatKey(r, key);
     } else {
       key = r;

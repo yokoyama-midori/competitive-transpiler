@@ -89,6 +89,7 @@ void DictDelItem(const Dict<K, V>& dict, double key) {
   RaiseKeyError(key);
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename K, typename V,
           typename = std::enable_if_t<IsInt<K> || std::is_floating_point_v<K>>>
 void DictDelItem(const Dict<K, V>& dict, Complex key) {
@@ -114,6 +115,7 @@ void DictDelItem(const Dict<Complex, V>& dict, const Probe& key) {
   RaiseKeyError(key);
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename T>
 void ListDelItem(const List<T>& list, Idx i) {

@@ -40,6 +40,7 @@ void SetRemove(const Set<T>& set, double value) {
   SetRemove(set, converted);
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename T,
           typename = std::enable_if_t<IsInt<T> || std::is_floating_point_v<T>>>
 void SetAdd(const Set<T>& set, Complex value) {
@@ -91,6 +92,7 @@ void SetRemove(const Set<Complex>& set, const Probe& value) {
   SetRemove(set, converted);
 }
 #endif
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 // An Optional value whose None state cannot be an element of the set is
 // simply absent, matching Python for a set of non-Optional elements.
@@ -269,12 +271,14 @@ bool FrozenSetIn(double value, const FrozenSet<T>& set) {
   return IntegralFloatKey(value, converted) && set.Contains(converted);
 }
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename T,
           typename = std::enable_if_t<IsInt<T> || std::is_floating_point_v<T>>>
 bool FrozenSetIn(Complex value, const FrozenSet<T>& set) {
   T converted;
   return ComplexKey(value, converted) && set.Contains(converted);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 template <typename T, typename U,
           typename = std::enable_if_t<!OptionalTraits<T>::is_optional>>

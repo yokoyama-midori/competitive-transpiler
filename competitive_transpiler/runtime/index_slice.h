@@ -102,6 +102,7 @@ V& DictAt(const Dict<K, V>& dict, double key) {
 }
 #endif
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 // dict[complex] against a plain numeric-keyed dict: only a complex with a
 // zero imaginary part can match, through its real part (1+0j matches 1).
 template <typename K, typename V,
@@ -123,6 +124,7 @@ V& DictAt(const Dict<K, V>& dict, Complex key) {
   }
   RaiseKeyError(key);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 
 struct SliceBounds {
   int64_t start;
@@ -228,6 +230,7 @@ V& DictAt(const Dict<K, V>& dict, const Int& key) {
 }
 
 // Look up a complex-keyed dict with an integer
+#ifndef COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 template <typename V, typename Probe,
           typename = std::enable_if_t<std::is_same_v<std::decay_t<Probe>, Int>>>
 V& DictAt(const Dict<Complex, V>& dict, const Probe& key) {
@@ -243,6 +246,7 @@ V& DictAt(const Dict<Complex, V>& dict, const Probe& key) {
   }
   RaiseKeyError(key);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_COMPLEX_OVERLOADS
 #endif
 
 }  // namespace rt

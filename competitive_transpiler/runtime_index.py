@@ -11,7 +11,7 @@ from .cpp_tokens import runtime_tag
 
 DIRECTORY = Path(__file__).with_name("runtime")
 INDEX = DIRECTORY / "INDEX"
-VERSION = 5
+VERSION = 6
 
 
 def fingerprint(headers: dict[str, bytes]) -> str:
@@ -34,7 +34,7 @@ def _load():
 
 
 def prune(
-    names: list[str], roots: set[str], *, annotate: bool
+    names: list[str], roots: set[str], known: dict[str, bool], *, annotate: bool
 ) -> dict[str, str]:
     """Return replacement headers, or no replacements if the index is stale."""
     loaded = _load()
@@ -48,7 +48,17 @@ def prune(
     for name in names:
         module = modules[name]
         live.update(module["roots"])
-        for _, _, symbol, refs in module["definitions"]:
+        # Guarded overloads disappear in bundled_text. Do not keep their
+        # dependencies alive via another overload with the same spelling.
+        omitted = {
+            start
+            for macro, starts in module.get("omissions", {}).items()
+            if known.get(macro)
+            for start in starts
+        }
+        for start, _, symbol, refs in module["definitions"]:
+            if start in omitted:
+                continue
             edges.setdefault(symbol, set()).update(refs)
     pending = list(live)
     while pending:

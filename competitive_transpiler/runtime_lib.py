@@ -228,7 +228,9 @@ def runtime_text(
     """
     selected = names if names is not None else [m.name for m in modules()]
     replacements = (
-        prune(selected, roots, annotate=annotate) if roots is not None else {}
+        prune(selected, roots, known_macros or {}, annotate=annotate)
+        if roots is not None
+        else {}
     )
     return joined(selected, known_macros or {}, replacements)
 
