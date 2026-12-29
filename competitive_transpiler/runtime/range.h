@@ -259,7 +259,7 @@ inline Str ToStr(const Range& r) { return Repr(r); }
 class RangeCursor {
  public:
   using Elem = Int;
-  using Slot = typename Iter<Int>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   explicit RangeCursor(const Range& r)
       : value_(r.start), step_(r.step), remaining_(r.n) {}

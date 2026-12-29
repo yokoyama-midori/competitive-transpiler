@@ -73,6 +73,11 @@ class Bindings:
     def __init__(self):
         self.ids: dict[tuple[str, int], int] = {}
 
+    @staticmethod
+    def tags(fragment: str) -> set[str]:
+        """Binding IDs in generated fragments, before scan strips the tags."""
+        return set(_TAG.findall(fragment))
+
     def mark(self, name: str, kind: str, key: int) -> str:
         index = self.ids.setdefault((kind, key), len(self.ids))
         return f"{name}\x01{kind}{index}\x02"

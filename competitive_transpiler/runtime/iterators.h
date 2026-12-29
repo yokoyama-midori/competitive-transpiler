@@ -190,7 +190,7 @@ template <typename T>
 class ListCursor {
  public:
   using Elem = T;
-  using Slot = typename Iter<T>::Slot;
+  using Slot = typename List<T>::Slot;
 
   explicit ListCursor(const List<T>& list) : list_(list) {}
 

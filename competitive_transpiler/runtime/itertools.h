@@ -564,7 +564,7 @@ template <typename C>
 class CycleCursor {
  public:
   using Elem = typename C::Elem;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   explicit CycleCursor(C cursor) : cursor_(std::move(cursor)) {}
 
@@ -601,7 +601,7 @@ template <typename C>
 class IsliceCursor {
  public:
   using Elem = typename C::Elem;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   IsliceCursor(C cursor, const std::optional<Int>& start,
                const std::optional<Int>& stop, const std::optional<Int>& step)

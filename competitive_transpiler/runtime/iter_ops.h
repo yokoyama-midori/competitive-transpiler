@@ -12,13 +12,13 @@
 namespace rt {
 
 template <typename C>
-using CursorSlot = typename Iter<typename C::Elem>::Slot;
+using CursorSlot = typename Storage<typename C::Elem>::Type;
 
 // Views a cursor slot as its element type without copying when they differ
 // only in storage (bool items are held as Bool8 in slots).
 template <typename T>
-decltype(auto) CursorElem(const typename Iter<T>::Slot& slot) {
-  if constexpr (std::is_same_v<T, typename Iter<T>::Slot>) {
+decltype(auto) CursorElem(const typename Storage<T>::Type& slot) {
+  if constexpr (std::is_same_v<T, typename Storage<T>::Type>) {
     return (slot);
   } else {
     return static_cast<T>(slot);
@@ -30,7 +30,7 @@ class MapCursor {
  public:
   using Elem = std::decay_t<decltype(std::declval<F&>()(
       std::declval<typename C::Elem>()))>;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   MapCursor(C cursor, F mapper)
       : cursor_(std::move(cursor)), mapper_(std::move(mapper)) {}
@@ -50,7 +50,7 @@ template <typename C, typename P>
 class FilterCursor {
  public:
   using Elem = typename C::Elem;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   FilterCursor(C cursor, P pred)
       : cursor_(std::move(cursor)), pred_(std::move(pred)) {}
@@ -72,7 +72,7 @@ template <typename C, typename P>
 class TakeWhileCursor {
  public:
   using Elem = typename C::Elem;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   TakeWhileCursor(C cursor, P pred)
       : cursor_(std::move(cursor)), pred_(std::move(pred)) {}
@@ -97,7 +97,7 @@ class FlatMapCursor {
   using Inner = std::decay_t<decltype(std::declval<F&>()(
       std::declval<typename C::Elem>()))>;
   using Elem = typename Inner::Elem;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   FlatMapCursor(C outer, F mapper)
       : outer_(std::move(outer)), mapper_(std::move(mapper)) {}
@@ -125,7 +125,7 @@ template <typename... Cs>
 class ZipCursor {
  public:
   using Elem = std::tuple<typename Cs::Elem...>;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   explicit ZipCursor(Cs... cursors) : cursors_(std::move(cursors)...) {}
 
@@ -155,7 +155,7 @@ template <typename C>
 class EnumerateCursor {
  public:
   using Elem = std::tuple<Int, typename C::Elem>;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   EnumerateCursor(C cursor, Idx start)
       : cursor_(std::move(cursor)), index_(static_cast<int64_t>(start)) {}
@@ -180,7 +180,7 @@ class MapCursorN {
   using Elem = std::decay_t<decltype(std::apply(
       std::declval<F&>(),
       std::declval<const std::tuple<typename Cs::Elem...>&>()))>;
-  using Slot = typename Iter<Elem>::Slot;
+  using Slot = typename Storage<Elem>::Type;
 
   MapCursorN(F mapper, Cs... cursors)
       : cursor_(std::move(cursors)...), mapper_(std::move(mapper)) {}
@@ -220,7 +220,7 @@ Iter<T> IterUntil(F f, const T& sentinel) {
 
 template <size_t N, typename C>
 auto UnpackCursor(C cursor) {
-  std::array<typename Iter<typename C::Elem>::Slot, N> result{};
+  std::array<typename Storage<typename C::Elem>::Type, N> result{};
   for (size_t i = 0; i < N; ++i) {
     auto value = cursor();
     if (!value) {

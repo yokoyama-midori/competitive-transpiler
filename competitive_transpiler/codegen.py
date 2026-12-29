@@ -1221,8 +1221,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         # User code goes in a namespace (avoiding collisions with C functions such as log and time)
         out.append("namespace user {")
         out += self.gen_class_decls()
-        out.append("// ---- global variables")
-        out += gl
+        if gl:
+            out.append("// ---- global variables")
+            out += gl
         # functions
         called = [
             fi
@@ -1244,13 +1245,24 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     f"function {fi.name} is never called; it is not emitted",
                     fi.node.lineno,
                 )
-        out.append("// ---- function declarations")
+        helpers = self.gen_class_helpers()
+        # Only helpers and earlier definitions can require a forward declaration.
+        # Check before adding the function's own references so recursion is free.
+        seen = self.bindings.tags("\n".join(helpers))
+        declarations, definitions = [], []
         for fi in called:
-            out.append(self.func_signature(fi) + ";")
-        out += self.gen_class_helpers()
-        out.append("// ---- function definitions")
-        for fi in called:
-            out.append(self.gen_function(fi))
+            if not seen.isdisjoint(self.bindings.tags(self.fcname(fi))):
+                declarations.append(self.func_signature(fi) + ";")
+            definition = self.gen_function(fi)
+            definitions.append(definition)
+            seen.update(self.bindings.tags(definition))
+        if declarations:
+            out.append("// ---- function declarations")
+            out += declarations
+        out += helpers
+        if definitions:
+            out.append("// ---- function definitions")
+            out += definitions
         # module-level statements
         out.append("void py_module_main() {")
         out.extend("  " + declaration for declaration in module_locals)
@@ -1800,7 +1812,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         elif fi.ret != NONE:
             if self.analysis.can_fall_through(fi.node.body, fi.scope):
                 self.em.emit("return {};")  # falling through returns None
-            else:
+            elif not isinstance(fi.node.body[-1], (ast.Return, ast.Raise)):
+                # Keep the fallback for indirect exits that the C++ compiler
+                # may not recognize, but not after an explicit return or throw.
                 self.em.emit(
                     'rt::Fatal("TypeError", "function ended without returning a value");'
                 )
@@ -2807,6 +2821,22 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"(rt::MemoryViewLen({code}) != 0)"
         return code if t == BOOL else f"rt::Truth({code})"
 
+    @staticmethod
+    def strip_cond_parens(code: str) -> str:
+        """Remove one pair of parentheses that encloses a whole condition."""
+        if not (code.startswith("(") and code.endswith(")")):
+            return code
+        depth = 0
+        tokens = scan(code).tokens
+        for i, (_, token) in enumerate(tokens):
+            if token == "(":
+                depth += 1
+            elif token == ")":
+                depth -= 1
+                if depth == 0:
+                    return code[1:-1] if i == len(tokens) - 1 else code
+        return code
+
     def st_If(self, s: ast.If) -> None:
         if is_main_guard(s):
             self.stmts(s.body)
@@ -2817,7 +2847,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         ):  # condition with a statically known truth value: do not emit the untaken branch (its types may be undecidable)
             self.stmts(s.body if live else s.orelse)
             return
-        self.em.emit(f"if ({self.cond(s.test)}) {{")
+        self.em.emit(f"if ({self.strip_cond_parens(self.cond(s.test))}) {{")
         self.em.level += 1
         self.stmts(s.body)
         self.em.level -= 1
@@ -2844,7 +2874,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     self.em.level -= 1
                     orelse = []
                     continue
-                self.em.emit(f"}} else if ({self.cond(e.test)}) {{")
+                self.em.emit(
+                    f"}} else if ({self.strip_cond_parens(self.cond(e.test))}) {{"
+                )
                 self.em.level += 1
                 self.stmts(e.body)
                 self.em.level -= 1
@@ -2927,7 +2959,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
     def st_While(self, s: ast.While) -> None:
         def gen() -> None:
-            self.em.emit(f"while ({self.cond(s.test)}) {{")
+            self.em.emit(
+                f"while ({self.strip_cond_parens(self.cond(s.test))}) {{"
+            )
             self.em.level += 1
             self.stmts(s.body)
             self.em.level -= 1
@@ -5101,6 +5135,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
 
         def leaf() -> None:
             c = self.with_scope(cs, lambda: self.cond(g.elt))
+            c = self.strip_cond_parens(c)
             self.em.emit(
                 f"if ({c}) return true;"
                 if is_any
@@ -5145,7 +5180,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 cond = " && ".join(
                     self.with_scope(cs, lambda c=c: self.cond(c)) for c in conds
                 )
-                self.em.emit(f"if ({cond}) {{")
+                self.em.emit(f"if ({self.strip_cond_parens(cond)}) {{")
                 self.em.level += 1
                 self.gen_generators(e, i + 1, cs, outer, leaf)
                 self.em.level -= 1
