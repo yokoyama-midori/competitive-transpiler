@@ -254,6 +254,7 @@ def evaluate_conditionals(
 
     Conditions on unknown macros (compiler/architecture switches) pass through verbatim,
     except inside a branch that is already known to be dead, where they are dropped too.
+    An `#else` on an unknown condition is omitted when its branch becomes empty.
     """
     out: list[str] = []
     # Each frame is (known?, branch active, any branch taken so far); unknown
@@ -314,6 +315,8 @@ def evaluate_conditionals(
             else:
                 if stack:
                     stack.pop()
+                if emitting() and out and out[-1].strip() == "#else":
+                    out.pop()
                 emit(line)
         elif emitting():
             out.append(line)
@@ -449,7 +452,7 @@ def joined(
                 lines[i] = ""
             text = "".join(lines)
         parts.append(text)
-    return "".join(includes + parts)
+    return "".join(dict.fromkeys(includes)) + "".join(parts)
 
 
 # Match only the canonical header boundary, not arbitrary closing braces.

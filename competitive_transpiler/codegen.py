@@ -19,6 +19,12 @@ from .calls import (
     VALUE,
 )
 from .classes import SYMBOLS, ClassCodegen, ClassInfo
+from .comparison_usage import (
+    COMPARISON_GROUPS,
+    EQUALITY,
+    ORDERING,
+    ComparisonUsage,
+)
 from .cpp_tokens import Bindings, scan
 from .errors import CompileError, Diagnostics
 from .flow import compatible, emitted, mismatch
@@ -453,6 +459,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         self.join_plans = plan_join_builders(analysis)
         self.line_views: dict[ast.expr, str] = {}
         self.repr_files: set[str] = set()
+        self.comparisons = ComparisonUsage()
         self.needs_system_exit = False
         self.needs_exception_detail = False
 
@@ -1345,6 +1352,15 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             "COMPETITIVE_TRANSPILER_EXCEPTION_DETAIL": "exception_detail"
             in names,
         }
+        groups = self.comparisons.finish(roots, names)
+        if groups:
+            for group in COMPARISON_GROUPS:
+                known_macros[f"COMPETITIVE_TRANSPILER_OMIT_{group}"] = (
+                    group not in groups
+                )
+        else:
+            # Drop the module before pruning so its dependencies disappear too.
+            names.remove("comparison")
         rt = runtime_text(
             names, known_macros, roots=roots, annotate=self.compact
         )
@@ -4526,6 +4542,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return arm_range(a, at)
 
         def one(op, a: str, at: Type, b: str, bt: Type) -> str:
+            self.comparisons.compare(op, at, bt)
             if isinstance(
                 op, (ast.Is, ast.IsNot)
             ) and supports_text_stream_identity(at, bt):
@@ -6259,6 +6276,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             )
         if path in self.OP_COMPARE:
             sym = self.OP_COMPARE[path]
+            self.comparisons.pair(
+                self.analysis.expr_types.get(id(e.args[0]), BOTTOM),
+                self.analysis.expr_types.get(id(e.args[1]), BOTTOM),
+                order=sym not in ("==", "!="),
+            )
             return self.ordered(
                 list(e.args),
                 [self.cg(x) for x in e.args],
@@ -6330,6 +6352,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         unary_arg: Callable[[], Type] | None = None,
     ) -> str:
         """A C++ expression that can call function f (lambda, builtin, or def)."""
+        if isinstance(f, ast.Name) and f.id in ("min", "max"):
+            self.comparisons.groups.update(ORDERING)
         f = self.analysis.eta_nodes.get(
             id(f), f
         )  # a function passed by name, rewritten to a lambda
@@ -6558,6 +6582,9 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if path in self.OP_FUNCS:
             return f"[](const auto& a_, const auto& b_) {{ return rt::{self.OP_FUNCS[path]}(a_, b_); }}"
         if path in self.OP_COMPARE:
+            self.comparisons.groups.update(
+                EQUALITY if self.OP_COMPARE[path] in ("==", "!=") else ORDERING
+            )
             return f"[](const auto& a_, const auto& b_) {{ return (a_ {self.OP_COMPARE[path]} b_); }}"
         if path == "operator.neg":
             return "[](const auto& a_) { return -a_; }"
@@ -7259,6 +7286,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 lambda c: f"rt::DivMod({c[0]}, {c[1]})",
             )
         if name in ("min", "max"):
+            self.comparisons.note(self.type_of(e), order=True)
             if e.keywords and e.keywords[0].arg == "default":
                 src = self.as_list_code(cgv(a[0]), self.type_v(a[0]))
                 et = self.ct(self.type_of(e), e, f": {name} value")
@@ -7328,6 +7356,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             return f"rt::Sum<{ctype(self.type_of(e))}>({self.as_list_code(cgv(a[0]), self.type_v(a[0]))})"
         if name == "sorted":
             src = a[0]
+            self.comparisons.note(self.elem_of_source(src), order=True)
             code = self.as_list_code(cgv(src), self.type_v(src))
             key = next((k.value for k in e.keywords if k.arg == "key"), None)
             reverse = next(
@@ -7623,6 +7652,16 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else self.cg(dunder)
             )
         rt = self.type_v(f.value)
+        if f.attr == "sort" and isinstance(rt, TList):
+            self.comparisons.note(rt.elem, order=True)
+        if (
+            f.attr in ("count", "index", "remove")
+            and e.args
+            and isinstance(rt, (TList, TDeque, TTuple, TVTuple))
+        ):
+            self.comparisons.search(
+                rt, self.analysis.expr_types.get(id(e.args[0]), BOTTOM)
+            )
         if isinstance(rt, TRange) and f.attr in ("count", "index"):
             fn = "RangeCountValue" if f.attr == "count" else "RangeIndex"
             return self.ordered(

@@ -3,6 +3,7 @@
 // os module calls them.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_
+#include <csignal>
 #include "prelude.h"
 #include "exception_detail.h"
 #include "exceptions.h"

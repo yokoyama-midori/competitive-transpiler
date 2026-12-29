@@ -2,6 +2,7 @@
 // object attributes that are always None and pointer repr
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_OBJECT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_OBJECT_H_
+#include <cinttypes>
 #include "prelude.h"
 #include "exceptions.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

@@ -2,6 +2,7 @@
 // exception type hierarchy (isinstance/except matching)
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_EXC_HIERARCHY_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_EXC_HIERARCHY_H_
+#include <unordered_map>
 #include "prelude.h"
 #include "exceptions.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

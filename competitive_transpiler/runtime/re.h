@@ -9,6 +9,8 @@
 // RecursionError.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_RE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_RE_H_
+#include <bitset>
+#include <unordered_map>
 #include "prelude.h"
 #include "exceptions.h"
 #include "vtuple.h"

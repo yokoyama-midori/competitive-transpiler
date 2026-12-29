@@ -3,6 +3,8 @@
 
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_SYS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_SYS_H_
+#include <chrono>
+#include <ctime>
 #include "prelude.h"
 #include "dict_methods.h"
 #include "dict.h"

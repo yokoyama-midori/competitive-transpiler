@@ -5,6 +5,7 @@
 
 namespace rt {
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_LIST_EQUAL
 template <typename T>
 bool operator==(const List<T>& a, const List<T>& b) {
   return a.vec() == b.vec();
@@ -13,7 +14,9 @@ template <typename T>
 bool operator!=(const List<T>& a, const List<T>& b) {
   return !(a.vec() == b.vec());
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_LIST_EQUAL
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_LIST_MIXED
 // Python compares numeric elements by value, including nested bool/int grids.
 template <typename T, typename U>
 struct MixedNumericElements
@@ -53,6 +56,9 @@ template <typename T, typename U,
 bool operator!=(const List<T>& a, const List<U>& b) {
   return !(a == b);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_LIST_MIXED
+
+#ifndef COMPETITIVE_TRANSPILER_OMIT_LIST_ORDER
 template <typename T>
 bool operator<(const List<T>& a, const List<T>& b) {
   return a.vec() < b.vec();
@@ -69,7 +75,9 @@ template <typename T>
 bool operator>=(const List<T>& a, const List<T>& b) {
   return !(a.vec() < b.vec());
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_LIST_ORDER
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_DICT_EQUAL
 template <typename K, typename V>
 bool operator==(const Dict<K, V>& a, const Dict<K, V>& b) {
   if (a.size() != b.size()) return false;
@@ -84,7 +92,9 @@ template <typename K, typename V>
 bool operator!=(const Dict<K, V>& a, const Dict<K, V>& b) {
   return !(a == b);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_DICT_EQUAL
 
+#ifndef COMPETITIVE_TRANSPILER_OMIT_SET_COMPARE
 template <typename T>
 bool IsSubset(const Set<T>& a, const Set<T>& b) {
   if (a.size() > b.size()) return false;
@@ -118,6 +128,7 @@ template <typename T>
 bool operator>(const Set<T>& a, const Set<T>& b) {
   return b.size() < a.size() && IsSubset(b, a);
 }
+#endif  // COMPETITIVE_TRANSPILER_OMIT_SET_COMPARE
 
 }  // namespace rt
 

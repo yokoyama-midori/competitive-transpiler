@@ -4,6 +4,7 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_RANDOM_H_
 #include <array>
 #include <numeric>
+#include <random>
 #include <unordered_set>
 #include "prelude.h"
 #include "range.h"
