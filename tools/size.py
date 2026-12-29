@@ -3,6 +3,9 @@
     uv run python tools/size.py aplusb lca --baseline-root ../baseline
 
 Both transpilers read the current checkout's solutions. Omit names for all.
+
+For CI sharding, --shard-index/--shard-count select a subset of the sorted
+problem names, and --merge-results combines the JSON files from all shards.
 """
 
 import argparse
@@ -111,6 +114,36 @@ def summarize(results: list[dict]) -> dict:
     }
 
 
+def add_summaries(data: dict) -> None:
+    results = data["results"]
+    labels = list(data["revisions"])
+    summaries = {}
+    for variant, rows in results.items():
+        for row in rows.values():
+            if "baseline" in row and all(
+                "bytes" in row[label] for label in labels
+            ):
+                row["delta"] = (
+                    row["current"]["bytes"] - row["baseline"]["bytes"]
+                )
+        summaries[variant] = {
+            label: summarize([row[label] for row in rows.values()])
+            for label in labels
+        }
+    for mode in MODES:
+        compact = mode + "_compact"
+        for label in labels:
+            summaries[compact][label]["newly_fit"] = sum(
+                results[compact][name][label]["bytes"]
+                <= LIMIT
+                < results[mode][name][label]["bytes"]
+                for name in results[mode]
+                if "bytes" in results[mode][name][label]
+                and "bytes" in results[compact][name][label]
+            )
+    data["summary"] = summaries
+
+
 def report(data: dict) -> str:
     lines = [
         "# Size (bytes)",
@@ -134,9 +167,15 @@ def report(data: dict) -> str:
                 str(s[k]) if s[k] is not None else "—"
                 for k in ("over", "failed", "median", "p90", "max", "excess")
             )
+            total = s["total"]
+            within = (
+                f"{s['fits']}/{total} ({s['fits'] / total:.1%})"
+                if total
+                else "0/0"
+            )
             lines.append(
-                f"| {mode} | {'yes' if compact else 'no'} | {label} | {s['fits']}/{s['total']} "
-                f"({s['fits'] / s['total']:.1%}) | {stats} |"
+                f"| {mode} | {'yes' if compact else 'no'} | {label} | "
+                f"{within} | {stats} |"
             )
     lines += [
         "",
@@ -254,6 +293,75 @@ def baseline_report(rows: dict) -> list[str]:
     return lines
 
 
+def merge_results(paths: list[Path]) -> dict:
+    if not paths:
+        raise ValueError("No shard result files")
+    shards = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    first = shards[0]
+    for key in ("limit_bytes", "variants", "bounds_check", "revisions"):
+        if any(shard.get(key) != first.get(key) for shard in shards):
+            raise ValueError(f"Shard results disagree on {key}")
+    sources: dict[str, str] = {}
+    results = {variant: {} for variant in first["results"]}
+    for shard in shards:
+        for name, sha in shard["sources_sha256"].items():
+            if name in sources and sources[name] != sha:
+                raise ValueError(f"Shard results disagree on {name}")
+            sources[name] = sha
+        for variant, rows in shard["results"].items():
+            if variant not in results:
+                raise ValueError(f"Unknown variant in shard: {variant}")
+            for name, row in rows.items():
+                if name in results[variant]:
+                    raise ValueError(f"Duplicate result: {variant} {name}")
+                results[variant][name] = row
+    data = {
+        "limit_bytes": first["limit_bytes"],
+        "variants": first["variants"],
+        "bounds_check": first["bounds_check"],
+        "python": first.get("python"),
+        "platform": first.get("platform"),
+        "jobs": sum(int(shard.get("jobs", 0)) for shard in shards),
+        "shards": len(shards),
+        "revisions": first["revisions"],
+        "sources_sha256": {name: sources[name] for name in sorted(sources)},
+        "results": {
+            variant: {
+                name: results[variant][name]
+                for name in sorted(results[variant])
+            }
+            for variant in results
+        },
+    }
+    add_summaries(data)
+    return data
+
+
+def macro_mining_failed(results: dict) -> bool:
+    failed = False
+    for mode in MODES:
+        rows = results[mode + "_compact"]
+        if not any(
+            r["current"].get("passes", {}).get("macro_mining")
+            for r in rows.values()
+        ):
+            print(
+                f"{mode}: macro mining skipped for every output",
+                file=sys.stderr,
+            )
+            failed = True
+    return failed
+
+
+def write_results(data: dict, output: Path) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "results.json").write_text(
+        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (output / "summary.md").write_text(report(data), encoding="utf-8")
+    print(json.dumps(data["summary"], indent=2))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("problems", nargs="*")
@@ -269,13 +377,46 @@ def main() -> int:
     parser.add_argument(
         "-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8)
     )
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--shard-count", type=int, default=1)
+    parser.add_argument(
+        "--merge-results",
+        nargs="+",
+        type=Path,
+        help="Merge results JSON files from sharded runs",
+    )
     args = parser.parse_args()
     available = {p.stem: p for p in SOLUTIONS.glob("*.py")}
+    if args.merge_results:
+        if (
+            args.problems
+            or args.baseline_root
+            or args.passes
+            or args.shard_index != 0
+            or args.shard_count != 1
+        ):
+            parser.error(
+                "--merge-results cannot be combined with measurement options"
+            )
+        data = merge_results(args.merge_results)
+        write_results(data, args.output)
+        failed = any(s["current"]["failed"] for s in data["summary"].values())
+        has_passes = any(
+            "passes" in row["current"]
+            for variant in data["results"].values()
+            for row in variant.values()
+        )
+        if has_passes and len(data["sources_sha256"]) == len(available):
+            failed = macro_mining_failed(data["results"]) or failed
+        return int(failed)
     names = sorted(set(args.problems) or available.keys())
     if not names or args.jobs < 1:
         parser.error("Need at least one solution and one worker")
     if unknown := set(names) - available.keys():
         parser.error(f"Unknown problems: {', '.join(sorted(unknown))}")
+    if args.shard_count < 1 or not 0 <= args.shard_index < args.shard_count:
+        parser.error("Invalid shard index or shard count")
+    names = names[args.shard_index :: args.shard_count]
     roots = {"current": ROOT}
     if args.baseline_root:
         roots["baseline"] = args.baseline_root.resolve()
@@ -343,52 +484,13 @@ def main() -> int:
                 print(variant, name, label, record["error"], file=sys.stderr)
             if index % 20 == 0 or index == len(tasks):
                 print(f"{index}/{len(tasks)} conversions", flush=True)
-    summaries = {}
-    for variant, rows in results.items():
-        for row in rows.values():
-            if "baseline" in row and all(
-                "bytes" in row[label] for label in roots
-            ):
-                row["delta"] = (
-                    row["current"]["bytes"] - row["baseline"]["bytes"]
-                )
-        summaries[variant] = {
-            label: summarize([row[label] for row in rows.values()])
-            for label in roots
-        }
-    for mode in MODES:
-        compact = mode + "_compact"
-        for label in roots:
-            summaries[compact][label]["newly_fit"] = sum(
-                results[compact][name][label]["bytes"]
-                <= LIMIT
-                < results[mode][name][label]["bytes"]
-                for name in names
-                if "bytes" in results[mode][name][label]
-                and "bytes" in results[compact][name][label]
-            )
-    data["summary"] = summaries
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / "results.json").write_text(
-        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    (args.output / "summary.md").write_text(report(data), encoding="utf-8")
-    print(json.dumps(summaries, indent=2))
-    failed = any(s["current"]["failed"] for s in summaries.values())
+    add_summaries(data)
+    write_results(data, args.output)
+    failed = any(s["current"]["failed"] for s in data["summary"].values())
     # A single source may legitimately require the safe fallback. A whole
     # suite bypassing macro mining signals a regression in the shared runtime.
-    if args.passes and not args.problems:
-        for mode in MODES:
-            rows = results[mode + "_compact"]
-            if not any(
-                r["current"].get("passes", {}).get("macro_mining")
-                for r in rows.values()
-            ):
-                print(
-                    f"{mode}: macro mining skipped for every output",
-                    file=sys.stderr,
-                )
-                failed = True
+    if args.passes and not args.problems and args.shard_count == 1:
+        failed = macro_mining_failed(results) or failed
     return int(failed)
 
 

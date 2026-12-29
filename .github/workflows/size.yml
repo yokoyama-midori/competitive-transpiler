@@ -24,9 +24,13 @@ permissions:
   contents: read
 
 jobs:
-  size:
+  measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -38,17 +42,48 @@ jobs:
           path: baseline-transpiler
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.0
-      - name: Measure regular and compact outputs (int64 and bigint)
+      - name: Measure shard ${{ matrix.shard }}
         env:
           PROBLEMS: ${{ inputs.problems }}
           BASELINE_REF: ${{ inputs.baseline_ref }}
         run: |
-          args=(--passes)
+          args=(
+            --passes
+            --shard-index "${{ matrix.shard }}"
+            --shard-count 4
+            --output "build/size/shard-${{ matrix.shard }}"
+          )
           if [[ -n "$BASELINE_REF" ]]; then
             args+=(--baseline-root baseline-transpiler)
           fi
           read -ra problems <<< "$PROBLEMS"
           uv run --python 3.12 python tools/size.py "${args[@]}" -- "${problems[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: size-shard-${{ matrix.shard }}
+          path: build/size/shard-${{ matrix.shard }}/
+          if-no-files-found: warn
+
+  merge:
+    needs: measure
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: size-shard-*
+          path: build/size-shards
+      - name: Merge shard results
+        run: |
+          files=(build/size-shards/size-shard-*/results.json)
+          uv run --python 3.12 python tools/size.py \
+            --merge-results "${files[@]}" --output build/size
       - name: Publish size summary
         if: always() && hashFiles('build/size/summary.md') != ''
         run: cat build/size/summary.md >> "$GITHUB_STEP_SUMMARY"
