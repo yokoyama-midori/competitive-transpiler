@@ -172,8 +172,6 @@ inline Int IShr(const Int& a, const Int& n) {
   return a >> n;
 }
 __attribute__((always_inline)) inline Int FloorDiv(const Int& a, const Int& b) {
-  if (b.IsZero())
-    Fatal("ZeroDivisionError", "integer division or modulo by zero");
   return a / b;
 }
 __attribute__((always_inline)) inline Int Mod(const Int& a, const Int& b) {
@@ -253,21 +251,11 @@ inline double TrueDiv(const Int& a, const Int& b) {
 // a constant (the compiler can turn division into multiplication). The fast
 // path is used only for small a.
 __attribute__((always_inline)) inline Int FloorDivK(const Int& a, int64_t k) {
-  if (a.IsSmall()) {
-    const int64_t x = a.ToI64();
-    int64_t q = x / k;
-    if ((x % k != 0) && ((x < 0) != (k < 0))) --q;
-    return Int(q);
-  }
+  if (a.IsSmall()) return Int(Int::SmallFloorDivMod(a.ToI64(), k).first);
   return FloorDiv(a, Int(k));
 }
 __attribute__((always_inline)) inline Int ModK(const Int& a, int64_t k) {
-  if (a.IsSmall()) {
-    const int64_t x = a.ToI64();
-    int64_t r = x % k;
-    if (r != 0 && ((r < 0) != (k < 0))) r += k;
-    return Int(r);
-  }
+  if (a.IsSmall()) return Int(Int::SmallFloorDivMod(a.ToI64(), k).second);
   return Mod(a, Int(k));
 }
 // (x >> k) & 1 (when codegen detects this form; no allocation).

@@ -1592,19 +1592,26 @@ class Int {
     return Int(-a.RepPtr()->v);
   }
   friend Int Abs(const Int& a) { return a.Sign() < 0 ? -a : a; }
+  // A small dividend cannot overflow int64_t even when divided by -1.
+  // Leave both results unboxed so callers construct only the Int they need.
+  static __attribute__((always_inline)) inline std::pair<int64_t, int64_t>
+  SmallFloorDivMod(int64_t x, int64_t y) {
+    if (y == 0) PyRaise("ZeroDivisionError");
+    int64_t q = x / y, r = x % y;
+    if (r != 0 && ((r < 0) != (y < 0))) {
+      --q;
+      r += y;
+    }
+    return {q, r};
+  }
   static void FloorDivMod(const Int& a, const Int& b, Int& q, Int& r) {
-    if (b.IsZero()) PyRaise("ZeroDivisionError");
     if (a.Small() && b.Small()) {
-      int64_t x = a.Sv(), y = b.Sv();
-      int64_t qq = x / y, rr = x % y;
-      if (rr != 0 && ((rr < 0) != (y < 0))) {
-        qq--;
-        rr += y;
-      }
+      const auto [qq, rr] = SmallFloorDivMod(a.Sv(), b.Sv());
       q = Int(qq);
       r = Int(rr);
       return;
     }
+    if (b.IsZero()) PyRaise("ZeroDivisionError");
     __int128 x128, y128;
     if (a.Get128(x128) && b.Get128(y128)) {
       __int128 qq = x128 / y128, rr = x128 % y128;
@@ -1621,12 +1628,18 @@ class Int {
     q = Int(std::move(bq));
     r = Int(std::move(br));
   }
-  friend Int operator/(const Int& a, const Int& b) {
+  friend __attribute__((always_inline)) inline Int operator/(const Int& a,
+                                                             const Int& b) {
+    if (a.Small() && b.Small())
+      return Int(SmallFloorDivMod(a.Sv(), b.Sv()).first);
     Int q, r;
     FloorDivMod(a, b, q, r);
     return q;
   }
-  friend Int operator%(const Int& a, const Int& b) {
+  friend __attribute__((always_inline)) inline Int operator%(const Int& a,
+                                                             const Int& b) {
+    if (a.Small() && b.Small())
+      return Int(SmallFloorDivMod(a.Sv(), b.Sv()).second);
     Int q, r;
     FloorDivMod(a, b, q, r);
     return r;
