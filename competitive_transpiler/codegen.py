@@ -1104,6 +1104,12 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
     def as_int(code: str, t: Type) -> str:
         return f"(rt::Int)({code})" if t == BOOL else code
 
+    def as_int_operand(self, code: str) -> str:
+        """Pass an integer operand without copying an existing bigint value and keep Int overloads selected."""
+        if self.bigint:
+            return f"static_cast<const rt::Int&>({code})"
+        return f"(rt::Int)({code})"
+
     def cast_if_needed(self, code: str, ct: str, actual: Type | None) -> str:
         """Cast code to ct unless it already has the C++ type ct."""
         if actual is not None:
@@ -2211,8 +2217,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 else []
             )
             if reads:
+                # Reused list reads are limited to side-effect-free integer expressions.
                 old = self.new_tmp("old")
-                self.em.emit(f"rt::Int {old} = {load};")
+                bind = "const rt::Int&" if self.bigint else "rt::Int"
+                self.em.emit(f"{bind} {old} = {load};")
                 previous = self.expr_overrides.copy()
                 self.expr_overrides.update({id(node): old for node in reads})
                 try:
@@ -2328,8 +2336,17 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             old, rhs = self.new_tmp("old"), self.new_tmp("rhs")
             self.em.emit("{")
             self.em.level += 1
-            self.em.emit(f"rt::Int {old} = {left};")
-            self.em.emit(f"rt::Int {rhs} = {right};")
+            # A simple operand cannot rebind the target. Update it directly
+            # instead of copying it, clearing it and moving the result back.
+            direct = left.isidentifier() and isinstance(
+                s.value, (ast.Name, ast.Constant)
+            )
+            if direct:
+                old = left
+                self.em.emit(f"const rt::Int& {rhs} = {right};")
+            else:
+                self.em.emit(f"rt::Int {old} = {left};")
+                self.em.emit(f"rt::Int {rhs} = {right};")
             if isinstance(s.op, (ast.LShift, ast.RShift)):
                 fn = "IShl" if isinstance(s.op, ast.LShift) else "IShr"
                 too_large = (
@@ -2350,7 +2367,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 self.em.emit(
                     f"if ({rhs}.IsZero()) (void)rt::{fn}({old}, {rhs});"
                 )
-            self.em.emit(f"{left} = rt::Int();")
+            if not direct:
+                self.em.emit(f"{left} = rt::Int();")
             if isinstance(s.op, (ast.LShift, ast.RShift)):
                 self.em.emit(
                     f"{old}.AssignShift({rhs}, {'true' if isinstance(s.op, ast.LShift) else 'false'});"
@@ -2366,7 +2384,8 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                     else "AssignArithmetic"
                 )
                 self.em.emit(f"{old}.{method}({rhs}, '{SYMBOLS[type(s.op)]}');")
-            self.assign_value(t, f"std::move({old})", INT, s)
+            if not direct:
+                self.assign_value(t, f"std::move({old})", INT, s)
             if isinstance(s.op, (ast.LShift, ast.RShift)):
                 self.em.level -= 1
                 self.em.emit("}")
@@ -4389,11 +4408,11 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
         if isinstance(op, (ast.FloorDiv, ast.Mod)):
             fn = "rt::FloorDiv" if isinstance(op, ast.FloorDiv) else "rt::Mod"
             if both_int:
-                return f"{fn}((rt::Int)({left}), (rt::Int)({right}))"
+                return f"{fn}({self.as_int_operand(left)}, {self.as_int_operand(right)})"
             return f"{fn}({self.as_double(left)}, {self.as_double(right)})"
         if isinstance(op, ast.Pow):
             if both_int:
-                return f"rt::IntPow((rt::Int)({left}), (rt::Int)({right}))"
+                return f"rt::IntPow({self.as_int_operand(left)}, {self.as_int_operand(right)})"
             return (
                 f"rt::FloatPow({self.as_double(left)}, {self.as_double(right)})"
             )
@@ -4405,10 +4424,10 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 return (
                     f"({self.as_int(left, lt)} {sym} {self.as_int(right, rt)})"
                 )
-            return f"((rt::Int)({left}) {sym} (rt::Int)({right}))"
+            return f"({self.as_int_operand(left)} {sym} {self.as_int_operand(right)})"
         if isinstance(op, (ast.LShift, ast.RShift)):
             fn = "rt::IShl" if isinstance(op, ast.LShift) else "rt::IShr"
-            return f"{fn}((rt::Int)({left}), (rt::Int)({right}))"
+            return f"{fn}({self.as_int_operand(left)}, {self.as_int_operand(right)})"
         raise CompileError("unsupported binary operation")
 
     def raw_type_of(self, e: ast.expr) -> Type:
@@ -7009,7 +7028,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 if COMPLEX in (lt, rt):
                     return f"rt::ComplexPow({c[0]}, {c[1]})"
                 if both_int and self.type_of(e) != FLOAT:
-                    return f"rt::IntPow((rt::Int)({c[0]}), (rt::Int)({c[1]}))"
+                    return f"rt::IntPow({self.as_int_operand(c[0])}, {self.as_int_operand(c[1])})"
                 return f"rt::FloatPow({self.as_double(c[0])}, {self.as_double(c[1])})"
 
             return self.ordered(list(a), [cgv(x) for x in a], build_pow)
