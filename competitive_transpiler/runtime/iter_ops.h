@@ -2,6 +2,7 @@
 // Cursor adapters for zip/enumerate/map/filter/flat-map, yield from, `in`, join
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_ITER_OPS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_ITER_OPS_H_
+#include <array>
 #include "iterators.h"
 #include "truth.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

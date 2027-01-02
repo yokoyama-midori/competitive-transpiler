@@ -6,6 +6,8 @@
 // OverflowError (with --bigint, via Int::ToDouble()).
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_H_
+#include <cctype>
+#include <cstring>
 #include "prelude.h"
 #include "containers.h"
 #include "int_arith.h"

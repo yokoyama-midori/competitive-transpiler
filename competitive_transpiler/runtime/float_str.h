@@ -3,6 +3,7 @@
 // round-trips, in Python's format.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_FLOAT_STR_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_FLOAT_STR_H_
+#include <charconv>
 #include "prelude.h"
 
 namespace rt {

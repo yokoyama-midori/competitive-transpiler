@@ -1,5 +1,6 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_OPS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_COMPLEX_OPS_H_
+#include <variant>
 #include "complex.h"
 
 namespace rt {

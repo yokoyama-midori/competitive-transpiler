@@ -3,6 +3,7 @@
 // program that does not use it does not need the Union and VTuple.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_EXC_ARGS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_EXC_ARGS_H_
+#include <variant>
 #include "prelude.h"
 #include "exception_detail.h"
 #include "optional.h"

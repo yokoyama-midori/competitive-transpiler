@@ -2,6 +2,7 @@
 // collections.deque
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_DEQUE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_DEQUE_H_
+#include <deque>
 #include "prelude.h"
 #include "index_slice.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

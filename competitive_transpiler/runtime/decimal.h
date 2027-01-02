@@ -9,6 +9,9 @@
 // for the others).
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_DECIMAL_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_DECIMAL_H_
+#include <cctype>
+#include <functional>
+#include <string_view>
 #include "prelude.h"
 #include "exceptions.h"
 #include "format.h"

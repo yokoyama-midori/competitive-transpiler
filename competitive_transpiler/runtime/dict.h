@@ -2,6 +2,7 @@
 // Dict
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_DICT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_DICT_H_
+#include <functional>
 #include "containers.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"

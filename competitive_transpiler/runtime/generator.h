@@ -3,6 +3,8 @@
 // so it is resumed lazily, one yield at a time, like in CPython.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_GENERATOR_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_GENERATOR_H_
+#include <exception>
+#include <functional>
 #include "prelude.h"
 #include "win_fiber.h"
 #include "iterators.h"

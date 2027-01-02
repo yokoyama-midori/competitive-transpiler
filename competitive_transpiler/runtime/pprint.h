@@ -4,6 +4,7 @@
 // count.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_PPRINT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_PPRINT_H_
+#include <string_view>
 #include "prelude.h"
 #include "io.h"
 #include "exceptions.h"

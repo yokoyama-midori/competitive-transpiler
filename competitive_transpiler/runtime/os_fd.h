@@ -3,6 +3,12 @@
 // os module calls them.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_OS_FD_H_
+#include <cerrno>
+#include <climits>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <csignal>
 #include "prelude.h"
 #include "exception_detail.h"

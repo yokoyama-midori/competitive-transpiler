@@ -1,5 +1,7 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_WIN_FIBER_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_WIN_FIBER_H_
+#include <exception>
+#include <functional>
 #include "prelude.h"
 
 #ifdef _WIN32

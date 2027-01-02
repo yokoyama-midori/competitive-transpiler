@@ -2,6 +2,8 @@
 // SystemExit: sys.exit, exit, quit, and the uncaught SystemExit status
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_SYSTEM_EXIT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_SYSTEM_EXIT_H_
+#include <climits>
+#include <variant>
 #include "prelude.h"
 #include "exception_detail.h"
 #include "exceptions.h"

@@ -2,6 +2,7 @@
 // large stack for deep recursion (sys.setrecursionlimit)
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_BIG_STACK_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_BIG_STACK_H_
+#include <exception>
 #include "prelude.h"
 #include "win_fiber.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

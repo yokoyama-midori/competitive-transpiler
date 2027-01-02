@@ -2,6 +2,8 @@
 // itertools (the results are built as lists up front)
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_ITERTOOLS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_ITERTOOLS_H_
+#include <array>
+#include <functional>
 #include "prelude.h"
 #include "numeric_misc.h"
 #include "concat.h"

@@ -4,6 +4,7 @@
 // There is no time zone, and no today() or now(): they depend on the clock.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_DATETIME_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_DATETIME_H_
+#include <string_view>
 #include <cinttypes>
 #include "prelude.h"
 #include "exceptions.h"

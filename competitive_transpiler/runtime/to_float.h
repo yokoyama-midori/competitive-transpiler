@@ -2,6 +2,8 @@
 // String to float conversion
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_TO_FLOAT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_TO_FLOAT_H_
+#include <cctype>
+#include <cstring>
 #include "prelude.h"
 #include "conversion.h"
 #include "to_str.h"

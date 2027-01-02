@@ -3,6 +3,7 @@
 
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS2_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS2_H_
+#include <variant>
 #include "prelude.h"
 #include "charord.h"
 #include "conversion.h"

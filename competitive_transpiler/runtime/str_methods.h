@@ -2,6 +2,7 @@
 // str methods
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_STR_METHODS_H_
+#include <cctype>
 #include "prelude.h"
 #include "conversion.h"
 #include "list.h"

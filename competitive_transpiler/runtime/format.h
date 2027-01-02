@@ -2,6 +2,8 @@
 // format(value, spec) and f-string format specifications
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_FORMAT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_FORMAT_H_
+#include <cctype>
+#include <cstring>
 #include "prelude.h"
 #include "repr_basic.h"
 #include "float_str.h"

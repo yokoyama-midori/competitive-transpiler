@@ -3,6 +3,7 @@
 // An iterator may hold materialized items, a pull cursor, or a coroutine.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_ITERATORS_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_ITERATORS_H_
+#include <functional>
 #include "prelude.h"
 #include "io.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE

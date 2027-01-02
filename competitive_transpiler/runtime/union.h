@@ -1,6 +1,8 @@
 // Check for numeric types (Int counts as numeric with --bigint)
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_UNION_H_
+#include <array>
+#include <variant>
 #include "prelude.h"
 #include "containers.h"
 #include "iter_helpers.h"

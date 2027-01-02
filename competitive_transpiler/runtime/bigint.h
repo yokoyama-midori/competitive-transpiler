@@ -7,6 +7,8 @@
 // code defines COMPETITIVE_TRANSPILER_INT_PROMOTE, Int becomes this class.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_BIGINT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_BIGINT_H_
+#include <stdexcept>
+#include <string_view>
 #include "prelude.h"
 
 namespace rt {

@@ -9,6 +9,10 @@
 // everywhere in this runtime), so read(n) counts bytes.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_FILE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_FILE_H_
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "prelude.h"
 #include "os_fd.h"
 #include "exceptions.h"

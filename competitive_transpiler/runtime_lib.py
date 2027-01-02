@@ -232,7 +232,7 @@ def runtime_text(
         if roots is not None
         else {}
     )
-    return joined(selected, known_macros or {}, replacements)
+    return joined(selected, known_macros or {}, replacements, roots or set())
 
 
 LOCAL_INCLUDE_RE = re.compile(r'^#include "[^"]+\.h"[ \t]*\n', re.M)
@@ -412,7 +412,10 @@ def bundled_text(m: Module, known_macros: dict[str, bool], source: str) -> str:
 
 
 def joined(
-    names: list[str], known: dict[str, bool], replacements: dict[str, str]
+    names: list[str],
+    known: dict[str, bool],
+    replacements: dict[str, str],
+    roots: set[str],
 ) -> str:
     all_mods = modules()
     selected = set(names)
@@ -428,7 +431,12 @@ def joined(
         not in selected,
     }
     parts = []
+    # Generated expressions can use these types independently of the runtime.
     includes = []
+    if "function" in roots:
+        includes.append("#include <functional>\n")
+    if "array" in roots:
+        includes.append("#include <array>\n")
     for m in mods:
         # A file's include guard counts as defined exactly when that file precedes this one in the bundle
         # (some headers use another file's guard macro as a feature test).
@@ -440,20 +448,24 @@ def joined(
         }
         source = replacements[m.name] if m.name in replacements else m.text
         text = bundled_text(m, {**known, **guards, **platform_macros}, source)
-        # Keep the standard headers of optional modules ahead of compact
+        # Keep the system headers of optional modules ahead of compact
         # macros. Only lift the initial unconditional include block; never
         # cross a conditional, a macro definition, or a declaration.
-        if m.name != "prelude":
-            lines = text.splitlines(keepends=True)
-            for i, line in enumerate(lines):
-                if not line.strip() or line.lstrip().startswith("//"):
-                    continue
-                if not re.fullmatch(r"\s*#include\s*<\w+>\s*", line):
-                    break
+        lines = text.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if not line.strip() or line.lstrip().startswith("//"):
+                continue
+            if not re.fullmatch(r"\s*#include\s*<[\w./]+>\s*", line):
+                break
+            # The Complex alias is the prelude's only use of <complex>.
+            if not (
+                m.name == "prelude"
+                and line.strip() == "#include <complex>"
+                and "std::complex" not in text
+            ):
                 includes.append(line)
-                lines[i] = ""
-            text = "".join(lines)
-        parts.append(text)
+            lines[i] = ""
+        parts.append("".join(lines))
     return "".join(dict.fromkeys(includes)) + "".join(parts)
 
 

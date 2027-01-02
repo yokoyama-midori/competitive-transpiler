@@ -7,34 +7,19 @@
 #define COMPETITIVE_TRANSPILER_RUNTIME_PRELUDE_H_
 
 #include <algorithm>
-#include <cctype>
-#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <array>
-#include <cstring>
-#include <deque>
-#include <exception>
-#include <functional>
 #include <initializer_list>
-#include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
-#include <stdexcept>
-#include <string_view>
-#include <cerrno>
-#include <climits>
-#include <fcntl.h>
-#include <unistd.h>
 #include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
@@ -42,7 +27,6 @@
 #include <immintrin.h>  // The big-integer NTT uses AVX2 (bigint)
 #endif
 #endif
-#include <sys/stat.h>
 // Keep platform headers before the first declaration so compact mode can
 // safely insert macro aliases after all system headers.
 #ifdef _WIN32
@@ -106,9 +90,6 @@ struct NoneType {
     return nullptr;
   }
 };
-// The value kinds of the arguments of an exception. The exceptions keep their
-// args as these (so that they do not need the Union).
-using PolyValue = std::variant<NoneType, bool, int64_t, double, Str>;
 
 inline bool operator==(const NoneType&, const NoneType&) { return true; }
 inline bool operator!=(const NoneType&, const NoneType&) { return false; }

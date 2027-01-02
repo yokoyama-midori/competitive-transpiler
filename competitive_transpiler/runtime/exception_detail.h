@@ -9,6 +9,8 @@
 // is accepted by its member v.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_EXCEPTION_DETAIL_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_EXCEPTION_DETAIL_H_
+#include <functional>
+#include <variant>
 #define COMPETITIVE_TRANSPILER_EXCEPTION_DETAIL 1
 #include "prelude.h"
 #include "numbers.h"
@@ -21,6 +23,10 @@
 #endif
 
 namespace rt {
+
+// The value kinds of the arguments of an exception. The exceptions keep their
+// args as these (so that they do not need the Union).
+using PolyValue = std::variant<NoneType, bool, int64_t, double, Str>;
 
 inline PolyValue ArgV(NoneType) { return NoneType{}; }
 inline PolyValue ArgV(bool x) { return x; }

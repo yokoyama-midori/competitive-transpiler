@@ -2,6 +2,7 @@
 // String to integer conversion with an explicit base
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_TO_INT_BASE_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_TO_INT_BASE_H_
+#include <cctype>
 #include "prelude.h"
 #include "conversion.h"
 #include "to_str.h"

@@ -2,6 +2,7 @@
 // the finally clause of a try statement
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_FINALLY_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_FINALLY_H_
+#include <functional>
 #include "prelude.h"
 #ifdef COMPETITIVE_TRANSPILER_INT_PROMOTE
 #include "bigint.h"

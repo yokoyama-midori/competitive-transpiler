@@ -2,6 +2,12 @@
 // Input and output
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_IO_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_IO_H_
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <functional>
+#include <string_view>
+#include <unistd.h>
 #include "prelude.h"
 #include "to_str.h"
 #include "list.h"

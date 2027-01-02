@@ -1,5 +1,6 @@
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_ATEXIT_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_ATEXIT_H_
+#include <functional>
 
 #include "prelude.h"
 #include "exceptions.h"

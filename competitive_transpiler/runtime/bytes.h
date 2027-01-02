@@ -4,6 +4,8 @@
 // and iteration give ints, and the repr is b'...'.
 #ifndef COMPETITIVE_TRANSPILER_RUNTIME_BYTES_H_
 #define COMPETITIVE_TRANSPILER_RUNTIME_BYTES_H_
+#include <functional>
+#include <string_view>
 #include "prelude.h"
 #include "conversion.h"
 #include "dict.h"
