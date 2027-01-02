@@ -48,7 +48,17 @@ void PrintSpreadTo(const TextStream& stream, const Str& sep, const Str& end,
 
 template <typename... Args>
 void PrintSpread(const Args&... args) {
-  PrintSpreadTo(Stdout(), " ", "\n", args...);
+  std::vector<Str> parts;
+  (AppendPart(parts, args), ...);
+  Str out;
+  std::string_view sep;
+  for (const auto& part : parts) {
+    out += sep;
+    out += part;
+    sep = " ";
+  }
+  out += '\n';
+  if (const auto& stream = Stdout()) StreamWrite(stream, out);
 }
 
 }  // namespace rt
