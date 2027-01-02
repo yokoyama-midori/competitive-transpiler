@@ -6453,11 +6453,7 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             self.note_repr(unary_arg() if unary_arg is not None else None)
             names = [f"v{i}_" for i in range(nargs)]
             decl = ", ".join(f"const auto& {n}" for n in names)
-            extra = "".join(f", {n}" for n in names)
-            return (
-                f'[]({decl}) {{ rt::Print(rt::Stdout(), rt::Str(" "), rt::Str("\\n"){extra}); '
-                f"return rt::NoneType{{}}; }}"
-            )
+            return f"[]({decl}) {{ rt::Print({', '.join(names)}); return rt::NoneType{{}}; }}"
         if f.id == "exit" and self.analysis.func_of(f.id, self.scope) is None:
             self.note_system_exit()
             names = [f"v{i}_" for i in range(nargs)]
@@ -7054,11 +7050,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
             kwcodes = [self.cg(k.value) for k in kws]
 
             def build(cs: list[str]) -> str:
+                fn = "rt::PrintSpread" if any(starred) else "rt::Print"
+                if not e.keywords:
+                    return f"{fn}({', '.join(cs)})"
                 n = len(a)
                 kwmap = {k.arg: c for k, c in zip(kws, cs[n:])}
-                s = kwmap.get("sep", 'rt::Str(" ")')
-                en = kwmap.get("end", 'rt::Str("\\n")')
-                fn = "rt::PrintSpread" if any(starred) else "rt::Print"
+                fn += "To"
+                s = kwmap.get("sep", '" "')
+                en = kwmap.get("end", '"\\n"')
                 target = "rt::OriginalStderr()" if stderr else "rt::Stdout()"
                 if "file" in kwmap:
                     target = (
@@ -7067,15 +7066,14 @@ class CodeGen(ClassCodegen, StrGen, OptGen):
                 args = f"{s}, {en}" + "".join(", " + c for c in cs[:n])
                 if "flush" in kwmap:
                     flush = kwmap["flush"]
-                    inner = (
+                    return (
                         f"([&](const auto& output) {{ {fn}(output, {args}); "
                         f"rt::StreamFlushIf(output, rt::Truth({flush})); }})({target})"
                     )
-                else:
-                    inner = f"{fn}({target}, {args})"
-                return inner if as_stmt else f"({inner}, rt::NoneType())"
+                return f"{fn}({target}, {args})"
 
-            return self.ordered(exprs, codes + kwcodes, build)
+            inner = self.ordered(exprs, codes + kwcodes, build)
+            return inner if as_stmt else f"({inner}, rt::NoneType())"
         if name == "input":
             if a:  # write the prompt to stdout, then read one line
                 self.note_repr(self.type_of(a[0]))

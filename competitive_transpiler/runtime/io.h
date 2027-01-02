@@ -424,19 +424,22 @@ inline void Out(const Str& text, bool to_stderr = false) {
   if (stream) StreamWrite(stream, text);
 }
 
+template <typename... Args>
+void Print(const Args&... args) {
+  Str out;
+  std::string_view sep;
+  ((out += sep, out += ToStr(args), sep = " "), ...);
+  out += '\n';
+  if (const auto& stream = Stdout()) StreamWrite(stream, out);
+}
+
 // print(*args, sep=sep, end=end)
 template <typename... Args>
-void Print(const TextStream& stream, const Str& sep, const Str& end,
-           const Args&... args) {
-  std::string out;
-  bool first = true;
-  (
-      (void)[&] {
-        if (!first) out += sep;
-        first = false;
-        out += ToStr(args);
-      }(),
-      ...);
+void PrintTo(const TextStream& stream, const Str& sep, const Str& end,
+             const Args&... args) {
+  Str out;
+  std::string_view before;
+  ((out += before, out += ToStr(args), before = sep), ...);
   out += end;
   if (stream) StreamWrite(stream, out);
 }

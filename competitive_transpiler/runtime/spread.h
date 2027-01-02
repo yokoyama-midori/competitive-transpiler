@@ -33,8 +33,8 @@ void AppendPart(std::vector<Str>& parts, const SpreadArg<T>& spread) {
 }
 
 template <typename... Args>
-void PrintSpread(const TextStream& stream, const Str& sep, const Str& end,
-                 const Args&... args) {
+void PrintSpreadTo(const TextStream& stream, const Str& sep, const Str& end,
+                   const Args&... args) {
   std::vector<Str> parts;
   (AppendPart(parts, args), ...);
   std::string out;
@@ -44,6 +44,11 @@ void PrintSpread(const TextStream& stream, const Str& sep, const Str& end,
   }
   out += end;
   if (stream) StreamWrite(stream, out);
+}
+
+template <typename... Args>
+void PrintSpread(const Args&... args) {
+  PrintSpreadTo(Stdout(), " ", "\n", args...);
 }
 
 }  // namespace rt
