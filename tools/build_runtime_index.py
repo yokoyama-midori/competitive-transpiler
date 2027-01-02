@@ -33,6 +33,36 @@ RECORDS = {
 }
 FUNCTIONS = {K.FUNCTION_DECL, K.FUNCTION_TEMPLATE, K.CXX_METHOD}
 TYPE_ALIASES = {K.TYPE_ALIAS_DECL, K.TYPE_ALIAS_TEMPLATE_DECL}
+SCALAR_TYPES = {
+    clang.TypeKind.BOOL,
+    clang.TypeKind.CHAR_U,
+    clang.TypeKind.UCHAR,
+    clang.TypeKind.CHAR16,
+    clang.TypeKind.CHAR32,
+    clang.TypeKind.USHORT,
+    clang.TypeKind.UINT,
+    clang.TypeKind.ULONG,
+    clang.TypeKind.ULONGLONG,
+    clang.TypeKind.UINT128,
+    clang.TypeKind.CHAR_S,
+    clang.TypeKind.SCHAR,
+    clang.TypeKind.WCHAR,
+    clang.TypeKind.SHORT,
+    clang.TypeKind.INT,
+    clang.TypeKind.LONG,
+    clang.TypeKind.LONGLONG,
+    clang.TypeKind.INT128,
+    clang.TypeKind.FLOAT,
+    clang.TypeKind.DOUBLE,
+    clang.TypeKind.LONGDOUBLE,
+    clang.TypeKind.NULLPTR,
+    clang.TypeKind.FLOAT128,
+    clang.TypeKind.HALF,
+    clang.TypeKind.IBM128,
+    clang.TypeKind.POINTER,
+    clang.TypeKind.ENUM,
+    clang.TypeKind.MEMBERPOINTER,
+}
 
 
 def blank_comments(source: bytes, tokens) -> bytes:
@@ -65,22 +95,54 @@ def directive_line(source: bytes, offset: int) -> bool:
         start = previous_start
 
 
-def safe_conditionals(code: bytes) -> bool:
-    """Only allow self-contained branches parsed in both integer modes."""
+def safe_conditionals(code: bytes, *, record: bool) -> bool:
+    """Keep directives paired and account for branches absent from the AST."""
     stack: list[bool] = []  # whether each branch has seen its #else
-    for directive in re.findall(rb"^[ \t]*#(.*)", code, re.M):
-        directive = directive.strip()
+    for line in code.splitlines():
+        line = line.strip()
+        if not line.startswith(b"#"):
+            # All branches contribute lexical references, but Clang cannot
+            # check initializers of static members in inactive branches.
+            if record and stack and re.search(rb"\bstatic\b", line):
+                return False
+            continue
+        directive = line[1:].strip()
         if re.fullmatch(
             rb"ifn?def\s+COMPETITIVE_TRANSPILER_INT_PROMOTE", directive
+        ) or (
+            record
+            and re.fullmatch(
+                rb"(?:if\s+.*\S|ifn?def\s+[A-Za-z_]\w*)", directive
+            )
         ):
             stack.append(False)
-        elif directive == b"else" and stack and not stack[-1]:
+        elif record and re.fullmatch(rb"elif\s+.*\S", directive):
+            if not stack or stack[-1]:
+                return False
+        elif directive == b"else":
+            if not stack or stack[-1]:
+                return False
             stack[-1] = True
-        elif directive == b"endif" and stack:
+        elif directive == b"endif":
+            if not stack:
+                return False
             stack.pop()
         else:
             return False
     return not stack
+
+
+def safe_static_member(decl, code: bytes) -> bool:
+    """Return whether a data member has constant scalar initialization."""
+    if decl.storage_class != clang.StorageClass.STATIC:
+        return False
+    if decl.type.get_canonical().kind not in SCALAR_TYPES:
+        return False
+    start = decl.extent.start.offset
+    name = decl.location.offset
+    if not 0 <= start <= name <= len(code):
+        return False
+    return re.search(rb"\bconstexpr\b", code[start:name]) is not None
 
 
 def candidates(parent, source: bytes, code: bytes):
@@ -95,8 +157,12 @@ def candidates(parent, source: bytes, code: bytes):
             continue
         if decl.kind in RECORDS:
             yield from candidates(decl, source, code)
-            # Static data members can have observable initialization effects.
-            if any(d.kind == K.VAR_DECL for d in decl.get_children()):
+            # Static data members can have observable initialization effects
+            # unless they are constant-expression scalars.
+            if any(
+                d.kind == K.VAR_DECL and not safe_static_member(d, code)
+                for d in decl.get_children()
+            ):
                 continue
         elif decl.kind in TYPE_ALIASES:
             # Aliases inside records stay with the enclosing record.
@@ -169,7 +235,10 @@ def candidates(parent, source: bytes, code: bytes):
         if b"\\\n" in source[start:end]:
             continue
         if re.search(rb"^[ \t]*#", code[start:end], re.M) and (
-            decl.kind not in FUNCTIONS or not safe_conditionals(code[start:end])
+            decl.kind not in FUNCTIONS | RECORDS
+            or not safe_conditionals(
+                code[start:end], record=decl.kind in RECORDS
+            )
         ):
             continue
         yield start, end, decl.spelling
